@@ -1338,6 +1338,7 @@ export function QuoteStage({ t, useSelection, useChart, toggleIndicator, setIndi
                   reason: markerHover.signal.reason,
                   time: markerHover.signal.time,
                 } : undefined}
+                indicator={markerHover.indicator}
                 knowledge={markerHover.knowledge ? {
                   title: markerHover.knowledge.title,
                   credibility: markerHover.knowledge.credibility,

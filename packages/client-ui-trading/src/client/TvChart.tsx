@@ -82,6 +82,18 @@ export interface ChartKnowledgeMarkerInput {
   readonly credibility: 'high' | 'medium' | 'low'
 }
 
+/** 主图指标输出自带的 K 线事件标记（从 output.markers 提取）。 */
+export interface ChartIndicatorMarkerInput {
+  readonly indicatorTitle: string
+  readonly time: number
+  readonly price: number
+  readonly color: string
+  readonly position: 'belowBar' | 'aboveBar' | 'inBar'
+  readonly text: string
+  readonly title?: string | undefined
+  readonly rows?: ReadonlyArray<{ readonly label: string; readonly value: string }> | undefined
+}
+
 /** 悬停标记时传递给父级的详情（驱动 MarkerTooltip 渲染）。 */
 export interface MarkerHoverInfo {
   /** 屏幕坐标 X（TvChart 容器坐标系）。 */
@@ -91,9 +103,11 @@ export interface MarkerHoverInfo {
   /** 容器尺寸（Tooltip 越界翻转钳位用）。 */
   containerWidth: number
   containerHeight: number
-  /** 策略信号数据（与 knowledge 互斥）。 */
+  /** 策略信号数据（与 indicator / knowledge 互斥）。 */
   signal?: ChartSignalMarkerInput
-  /** 知识事件数据（与 signal 互斥）。 */
+  /** 主图指标标记数据（与 signal / knowledge 互斥）。 */
+  indicator?: ChartIndicatorMarkerInput
+  /** 知识事件数据（与 signal / indicator 互斥）。 */
   knowledge?: ChartKnowledgeMarkerInput
 }
 
@@ -603,58 +617,18 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     }
   }, [props.fiveDay, dataKey, bars])
 
-  // ---- 策略信号 & 知识事件标记（Issue #41）────────────────────────────
+  // ---- 策略信号、主图指标与知识事件标记（Issue #41 + 指标标记扩展）────────────
   useEffect(() => {
     const candles = candleRef.current
     if (candles === null) return
-    const markers: Array<{
-      time: UTCTimestamp
-      position: 'belowBar' | 'aboveBar'
-      color: string
-      shape: 'arrowUp' | 'arrowDown' | 'circle'
-      text: string
-    }> = []
-    const meta: MarkerMeta[] = []
-    /** marker time → 柱下标（命中检测按柱下标匹配；bars 变化时本 effect 重建）。 */
-    const indexOfTime = new Map<number, number>()
-    for (let index = 0; index < bars.length; index++) {
-      const bar = bars[index]
-      if (bar !== undefined) indexOfTime.set(bar.time as number, index)
-    }
-
-    // 策略信号 → 绿色买入箭头 / 红色卖出箭头
-    if (props.signalMarkers) {
-      for (const s of props.signalMarkers) {
-        const t = (s.time > 1e11 ? Math.floor(s.time / 1000) : s.time) as UTCTimestamp
-        markers.push({
-          time: t,
-          position: s.action === 'entry' ? 'belowBar' : 'aboveBar',
-          color: s.action === 'entry' ? '#22c55e' : '#ef4444',
-          shape: s.action === 'entry' ? 'arrowUp' : 'arrowDown',
-          text: s.action === 'entry' ? (props.markerTexts?.entry ?? 'Buy') : (props.markerTexts?.exit ?? 'Sell'),
-        })
-        meta.push({ index: indexOfTime.get(t as number) ?? -1, signal: s })
-      }
-    }
-
-    // 知识事件 → 蓝色圆形图钉
-    if (props.knowledgeMarkers) {
-      for (const k of props.knowledgeMarkers) {
-        const t = (k.time > 1e11 ? Math.floor(k.time / 1000) : k.time) as UTCTimestamp
-        markers.push({
-          time: t,
-          position: 'aboveBar',
-          color: '#3b82f6',
-          shape: 'circle',
-          text: '📌',
-        })
-        meta.push({ index: indexOfTime.get(t as number) ?? -1, knowledge: k })
-      }
-    }
-
-    // 按 time 升序排列（与 markers 顺序一致）
-    markers.sort((a, b) => (a.time as number) - (b.time as number))
-    meta.sort((a, b) => a.index - b.index)
+    const { markers, meta } = collectChartMarkers({
+      bars,
+      signalMarkers: props.signalMarkers,
+      mainOverlays,
+      knowledgeMarkers: props.knowledgeMarkers,
+      dark,
+      markerTexts: props.markerTexts,
+    })
     markerMetaRef.current = meta
     if (markerPluginRef.current === null) {
       markerPluginRef.current = createSeriesMarkers(candles, markers)
@@ -663,7 +637,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     }
     // 标记消失（切标的/关开关）后悬停详情立即清场。
     if (meta.length === 0) propsRef.current.onMarkerHover?.(null)
-  }, [props.signalMarkers, props.knowledgeMarkers, bars])
+  }, [props.signalMarkers, props.knowledgeMarkers, mainOverlays, bars, dark, props.markerTexts])
 
   // ---- 右轴镜像数据：top/bottom 包络 = 蜡烛高低 ∪ 主图指标输出（与左轴
   // autoscale 范围完全一致，两轴刻度行对齐的前提），close 序列驱动百分比徽标。
@@ -688,6 +662,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       let low = bar.low
       for (const group of mainOverlays) {
         for (const output of group.outputs) {
+          if (output.readoutOnly === true) continue
           const value = output.values[index]
           if (value === undefined || !Number.isFinite(value)) continue
           if (value > high) high = value
@@ -1007,16 +982,113 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
 }
 
 /** 一条标记的命中检测元数据（index = 所属柱下标，-1 = 柱不在当前序列）。 */
-type MarkerMeta = {
+export type MarkerMeta = {
   index: number
   signal?: ChartSignalMarkerInput
+  indicator?: ChartIndicatorMarkerInput
   knowledge?: ChartKnowledgeMarkerInput
 }
 
+export interface CollectedChartMarker {
+  time: UTCTimestamp
+  position: 'belowBar' | 'aboveBar' | 'inBar'
+  color: string
+  shape: 'arrowUp' | 'arrowDown' | 'circle' | 'square'
+  text: string
+}
+
+/** 汇总策略信号、主图指标输出标记与知识图钉为有序渲染数组（纯函数，vitest 直测）。 */
+export function collectChartMarkers(input: {
+  bars: readonly TvBar[]
+  signalMarkers?: readonly ChartSignalMarkerInput[] | undefined
+  mainOverlays?: readonly TvIndicatorGroup[] | undefined
+  knowledgeMarkers?: readonly ChartKnowledgeMarkerInput[] | undefined
+  dark: boolean
+  markerTexts?: { entry: string; exit: string } | undefined
+}): { markers: CollectedChartMarker[]; meta: MarkerMeta[] } {
+  const { bars, signalMarkers, mainOverlays, knowledgeMarkers, dark, markerTexts } = input
+  const markers: CollectedChartMarker[] = []
+  const meta: MarkerMeta[] = []
+  const indexOfTime = new Map<number, number>()
+  for (let index = 0; index < bars.length; index++) {
+    const bar = bars[index]
+    if (bar !== undefined) indexOfTime.set(bar.time as number, index)
+  }
+
+  // 策略信号 → 绿色买入箭头 / 红色卖出箭头
+  if (signalMarkers) {
+    for (const s of signalMarkers) {
+      const t = (s.time > 1e11 ? Math.floor(s.time / 1000) : s.time) as UTCTimestamp
+      markers.push({
+        time: t,
+        position: s.action === 'entry' ? 'belowBar' : 'aboveBar',
+        color: s.action === 'entry' ? '#22c55e' : '#ef4444',
+        shape: s.action === 'entry' ? 'arrowUp' : 'arrowDown',
+        text: s.action === 'entry' ? (markerTexts?.entry ?? 'Buy') : (markerTexts?.exit ?? 'Sell'),
+      })
+      meta.push({ index: indexOfTime.get(t as number) ?? -1, signal: s })
+    }
+  }
+
+  // 主图指标输出标记（按 barIndex 锚定到 K 线）
+  if (mainOverlays) {
+    for (const group of mainOverlays) {
+      const groupTitle = group.title ?? group.key
+      for (const output of group.outputs) {
+        if (!output.markers || output.markers.length === 0) continue
+        for (const m of output.markers) {
+          const bar = bars[m.barIndex]
+          if (bar === undefined) continue
+          const color = dark ? (m.darkColor ?? m.color) : m.color
+          markers.push({
+            time: bar.time,
+            position: m.position,
+            color,
+            shape: m.shape,
+            text: m.text,
+          })
+          meta.push({
+            index: m.barIndex,
+            indicator: {
+              indicatorTitle: groupTitle,
+              time: (bar.time as number) * 1000,
+              price: bar.close,
+              color,
+              position: m.position,
+              text: m.text,
+              ...(m.title !== undefined ? { title: m.title } : {}),
+              ...(m.rows !== undefined ? { rows: m.rows } : {}),
+            },
+          })
+        }
+      }
+    }
+  }
+
+  // 知识事件 → 蓝色圆形图钉
+  if (knowledgeMarkers) {
+    for (const k of knowledgeMarkers) {
+      const t = (k.time > 1e11 ? Math.floor(k.time / 1000) : k.time) as UTCTimestamp
+      markers.push({
+        time: t,
+        position: 'aboveBar',
+        color: '#3b82f6',
+        shape: 'circle',
+        text: '📌',
+      })
+      meta.push({ index: indexOfTime.get(t as number) ?? -1, knowledge: k })
+    }
+  }
+
+  markers.sort((a, b) => (a.time as number) - (b.time as number))
+  meta.sort((a, b) => a.index - b.index)
+  return { markers, meta }
+}
+
 /**
- * 标记命中检测：十字线所在柱有信号/知识标记时回报容器坐标与详情（驱动
- * MarkerTooltip）。x = 时间轴坐标 + 左价格轴宽；y = 标记锚定价位（entry 在
- * 柱 low、exit/知识图钉在柱 high），锚点不可见时回退鼠标 y。
+ * 标记命中检测：十字线所在柱有信号/指标/知识标记时回报容器坐标与详情（驱动
+ * MarkerTooltip）。x = 时间轴坐标 + 左价格轴宽；y = 标记锚定价位（entry/belowBar 在
+ * 柱 low、exit/aboveBar/知识图钉在柱 high），锚点不可见时回退鼠标 y。
  */
 function hitTestMarker(
   param: MouseEventParams,
@@ -1029,8 +1101,9 @@ function hitTestMarker(
   const meta = metaRef.current
   if (meta.length === 0 || param.logical === undefined) return null
   const index = Math.round(Number(param.logical))
-  // 同柱多标记：signal 优先（交易详情信息量更大），knowledge 兜底。
+  // 同柱多标记：signal 优先，其次主图指标标记，knowledge 兜底。
   const entry = meta.find(m => m.index === index && m.signal !== undefined)
+    ?? meta.find(m => m.index === index && m.indicator !== undefined)
     ?? meta.find(m => m.index === index && m.knowledge !== undefined)
   if (entry === undefined) return null
 
@@ -1041,12 +1114,15 @@ function hitTestMarker(
   const bar = propsRef.current.bars[index]
   const anchorPrice = entry.signal !== undefined
     ? (entry.signal.action === 'entry' ? bar?.low : bar?.high)
-    : bar?.high
+    : entry.indicator !== undefined
+      ? (entry.indicator.position === 'aboveBar' ? bar?.high : bar?.low)
+      : bar?.high
   const yCoord = anchorPrice !== undefined ? candles.priceToCoordinate(anchorPrice as BarPrice) : null
   const y = yCoord ?? param.point?.y ?? 0
 
   const info: MarkerHoverInfo = { x, y, containerWidth: container.clientWidth, containerHeight: container.clientHeight }
   if (entry.signal !== undefined) info.signal = entry.signal
+  else if (entry.indicator !== undefined) info.indicator = entry.indicator
   else if (entry.knowledge !== undefined) info.knowledge = entry.knowledge
   return info
 }
@@ -1097,9 +1173,11 @@ export function syncIndicators(
     // 只在「组首次出现」时按当时的输出集建序列，新线永远等不到序列、被删的线永远留在图上，
     // 用户只能整页刷新（重取全部行情）才看到结果。先建新序列、后撤旧序列：新序列先存在，
     // 撤旧不会让 pane 归属先空一拍。
-    const outputKeys = new Set(group.outputs.map(output => output.key))
+    // 仅读数输出（如 Z / VSI / 已投%）不上图建序列，只呈现在顶部读数行。
+    const drawableOutputs = group.outputs.filter(output => output.readoutOnly !== true)
+    const outputKeys = new Set(drawableOutputs.map(output => output.key))
     const lines: Array<{ output: IndicatorOutput; series: ISeriesApi<SeriesType> }> = []
-    for (const output of group.outputs) {
+    for (const output of drawableOutputs) {
       let series = seriesMap.get(output.key)
       if (series === undefined) {
         series = createSeries(chart, output, paneIndex, dark)

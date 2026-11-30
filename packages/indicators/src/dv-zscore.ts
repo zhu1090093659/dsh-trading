@@ -1,0 +1,867 @@
+/**
+ * DV-ZScore 动态波动率感知自动化分批建仓策略（主图预置指标核心模块，纯函数、浏览器安全）。
+ *
+ * 将「时间维度动态窗口 VWAP 均价锚（考夫曼 ER）+ 正态 Z-Score 超跌分级加码 +
+ * HV/NATR 双因子情绪指数 VSI 动态阈值 + 硬性风控串联拦截」实现为无未来函数的因果引擎：
+ * 1. 默认不激活（由用户按需启用并配置总建仓金额、建仓周期等参数）；
+ * 2. 在主图渲染均价锚、动态低吸线、深跌抄底线与实时建仓均价成本线，并在触发K线处绘制分档买点标记与悬停归因明细；
+ * 3. 非价格量纲读数（Z / VSI / 已投%）通过 `readoutOnly: true` 仅呈现在主图顶部读数栏与工具面，不压缩蜡烛价格刻度。
+ */
+import type { IndicatorDefinition, IndicatorMarker, IndicatorOutput, Kline } from './types.ts'
+
+export const DV_ZSCORE_ID = 'dv-zscore'
+
+/** 规范第 7 节全局默认参数（单一事实来源，算法与 schema 共用）。 */
+export const DV_ZSCORE_DEFAULTS = {
+  erWindow: 20,
+  nMin: 10,
+  nMax: 60,
+  hvShort: 20,
+  hvLong: 120,
+  atrPeriod: 14,
+  vsiWHv: 0.5,
+  vsiWAtr: 0.5,
+  thetaBase: 1.0,
+  thetaGamma: 0.8,
+  thetaMin: 0.75,
+  thetaMax: 2.25,
+  baseUnitsK: 20,
+  stepDeltaZ: 0.5,
+  maxSinglePct: 0.15,
+  cooldownNormal: 2,
+  cooldownHot: 3,
+  minStepAtr: 0.5,
+  avgCostStepAtr: 1.0,
+  gapBreakerAtr: 3.0,
+  panicVsi: 2.0,
+  panicRatr: 2.2,
+  panicClosePos: 0.3,
+  sigmaFloorRatio: 0.005,
+  warmupPad: 5,
+  contAlpha: 0.55,
+  contBeta: 1.2,
+  contMaxMult: 3.0,
+  defaultBudget: 100_000,
+  defaultCycle: 120,
+  defaultStartDay: 0,
+  defaultContinuous: 0,
+  EPS: 1e-12,
+} as const
+
+/** 冷启动最小有效交易日样本数：max(N_max, L_vol_long) + 5 = 125。 */
+export const DV_ZSCORE_WARMUP_BARS = Math.max(DV_ZSCORE_DEFAULTS.nMax, DV_ZSCORE_DEFAULTS.hvLong) + DV_ZSCORE_DEFAULTS.warmupPad
+
+export type DvZScoreStatus = 'WARMUP' | 'ACTIVE' | 'ACCUMULATION_COMPLETE'
+
+export type DvZScoreRegime = '冰点低波' | '常态震荡' | '情绪过热' | '极端恐慌'
+
+export interface DvZScoreBuyEvent {
+  barIndex: number
+  validIndex: number
+  date: string
+  price: number
+  mu: number
+  sigma: number
+  z: number
+  theta: number
+  vsi: number
+  rHv: number
+  rAtr: number
+  atr: number
+  windowN: number
+  regime: DvZScoreRegime
+  tier: 1 | 2 | 3 | 4
+  multiplier: number
+  orderValue: number
+  sharesDelta: number
+  sharesHeldAfter: number
+  totalInvestedAfter: number
+  cashRemainingAfter: number
+  avgCostAfter: number
+  utilizationPctAfter: number
+  dcaAvgCostAtBar: number | null
+  costAdvBpsAtBar: number | null
+  completedAfter: boolean
+}
+
+export interface DvZScoreRejectCounts {
+  notOversold: number
+  frozen: number
+  limitDown: number
+  cooldown: number
+  priceStep: number
+  panicDecel: number
+}
+
+export interface DvZScoreMetrics {
+  mu: Array<number | undefined>
+  sigma: Array<number | undefined>
+  z: Array<number | undefined>
+  rHv: Array<number | undefined>
+  rAtr: Array<number | undefined>
+  atr: Array<number | undefined>
+  vsi: Array<number | undefined>
+  theta: Array<number | undefined>
+  windowN: Array<number | undefined>
+  buyTriggerLine: Array<number | undefined>
+  deepTriggerLine: Array<number | undefined>
+  avgCostLine: Array<number | undefined>
+  investedPctLine: Array<number | undefined>
+}
+
+export interface DvZScoreSimulationResult {
+  status: DvZScoreStatus
+  validBarCount: number
+  windowStartBarIndex: number | null
+  windowEndBarIndex: number | null
+  budget: number
+  cycle: number
+  baseUnits: number
+  continuous: boolean
+  totalInvested: number
+  cashRemaining: number
+  sharesHeld: number
+  avgCost: number | null
+  utilizationPct: number
+  dcaAvgCost: number | null
+  costAdvBps: number | null
+  modelMaxDrawdownPct: number
+  dcaMaxDrawdownPct: number
+  events: DvZScoreBuyEvent[]
+  rejects: DvZScoreRejectCounts
+  metrics: DvZScoreMetrics
+  markers: IndicatorMarker[]
+}
+
+const REGIME_LABELS: Record<DvZScoreRegime, string> = {
+  冰点低波: '冰点窄幅震荡',
+  常态震荡: '常态温和震荡',
+  情绪过热: '情绪过热剧震',
+  极端恐慌: '极端恐慌减速',
+}
+
+const TIER_META: Record<1 | 2 | 3 | 4, { title: string; light: string; dark: string }> = {
+  1: { title: 'T1 试探建仓', light: '#2563eb', dark: '#60a5fa' },
+  2: { title: 'T2 标准低吸', light: '#0d9488', dark: '#2dd4bf' },
+  3: { title: 'T3 深度加码', light: '#d97706', dark: '#fbbf24' },
+  4: { title: 'T4 极值抄底', light: '#dc2626', dark: '#f87171' },
+}
+
+const TIER_MULTS: Record<1 | 2 | 3 | 4, number> = {
+  1: 1.0,
+  2: 1.5,
+  3: 2.2,
+  4: 3.0,
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.min(max, Math.max(min, value))
+}
+
+function resolveIntParam(
+  params: Readonly<Record<string, number>>,
+  key: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  const raw = params[key]
+  if (typeof raw !== 'number' || !Number.isFinite(raw)) return fallback
+  return clamp(Math.round(raw), min, max)
+}
+
+function utcDayNum(openTime: number): number {
+  const d = new Date(openTime)
+  if (!Number.isFinite(d.getTime())) return 0
+  return d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate()
+}
+
+function utcDayIso(openTime: number): string {
+  const d = new Date(openTime)
+  if (!Number.isFinite(d.getTime())) return '—'
+  return d.toISOString().slice(0, 10)
+}
+
+/** 紧凑金额标签（用于图上买点箭头文字，兼顾多市场币种中性与紧凑性）。 */
+export function formatCompactAmount(value: number): string {
+  if (!Number.isFinite(value) || value <= 0) return '0'
+  if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
+  if (value >= 1_000) return `${(value / 1_000).toFixed(1).replace(/\.0$/, '')}k`
+  return String(Math.round(value))
+}
+
+function formatMoney(value: number): string {
+  return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
+}
+
+function finiteOrUndefined(value: number | undefined): number | undefined {
+  return value !== undefined && Number.isFinite(value) ? value : undefined
+}
+
+/** 计算给定切片 [start..end] 的样本标准差（n - 1 自由度）。 */
+function sampleStdRange(values: readonly number[], start: number, end: number): number {
+  const count = end - start + 1
+  if (count <= 1) return 0
+  let sum = 0
+  for (let i = start; i <= end; i += 1) sum += values[i] as number
+  const mean = sum / count
+  let sq = 0
+  for (let i = start; i <= end; i += 1) {
+    const delta = (values[i] as number) - mean
+    sq += delta * delta
+  }
+  return Math.sqrt(sq / (count - 1))
+}
+
+function regimeOf(vsi: number, rAtr: number): DvZScoreRegime {
+  if (vsi > DV_ZSCORE_DEFAULTS.panicVsi || rAtr > DV_ZSCORE_DEFAULTS.panicRatr) return '极端恐慌'
+  if (vsi > 1.25) return '情绪过热'
+  if (vsi < 0.8) return '冰点低波'
+  return '常态震荡'
+}
+
+function tierOf(excessZ: number): 1 | 2 | 3 | 4 {
+  const step = DV_ZSCORE_DEFAULTS.stepDeltaZ
+  if (excessZ < step) return 1
+  if (excessZ < step * 2) return 2
+  if (excessZ < step * 3) return 3
+  return 4
+}
+
+function multiplierOf(excessZ: number, tier: 1 | 2 | 3 | 4, continuous: boolean): number {
+  if (!continuous) return TIER_MULTS[tier]
+  const ratio = Math.max(0, excessZ) / DV_ZSCORE_DEFAULTS.stepDeltaZ
+  return Math.min(
+    DV_ZSCORE_DEFAULTS.contMaxMult,
+    1 + DV_ZSCORE_DEFAULTS.contAlpha * (ratio ** DV_ZSCORE_DEFAULTS.contBeta),
+  )
+}
+
+function isValidOhlc(bar: Kline | undefined): bar is Kline {
+  if (bar === undefined) return false
+  return Number.isFinite(bar.open)
+    && Number.isFinite(bar.high)
+    && Number.isFinite(bar.low)
+    && Number.isFinite(bar.close)
+    && bar.open > 0
+    && bar.close > 0
+    && bar.high >= bar.low
+}
+
+function buildMarkerRows(event: DvZScoreBuyEvent, totalBudget: number): Array<{ label: string; value: string }> {
+  const rows: Array<{ label: string; value: string }> = [
+    { label: '触发日期', value: event.date },
+    { label: '成交 / 均价锚', value: `${event.price.toFixed(2)} / ${event.mu.toFixed(2)}` },
+    { label: '单笔投入', value: `${formatMoney(event.orderValue)} (${event.multiplier.toFixed(2)}x)` },
+    { label: '累计已投', value: `${formatMoney(event.totalInvestedAfter)} / ${formatMoney(totalBudget)} (${event.utilizationPctAfter.toFixed(1)}%)` },
+    { label: '建仓均价', value: event.avgCostAfter.toFixed(2) },
+  ]
+  if (event.dcaAvgCostAtBar !== null && event.costAdvBpsAtBar !== null) {
+    const sign = event.costAdvBpsAtBar >= 0 ? '+' : ''
+    rows.push({
+      label: '对比周定投',
+      value: `${event.dcaAvgCostAtBar.toFixed(2)} (${sign}${event.costAdvBpsAtBar.toFixed(0)} bps)`,
+    })
+  }
+  rows.push({
+    label: '模型快照',
+    value: `Z=${event.z.toFixed(2)}  θ=${event.theta.toFixed(2)}  VSI=${event.vsi.toFixed(2)}  N=${event.windowN}`,
+  })
+  rows.push({
+    label: '情绪状态',
+    value: REGIME_LABELS[event.regime],
+  })
+  return rows
+}
+
+/**
+ * 完整执行 DV-ZScore 模型与分批建仓状态机（严格因果：t 日仅使用 <= t 的历史数据）。
+ * 导出供预置指标 `compute` 与量化单测直验共用。
+ */
+export function simulateDvZScore(
+  bars: readonly Kline[],
+  params: Readonly<Record<string, number>> = {},
+): DvZScoreSimulationResult {
+  const len = Array.isArray(bars) ? bars.length : 0
+  const blank = (): Array<number | undefined> => new Array<number | undefined>(len).fill(undefined)
+
+  const budget = resolveIntParam(params, 'budget', DV_ZSCORE_DEFAULTS.defaultBudget, 1000, 100_000_000)
+  const cycle = resolveIntParam(params, 'cycle', DV_ZSCORE_DEFAULTS.defaultCycle, 10, 500)
+  const baseUnits = resolveIntParam(params, 'baseUnits', DV_ZSCORE_DEFAULTS.baseUnitsK, 5, 50)
+  const startDay = resolveIntParam(params, 'startDay', DV_ZSCORE_DEFAULTS.defaultStartDay, 0, 20_991_231)
+  const continuous = resolveIntParam(params, 'continuous', DV_ZSCORE_DEFAULTS.defaultContinuous, 0, 1) === 1
+
+  const metrics: DvZScoreMetrics = {
+    mu: blank(),
+    sigma: blank(),
+    z: blank(),
+    rHv: blank(),
+    rAtr: blank(),
+    atr: blank(),
+    vsi: blank(),
+    theta: blank(),
+    windowN: blank(),
+    buyTriggerLine: blank(),
+    deepTriggerLine: blank(),
+    avgCostLine: blank(),
+    investedPctLine: blank(),
+  }
+
+  const emptyRejects: DvZScoreRejectCounts = {
+    notOversold: 0,
+    frozen: 0,
+    limitDown: 0,
+    cooldown: 0,
+    priceStep: 0,
+    panicDecel: 0,
+  }
+
+  // 停牌与零成交过滤：若全序列存在正成交量，则剔除停牌或零成交日，不前向填充收盘价；
+  // 若标的缺失成交量（如部分指数），则保留全部有效 OHLC 并在均价计算时自动退化为 SMA。
+  const hasAnyVolume = bars.some(bar => Number.isFinite(bar.volume) && bar.volume > 0)
+  const validIndices: number[] = []
+  for (let i = 0; i < len; i += 1) {
+    const bar = bars[i]
+    if (!isValidOhlc(bar)) continue
+    if (hasAnyVolume && (!Number.isFinite(bar.volume) || bar.volume <= 0)) continue
+    validIndices.push(i)
+  }
+
+  const M = validIndices.length
+  if (M === 0) {
+    return {
+      status: 'WARMUP',
+      validBarCount: 0,
+      windowStartBarIndex: null,
+      windowEndBarIndex: null,
+      budget,
+      cycle,
+      baseUnits,
+      continuous,
+      totalInvested: 0,
+      cashRemaining: budget,
+      sharesHeld: 0,
+      avgCost: null,
+      utilizationPct: 0,
+      dcaAvgCost: null,
+      costAdvBps: null,
+      modelMaxDrawdownPct: 0,
+      dcaMaxDrawdownPct: 0,
+      events: [],
+      rejects: emptyRejects,
+      metrics,
+      markers: [],
+    }
+  }
+
+  // 提取有效交易日紧凑序列（仅用于因果递推，回填时按 validIndices[v] 映回原序列下标）。
+  const opens = new Float64Array(M)
+  const highs = new Float64Array(M)
+  const lows = new Float64Array(M)
+  const closes = new Float64Array(M)
+  const volumes = new Float64Array(M)
+  const typicals = new Float64Array(M)
+  for (let v = 0; v < M; v += 1) {
+    const bar = bars[validIndices[v]!]!
+    opens[v] = bar.open
+    highs[v] = bar.high
+    lows[v] = bar.low
+    closes[v] = bar.close
+    volumes[v] = Number.isFinite(bar.volume) && bar.volume > 0 ? bar.volume : 0
+    typicals[v] = (bar.high + bar.low + bar.close) / 3
+  }
+
+  // 1) 对数收益率 r_v = ln(C_v / C_{v-1}) (v >= 1)
+  const logReturns = new Array<number>(M).fill(0)
+  for (let v = 1; v < M; v += 1) {
+    logReturns[v] = Math.log((closes[v] as number) / (closes[v - 1] as number))
+  }
+
+  // 2) 真实波幅 TR 与 14 日 Wilder 平滑 ATR / NATR
+  const trArr = new Float64Array(M)
+  const atrArr = new Array<number | undefined>(M).fill(undefined)
+  const natrArr = new Array<number | undefined>(M).fill(undefined)
+  trArr[0] = (highs[0] as number) - (lows[0] as number)
+  for (let v = 1; v < M; v += 1) {
+    const hl = (highs[v] as number) - (lows[v] as number)
+    const hc = Math.abs((highs[v] as number) - (closes[v - 1] as number))
+    const lc = Math.abs((lows[v] as number) - (closes[v - 1] as number))
+    trArr[v] = Math.max(hl, hc, lc)
+  }
+
+  const atrP = DV_ZSCORE_DEFAULTS.atrPeriod
+  if (M >= atrP) {
+    let trSeed = 0
+    for (let v = 0; v < atrP; v += 1) trSeed += trArr[v] as number
+    let prevAtr = trSeed / atrP
+    atrArr[atrP - 1] = prevAtr
+    natrArr[atrP - 1] = prevAtr / (closes[atrP - 1] as number)
+    for (let v = atrP; v < M; v += 1) {
+      prevAtr = (prevAtr * (atrP - 1) + (trArr[v] as number)) / atrP
+      atrArr[v] = prevAtr
+      natrArr[v] = prevAtr / (closes[v] as number)
+    }
+  }
+
+  if (M < DV_ZSCORE_WARMUP_BARS) {
+    return {
+      status: 'WARMUP',
+      validBarCount: M,
+      windowStartBarIndex: null,
+      windowEndBarIndex: null,
+      budget,
+      cycle,
+      baseUnits,
+      continuous,
+      totalInvested: 0,
+      cashRemaining: budget,
+      sharesHeld: 0,
+      avgCost: null,
+      utilizationPct: 0,
+      dcaAvgCost: null,
+      costAdvBps: null,
+      modelMaxDrawdownPct: 0,
+      dcaMaxDrawdownPct: 0,
+      events: [],
+      rejects: emptyRejects,
+      metrics,
+      markers: [],
+    }
+  }
+
+  // 3) 冷启动预热完成（v >= 124 即至少 125 根有效交易日）：逐日因果计算模块一/二/三
+  const sqrt252 = Math.sqrt(252)
+  const erWin = DV_ZSCORE_DEFAULTS.erWindow
+  const hvS = DV_ZSCORE_DEFAULTS.hvShort
+  const hvL = DV_ZSCORE_DEFAULTS.hvLong
+  const nMin = DV_ZSCORE_DEFAULTS.nMin
+  const nMax = DV_ZSCORE_DEFAULTS.nMax
+  const eps = DV_ZSCORE_DEFAULTS.EPS
+
+  const muV = new Array<number | undefined>(M).fill(undefined)
+  const sigmaV = new Array<number | undefined>(M).fill(undefined)
+  const zV = new Array<number | undefined>(M).fill(undefined)
+  const rHvV = new Array<number | undefined>(M).fill(undefined)
+  const rAtrV = new Array<number | undefined>(M).fill(undefined)
+  const vsiV = new Array<number | undefined>(M).fill(undefined)
+  const thetaV = new Array<number | undefined>(M).fill(undefined)
+  const winNV = new Array<number | undefined>(M).fill(undefined)
+
+  for (let v = DV_ZSCORE_WARMUP_BARS - 1; v < M; v += 1) {
+    // 模块一：考夫曼效率系数 ER_t -> 动态窗口 N_t -> 典型价 VWAP 均价锚 mu_t
+    const netChange = Math.abs((closes[v] as number) - (closes[v - erWin] as number))
+    let pathSum = 0
+    for (let i = 0; i < erWin; i += 1) {
+      pathSum += Math.abs((closes[v - i] as number) - (closes[v - i - 1] as number))
+    }
+    const er = clamp(netChange / (pathSum + eps), 0, 1)
+    const nT = clamp(Math.round(nMax - er * (nMax - nMin)), nMin, nMax)
+
+    let pvSum = 0
+    let volSum = 0
+    let closeSum = 0
+    const wStart = v - nT + 1
+    for (let j = wStart; j <= v; j += 1) {
+      const vol = volumes[j] as number
+      if (vol > 0) {
+        pvSum += (typicals[j] as number) * vol
+        volSum += vol
+      }
+      closeSum += closes[j] as number
+    }
+    const mu = volSum > 0 ? pvSum / volSum : closeSum / nT
+
+    // 模块二：样本标准差（N_t - 1 自由度 + 下限 0.005 * mu_t）与 Z-Score
+    let devSqSum = 0
+    for (let j = wStart; j <= v; j += 1) {
+      const delta = (closes[j] as number) - mu
+      devSqSum += delta * delta
+    }
+    const sampleStd = Math.sqrt(devSqSum / Math.max(1, nT - 1))
+    const sigma = Math.max(sampleStd, DV_ZSCORE_DEFAULTS.sigmaFloorRatio * mu)
+    const z = sigma > 0 ? ((closes[v] as number) - mu) / sigma : 0
+
+    // 模块三：HV20/HV120 比值 + NATR/SMA120(NATR) 比值 -> VSI_t -> 动态阈值 theta_t
+    const hvShort = sampleStdRange(logReturns, v - hvS + 1, v) * sqrt252
+    const hvLong = sampleStdRange(logReturns, v - hvL + 1, v) * sqrt252
+    const rHv = hvShort === 0 && hvLong === 0 ? 0 : hvShort / Math.max(hvLong, eps)
+
+    const natrNow = natrArr[v] ?? 0
+    const natrWinStart = Math.max(atrP - 1, v - hvL + 1)
+    let natrSum = 0
+    let natrCount = 0
+    for (let j = natrWinStart; j <= v; j += 1) {
+      const val = natrArr[j]
+      if (val !== undefined && Number.isFinite(val)) {
+        natrSum += val
+        natrCount += 1
+      }
+    }
+    const natrLong = natrCount > 0 ? natrSum / natrCount : 0
+    const rAtr = natrNow === 0 && natrLong === 0 ? 0 : natrNow / Math.max(natrLong, eps)
+
+    const vsi = DV_ZSCORE_DEFAULTS.vsiWHv * rHv + DV_ZSCORE_DEFAULTS.vsiWAtr * rAtr
+    const theta = clamp(
+      DV_ZSCORE_DEFAULTS.thetaBase * (Math.max(vsi, 0) ** DV_ZSCORE_DEFAULTS.thetaGamma),
+      DV_ZSCORE_DEFAULTS.thetaMin,
+      DV_ZSCORE_DEFAULTS.thetaMax,
+    )
+
+    muV[v] = mu
+    sigmaV[v] = sigma
+    zV[v] = z
+    rHvV[v] = rHv
+    rAtrV[v] = rAtr
+    vsiV[v] = vsi
+    thetaV[v] = theta
+    winNV[v] = nT
+
+    const origIdx = validIndices[v]!
+    metrics.mu[origIdx] = finiteOrUndefined(mu)
+    metrics.sigma[origIdx] = finiteOrUndefined(sigma)
+    metrics.z[origIdx] = finiteOrUndefined(z)
+    metrics.rHv[origIdx] = finiteOrUndefined(rHv)
+    metrics.rAtr[origIdx] = finiteOrUndefined(rAtr)
+    metrics.atr[origIdx] = finiteOrUndefined(atrArr[v])
+    metrics.vsi[origIdx] = finiteOrUndefined(vsi)
+    metrics.theta[origIdx] = finiteOrUndefined(theta)
+    metrics.windowN[origIdx] = nT
+    const buyTrig = mu - theta * sigma
+    const deepTrig = mu - (theta + DV_ZSCORE_DEFAULTS.stepDeltaZ * 3) * sigma
+    metrics.buyTriggerLine[origIdx] = buyTrig > 0 ? finiteOrUndefined(buyTrig) : undefined
+    metrics.deepTriggerLine[origIdx] = deepTrig > 0 ? finiteOrUndefined(deepTrig) : undefined
+  }
+
+  // 4) 确定自定义建仓周期窗口 [windowStartV, windowEndV]
+  const warmupStartV = DV_ZSCORE_WARMUP_BARS - 1
+  let windowStartV = -1
+  let windowEndV = -1
+  const validStartDay = startDay >= 20_000_101 && startDay <= 20_991_231
+  if (validStartDay) {
+    for (let v = 0; v < M; v += 1) {
+      const bar = bars[validIndices[v]!]!
+      if (utcDayNum(bar.openTime) >= startDay) {
+        windowStartV = Math.max(warmupStartV, v)
+        break
+      }
+    }
+    if (windowStartV >= warmupStartV && windowStartV < M) {
+      windowEndV = Math.min(M - 1, windowStartV + cycle - 1)
+    } else {
+      windowStartV = -1
+    }
+  } else {
+    windowStartV = Math.max(warmupStartV, M - cycle)
+    windowEndV = M - 1
+  }
+
+  // 5) 在建仓窗口内执行严格因果状态机 + 同期等额周定投基线
+  let status: DvZScoreStatus = 'ACTIVE'
+  let cashRemaining = budget
+  let totalInvested = 0
+  let sharesHeld = 0
+  let avgCost = 0
+  let lastBuyV = -1
+  let lastBuyPrice = 0
+  let freezeUntilV = -1
+
+  // 同期等额周定投基线（每 5 个有效交易日定投一次，与规范第 8 节对比口径一致）
+  const dcaScheduledSlots = windowStartV >= 0 && windowEndV >= windowStartV
+    ? Math.floor((windowEndV - windowStartV) / 5) + 1
+    : 0
+  const dcaSliceBudget = dcaScheduledSlots > 0 ? budget / dcaScheduledSlots : 0
+  let dcaInvested = 0
+  let dcaShares = 0
+  let modelMaxDrawdownPct = 0
+  let dcaMaxDrawdownPct = 0
+
+  const events: DvZScoreBuyEvent[] = []
+  const markers: IndicatorMarker[] = []
+  const baseUnitValue = budget / baseUnits
+  const maxSingleValue = DV_ZSCORE_DEFAULTS.maxSinglePct * budget
+
+  if (windowStartV >= 0 && windowEndV >= windowStartV) {
+    for (let v = windowStartV; v < M; v += 1) {
+      const origIdx = validIndices[v]!
+      const closeNow = closes[v] as number
+      const inCycle = v <= windowEndV
+
+      if (inCycle) {
+        // 同步推进周定投基线
+        if ((v - windowStartV) % 5 === 0 && dcaSliceBudget > 0) {
+          dcaInvested += dcaSliceBudget
+          dcaShares += dcaSliceBudget / closeNow
+        }
+
+        const atrNow = atrArr[v] ?? 0
+        const prevClose = v >= 1 ? (closes[v - 1] as number) : closeNow
+        const openNow = opens[v] as number
+
+        // 左尾跳空低开熔断检查（先于买入判定执行：跳空 > 3 ATR 当日及后 2 个交易日共冻结 3 日）
+        if (v >= 1 && atrNow > 0 && prevClose - openNow > DV_ZSCORE_DEFAULTS.gapBreakerAtr * atrNow) {
+          freezeUntilV = Math.max(freezeUntilV, v + 2)
+        }
+
+        if (status === 'ACTIVE') {
+          const z = zV[v]!
+          const theta = thetaV[v]!
+          const vsi = vsiV[v]!
+          const rHv = rHvV[v]!
+          const rAtr = rAtrV[v]!
+          const mu = muV[v]!
+          const sigma = sigmaV[v]!
+          const nT = winNV[v]!
+          const highNow = highs[v] as number
+          const lowNow = lows[v] as number
+          const trNow = trArr[v] as number
+          const trPrev = v >= 1 ? (trArr[v - 1] as number) : trNow
+
+          const isLimitBoard = highNow === lowNow && v >= 1 && closeNow < prevClose
+          if (v <= freezeUntilV) {
+            emptyRejects.frozen += 1
+          } else if (isLimitBoard) {
+            emptyRejects.limitDown += 1
+          } else if (z > -theta) {
+            emptyRejects.notOversold += 1
+          } else {
+            const cooldown = vsi > 1.25 ? DV_ZSCORE_DEFAULTS.cooldownHot : DV_ZSCORE_DEFAULTS.cooldownNormal
+            const cooldownPass = lastBuyV < 0 || (v - lastBuyV) >= cooldown
+            if (!cooldownPass) {
+              emptyRejects.cooldown += 1
+            } else {
+              const stepPass = sharesHeld === 0
+                || closeNow <= lastBuyPrice - DV_ZSCORE_DEFAULTS.minStepAtr * atrNow
+                || closeNow <= avgCost - DV_ZSCORE_DEFAULTS.avgCostStepAtr * atrNow
+              if (!stepPass) {
+                emptyRejects.priceStep += 1
+              } else {
+                const isPanic = vsi > DV_ZSCORE_DEFAULTS.panicVsi || rAtr > DV_ZSCORE_DEFAULTS.panicRatr
+                const decelPass = !isPanic
+                  || (v >= 1 && trNow < trPrev)
+                  || ((closeNow - lowNow) / (highNow - lowNow + eps) >= DV_ZSCORE_DEFAULTS.panicClosePos)
+                if (!decelPass) {
+                  emptyRejects.panicDecel += 1
+                } else {
+                  const excessZ = -z - theta
+                  const tier = tierOf(excessZ)
+                  const mult = multiplierOf(excessZ, tier, continuous)
+                  const orderValue = Math.min(mult * baseUnitValue, maxSingleValue, cashRemaining)
+                  if (orderValue > 0) {
+                    const sharesDelta = orderValue / closeNow
+                    sharesHeld += sharesDelta
+                    totalInvested += orderValue
+                    cashRemaining = Math.max(0, budget - totalInvested)
+                    avgCost = totalInvested / sharesHeld
+                    lastBuyV = v
+                    lastBuyPrice = closeNow
+                    if (cashRemaining <= budget * 1e-6) {
+                      cashRemaining = 0
+                      totalInvested = budget
+                      avgCost = totalInvested / sharesHeld
+                      status = 'ACCUMULATION_COMPLETE'
+                    }
+                    const utilizationPct = (totalInvested / budget) * 100
+                    const dcaAvgNow = dcaShares > 0 ? dcaInvested / dcaShares : null
+                    const costAdvNow = dcaAvgNow !== null && dcaAvgNow > 0
+                      ? ((dcaAvgNow - avgCost) / dcaAvgNow) * 10_000
+                      : null
+                    const regime = regimeOf(vsi, rAtr)
+                    const date = utcDayIso(bars[origIdx]!.openTime)
+                    const event: DvZScoreBuyEvent = {
+                      barIndex: origIdx,
+                      validIndex: v,
+                      date,
+                      price: closeNow,
+                      mu,
+                      sigma,
+                      z,
+                      theta,
+                      vsi,
+                      rHv,
+                      rAtr,
+                      atr: atrNow,
+                      windowN: nT,
+                      regime,
+                      tier,
+                      multiplier: mult,
+                      orderValue,
+                      sharesDelta,
+                      sharesHeldAfter: sharesHeld,
+                      totalInvestedAfter: totalInvested,
+                      cashRemainingAfter: cashRemaining,
+                      avgCostAfter: avgCost,
+                      utilizationPctAfter: utilizationPct,
+                      dcaAvgCostAtBar: dcaAvgNow,
+                      costAdvBpsAtBar: costAdvNow,
+                      completedAfter: status === 'ACCUMULATION_COMPLETE',
+                    }
+                    events.push(event)
+                    const palette = TIER_META[tier]
+                    markers.push({
+                      barIndex: origIdx,
+                      position: 'belowBar',
+                      shape: 'arrowUp',
+                      color: palette.light,
+                      darkColor: palette.dark,
+                      text: `T${tier} ${formatCompactAmount(orderValue)}`,
+                      title: status === 'ACCUMULATION_COMPLETE' ? `${palette.title}（已满仓）` : palette.title,
+                      rows: buildMarkerRows(event, budget),
+                    })
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        // 记录建仓周期内的最大浮亏（以当时累计投入市值相对成本的回撤百分比计）
+        if (sharesHeld > 0 && avgCost > 0) {
+          const dd = Math.max(0, ((avgCost - closeNow) / avgCost) * 100)
+          if (dd > modelMaxDrawdownPct) modelMaxDrawdownPct = dd
+        }
+        if (dcaShares > 0 && dcaInvested > 0) {
+          const dcaCostNow = dcaInvested / dcaShares
+          const dcaDd = Math.max(0, ((dcaCostNow - closeNow) / dcaCostNow) * 100)
+          if (dcaDd > dcaMaxDrawdownPct) dcaMaxDrawdownPct = dcaDd
+        }
+      }
+
+      if (sharesHeld > 0) {
+        metrics.avgCostLine[origIdx] = finiteOrUndefined(avgCost)
+      }
+      metrics.investedPctLine[origIdx] = finiteOrUndefined((totalInvested / budget) * 100)
+    }
+  }
+
+  const finalAvgCost = sharesHeld > 0 ? avgCost : null
+  const finalDcaAvg = dcaShares > 0 ? dcaInvested / dcaShares : null
+  const finalCostAdvBps = finalAvgCost !== null && finalDcaAvg !== null && finalDcaAvg > 0
+    ? ((finalDcaAvg - finalAvgCost) / finalDcaAvg) * 10_000
+    : null
+
+  return {
+    status,
+    validBarCount: M,
+    windowStartBarIndex: windowStartV >= 0 ? validIndices[windowStartV]! : null,
+    windowEndBarIndex: windowEndV >= 0 ? validIndices[windowEndV]! : null,
+    budget,
+    cycle,
+    baseUnits,
+    continuous,
+    totalInvested,
+    cashRemaining,
+    sharesHeld,
+    avgCost: finalAvgCost,
+    utilizationPct: (totalInvested / budget) * 100,
+    dcaAvgCost: finalDcaAvg,
+    costAdvBps: finalCostAdvBps,
+    modelMaxDrawdownPct,
+    dcaMaxDrawdownPct,
+    events,
+    rejects: emptyRejects,
+    metrics,
+    markers,
+  }
+}
+
+/** 预置主图指标定义（默认不激活，不设 defaultActive）。 */
+export const dvZScoreIndicatorDefinition: IndicatorDefinition = {
+  id: DV_ZSCORE_ID,
+  pane: 'main',
+  title: 'DV-ZScore',
+  description:
+    '动态波动率感知分批建仓主图指标（默认不启用）。'
+    + '结合考夫曼 ER 动态伸缩窗口 N∈[10,60] 计算典型价 VWAP 均价锚 μ（无成交量标的退化为 SMA），'
+    + '以 HV(20/120) 与 NATR(14/120) 融合情绪指数 VSI 动态映射超跌阈值 θ∈[0.75,2.25] 并按 Z-Score 分级加码（支持阶梯与连续模式），'
+    + '串联冷却期（常态 2 日/过热 3 日）、ATR 价格台阶、跳空 >3ATR 熔断冻结 3 日、一字跌停与极端波动减速确认。'
+    + '支持自定义总建仓金额、建仓周期（0 代表近 N 个有效交易日，或输入 YYYYMMDD 固定起点）、基准份数 K。'
+    + '注：日线研究模式按收盘价精确金额成交，不依赖实时盘口价差/一手股数取整。',
+  params: [
+    { key: 'budget', label: '总建仓金额', default: DV_ZSCORE_DEFAULTS.defaultBudget, min: 1000, max: 100_000_000 },
+    { key: 'cycle', label: '建仓周期(日)', default: DV_ZSCORE_DEFAULTS.defaultCycle, min: 10, max: 500 },
+    { key: 'baseUnits', label: '基准份数(K)', default: DV_ZSCORE_DEFAULTS.baseUnitsK, min: 5, max: 50 },
+    { key: 'startDay', label: '起始日(0近N日)', default: DV_ZSCORE_DEFAULTS.defaultStartDay, min: 0, max: 20_991_231 },
+    {
+      key: 'continuous',
+      label: '连续加码模式',
+      default: DV_ZSCORE_DEFAULTS.defaultContinuous,
+      min: 0,
+      max: 1,
+      optionsSource: 'on-off',
+    },
+  ],
+  compute(bars, params): IndicatorOutput[] {
+    const sim = simulateDvZScore(bars, params)
+    return [
+      {
+        key: '均价锚',
+        kind: 'line',
+        color: '#d97706',
+        themeColor: { light: '#d97706', dark: '#f59e0b' },
+        values: sim.metrics.mu,
+        lineWidth: 1.5,
+        precision: 2,
+      },
+      {
+        key: '低吸线',
+        kind: 'line',
+        color: '#2563eb',
+        themeColor: { light: '#2563eb', dark: '#60a5fa' },
+        values: sim.metrics.buyTriggerLine,
+        lineWidth: 1.5,
+        lineStyle: 'dashed',
+        showLastValue: true,
+        precision: 2,
+      },
+      {
+        key: '深跌线',
+        kind: 'line',
+        color: '#7c3aed',
+        themeColor: { light: '#7c3aed', dark: '#a78bfa' },
+        values: sim.metrics.deepTriggerLine,
+        lineWidth: 1,
+        lineStyle: 'dotted',
+        hideReadout: true,
+        precision: 2,
+      },
+      {
+        key: '建仓均价',
+        kind: 'line',
+        color: '#0d9488',
+        themeColor: { light: '#0d9488', dark: '#2dd4bf' },
+        values: sim.metrics.avgCostLine,
+        lineWidth: 2,
+        showLastValue: true,
+        precision: 2,
+        markers: sim.markers,
+      },
+      {
+        key: 'Z',
+        kind: 'line',
+        color: '#475569',
+        themeColor: { light: '#475569', dark: '#94a3b8' },
+        values: sim.metrics.z,
+        readoutOnly: true,
+        precision: 2,
+      },
+      {
+        key: 'VSI',
+        kind: 'line',
+        color: '#6366f1',
+        themeColor: { light: '#6366f1', dark: '#818cf8' },
+        values: sim.metrics.vsi,
+        readoutOnly: true,
+        precision: 2,
+      },
+      {
+        key: '已投%',
+        kind: 'line',
+        color: '#0d9488',
+        themeColor: { light: '#0d9488', dark: '#2dd4bf' },
+        values: sim.metrics.investedPctLine,
+        readoutOnly: true,
+        precision: 1,
+      },
+    ]
+  },
+}

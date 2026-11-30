@@ -112,6 +112,8 @@ interface LineReading {
   side: string
   truncated: boolean
   ineffective: boolean
+  /** 仅读数维度（非价格量纲，如 Z-Score / VSI / 已投%），不参与支撑/阻力价位排行。 */
+  readout_only?: boolean
   note: string
 }
 
@@ -511,6 +513,7 @@ export function createIndicatorValuesTool(deps: IndicatorValuesDeps) {
         const truncated = keyDay !== null && anchorIndex === 0 && firstBarDay > keyDay
         const effective = anchorIndex >= 0 && !truncated && lastValue !== undefined
         const value = effective ? round(lastValue!, 3) : null
+        const readoutOnly = output.readoutOnly === true
         lines.push({
           key: output.key,
           key_day: keyDay,
@@ -518,10 +521,15 @@ export function createIndicatorValuesTool(deps: IndicatorValuesDeps) {
           value,
           bars_since: anchorIndex >= 0 ? bars.length - anchorIndex : 0,
           latest_close: lastClose ?? 0,
-          distance_pct: value === null || lastClose === null ? null : round((lastClose - value) / value * 100, 2),
-          side: value === null ? (truncated ? '锚点截断' : '未生效') : lastClose !== null && lastClose >= value ? '价格在上' : '价格在下',
+          distance_pct: readoutOnly || value === null || lastClose === null ? null : round((lastClose - value) / value * 100, 2),
+          side: value === null
+            ? (truncated ? '锚点截断' : '未生效')
+            : readoutOnly
+              ? '指标读数'
+              : lastClose !== null && lastClose >= value ? '价格在上' : '价格在下',
           truncated,
           ineffective: value === null,
+          ...(readoutOnly ? { readout_only: true } : {}),
           note: truncated
             ? `锚点被截断：窗口首根 ${String(payload.window_first_bar)} 已晚于关键日 ${keyDay}，真锚点不在数据内 → 不给数（加大窗口或补更早的日 K）`
             : value === null
@@ -552,7 +560,7 @@ export function createIndicatorValuesTool(deps: IndicatorValuesDeps) {
       }
       lines.sort((a, b) => (a.key_day ?? 0) - (b.key_day ?? 0))
 
-      const effectiveLines = lines.filter((line): line is LineReading => line.value !== null && line.key !== null)
+      const effectiveLines = lines.filter((line): line is LineReading => line.value !== null && line.key !== null && line.readout_only !== true)
       const close = lastClose ?? 0
       const supports = effectiveLines.filter(line => line.value !== null && line.value <= close).sort((a, b) => (b.value ?? 0) - (a.value ?? 0))
       const resistances = effectiveLines.filter(line => line.value !== null && line.value > close).sort((a, b) => (a.value ?? 0) - (b.value ?? 0))

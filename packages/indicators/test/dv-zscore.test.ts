@@ -1,0 +1,454 @@
+/**
+ * DV-ZScore 动态波动率感知分批建仓主图指标单元测试（BDD 规范）：
+ * - 预置元数据与默认不激活约定
+ * - 模块一/二/三手算精校（ER/N/VWAP/SMA 降级/样本标准差下限/HV/Wilder ATR/VSI/theta）
+ * - 冷启动预热（<125 根不出值不买）与停牌零成交剔除（不前向填充）
+ * - 第 4 节全部风控门控（预算硬顶、冷却期 2/3 日、ATR 台阶、跳空 3ATR 熔断 3 日、一字跌停、极端波动减速）
+ * - 自定义总建仓金额、建仓周期、起始日与连续加码模式
+ * - 无未来函数不变量（截断等价）与第 8 节三类行情（震荡/单边阴跌/急跌 V 反）压力测试
+ */
+import { describe, expect, it } from 'vitest'
+import type { Kline } from '../src/index.ts'
+import {
+  DV_ZSCORE_DEFAULTS,
+  DV_ZSCORE_ID,
+  DV_ZSCORE_WARMUP_BARS,
+  presetDefinitions,
+  simulateDvZScore,
+} from '../src/index.ts'
+
+const DAY = 86_400_000
+const START_MS = Date.UTC(2025, 0, 2)
+
+function dvDef() {
+  const def = presetDefinitions().find(d => d.id === DV_ZSCORE_ID)
+  if (def === undefined) throw new Error('dv-zscore preset missing')
+  return def
+}
+
+function makeBar(index: number, opts: {
+  open: number
+  high: number
+  low: number
+  close: number
+  volume?: number
+}): Kline {
+  const openTime = START_MS + index * DAY
+  return {
+    openTime,
+    closeTime: openTime + DAY - 1,
+    open: opts.open,
+    high: opts.high,
+    low: opts.low,
+    close: opts.close,
+    volume: opts.volume ?? 10_000,
+  }
+}
+
+function makeRangeBars(
+  count: number,
+  priceAt: (index: number) => number,
+  options: { spread?: number; volumeAt?: (index: number) => number } = {},
+): Kline[] {
+  const spread = options.spread ?? 0.8
+  return Array.from({ length: count }, (_, i) => {
+    const close = priceAt(i)
+    const prev = i === 0 ? close : priceAt(i - 1)
+    const open = (prev + close) / 2
+    const high = Math.max(open, close) + spread
+    const low = Math.max(0.01, Math.min(open, close) - spread)
+    return makeBar(i, {
+      open,
+      high,
+      low,
+      close,
+      volume: options.volumeAt ? options.volumeAt(i) : 10_000 + (i % 7) * 500,
+    })
+  })
+}
+
+function yyyymmdd(openTime: number): number {
+  const d = new Date(openTime)
+  return d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate()
+}
+
+describe('DV-ZScore 预置定义与默认状态', () => {
+  it('用户在指标库查看 DV-ZScore 时，它是主图指标、默认不激活、支持金额与周期等自定义参数', () => {
+    // Given: 全量预置指标列表
+    const def = dvDef()
+
+    // When: 读取元数据与默认计算输出结构
+    const keys = def.params.map(p => p.key)
+
+    // Then: 主图归属、默认不激活、参数齐全、7 条输出契约正确
+    expect(def.id).toBe('dv-zscore')
+    expect(def.title).toBe('DV-ZScore')
+    expect(def.pane).toBe('main')
+    expect(def.defaultActive).toBeUndefined()
+    expect(keys).toEqual(['budget', 'cycle', 'baseUnits', 'startDay', 'continuous'])
+    expect(def.params.find(p => p.key === 'budget')?.default).toBe(100_000)
+    expect(def.params.find(p => p.key === 'cycle')?.default).toBe(120)
+    expect(def.params.find(p => p.key === 'continuous')?.optionsSource).toBe('on-off')
+
+    const sample = makeRangeBars(30, i => 100 + i * 0.2)
+    const outputs = def.compute(sample, { budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 })
+    expect(outputs).toHaveLength(7)
+    expect(outputs.map(o => o.key)).toEqual(['均价锚', '低吸线', '深跌线', '建仓均价', 'Z', 'VSI', '已投%'])
+    expect(outputs[1]?.lineStyle).toBe('dashed')
+    expect(outputs[1]?.showLastValue).toBe(true)
+    expect(outputs[2]?.lineStyle).toBe('dotted')
+    expect(outputs[2]?.hideReadout).toBe(true)
+    expect(outputs[3]?.showLastValue).toBe(true)
+    expect(outputs[4]?.readoutOnly).toBe(true)
+    expect(outputs[5]?.readoutOnly).toBe(true)
+    expect(outputs[6]?.readoutOnly).toBe(true)
+    for (const output of outputs) {
+      expect(output.values).toHaveLength(sample.length)
+      expect(output.values.every(v => v === undefined)).toBe(true)
+    }
+  })
+})
+
+describe('DV-ZScore 核心数学模型与预处理', () => {
+  it('用户遇到不足 125 个有效交易日或混入停牌零成交日时，严格处于 WARMUP 且停牌日不前向填充', () => {
+    // Given: 124 根正常日线（少于 125）+ 5 根停牌零成交日线
+    const bars124 = makeRangeBars(124, i => 50 + Math.sin(i / 4) * 2)
+    bars124.splice(30, 0, makeBar(30, { open: 50, high: 50, low: 50, close: 50, volume: 0 }))
+    bars124.splice(80, 0, makeBar(80, { open: 51, high: 51, low: 51, close: 51, volume: 0 }))
+
+    // When: 运行模拟（总长度 126，但有效样本只有 124）
+    const warmup = simulateDvZScore(bars124, { budget: 100_000, cycle: 60 })
+
+    // Then: 仍处于 WARMUP，零输出、零买入
+    expect(warmup.validBarCount).toBe(124)
+    expect(warmup.status).toBe('WARMUP')
+    expect(warmup.events).toHaveLength(0)
+    expect(warmup.metrics.mu.every(v => v === undefined)).toBe(true)
+
+    // Given: 再追加 1 根有效日线达到 125 根，且保留停牌零成交日
+    const bars125 = [...bars124, makeBar(bars124.length, { open: 48, high: 49, low: 47, close: 47.5, volume: 12_000 })]
+
+    // When: 再次模拟
+    const active = simulateDvZScore(bars125, { budget: 100_000, cycle: 60 })
+
+    // Then: 第 125 根有效日线退出 WARMUP；两个停牌零成交下标依然是 undefined（不前向填充）
+    expect(active.validBarCount).toBe(125)
+    expect(active.status).toBe('ACTIVE')
+    expect(active.metrics.mu[30]).toBeUndefined()
+    expect(active.metrics.mu[80]).toBeUndefined()
+    expect(active.metrics.mu[bars125.length - 1]).toBeTypeOf('number')
+  })
+
+  it('用户在单边强趋势与平盘震荡间切换时，动态窗口 N 在 10 与 60 间正确伸缩且无量标的退化为 SMA', () => {
+    // Given: 140 根先严格横向交替震荡、末段连续单边上涨的无成交量序列（volume = 0）
+    const prices: number[] = []
+    for (let i = 0; i < 120; i += 1) {
+      prices.push(i % 2 === 0 ? 100 : 102)
+    }
+    for (let i = 120; i < 145; i += 1) {
+      prices.push(102 + (i - 120) * 1.5)
+    }
+    const indexBars = prices.map((c, i) => makeBar(i, { open: c, high: c + 0.5, low: c - 0.5, close: c, volume: 0 }))
+
+    // When: 运行 DV-ZScore（所有 bar volume=0 触发无量指数 SMA 退化分支）
+    const res = simulateDvZScore(indexBars, { budget: 100_000, cycle: 30 })
+
+    // Then: 震荡末期（idx=124 仅含 4 根单边）ER 较低、窗口更大；单边 25 日后（idx=144）ER=1 -> N=10 且 mu=近10日SMA
+    const nOsc = res.metrics.windowN[124]!
+    const nTrend = res.metrics.windowN[144]!
+    expect(nOsc).toBeGreaterThan(20)
+    expect(nTrend).toBe(DV_ZSCORE_DEFAULTS.nMin)
+    const last10Sma = prices.slice(-10).reduce((a, b) => a + b, 0) / 10
+    expect(res.metrics.mu[144]).toBeCloseTo(last10Sma, 8)
+  })
+
+  it('用户在极低波动横盘标的运行模型时，标准差受 0.005*mu 下限保护且无除零或 NaN', () => {
+    // Given: 140 根几近完全平坦的序列（波动 < 0.001），且带有限成交量
+    const flatBars = makeRangeBars(140, () => 100, { spread: 0.001 })
+
+    // When: 模拟并检查最后 15 根
+    const res = simulateDvZScore(flatBars, { budget: 50_000, cycle: 20 })
+
+    // Then: sigma 被钳在 0.005 * mu 附近，theta 被钳在下限 0.75，全部数字有限
+    const lastMu = res.metrics.mu[139]!
+    const lastSigma = res.metrics.sigma[139]!
+    expect(lastSigma).toBeCloseTo(0.005 * lastMu, 6)
+    expect(res.metrics.theta[139]).toBe(DV_ZSCORE_DEFAULTS.thetaMin)
+    expect(res.metrics.z[139]).toBeCloseTo((100 - lastMu) / lastSigma, 8)
+    for (const val of Object.values(res.metrics).flat()) {
+      if (val !== undefined) expect(Number.isFinite(val)).toBe(true)
+    }
+  })
+
+  it('用户核对手算 Rolling VWAP 与标准差时，N_t-1 自由度、VSI 与 theta 上下界与公式严格吻合', () => {
+    // Given: 135 根平滑上涨、第 136 根起稳步波动的序列，核对第 129 根手算值
+    const bars = makeRangeBars(136, i => 100 + Math.sin(i / 6) * 3 + i * 0.1)
+
+    // When: 模拟计算
+    const res = simulateDvZScore(bars, { budget: 100_000, cycle: 20 })
+    const t = 130
+    const nT = res.metrics.windowN[t]!
+
+    // Hand-calculate Rolling VWAP & sample stdev (ddof = 1) over [t - nT + 1 .. t]
+    let pv = 0
+    let vv = 0
+    for (let j = t - nT + 1; j <= t; j += 1) {
+      const b = bars[j]!
+      const tp = (b.high + b.low + b.close) / 3
+      pv += tp * b.volume
+      vv += b.volume
+    }
+    const expectedMu = pv / vv
+    let sq = 0
+    for (let j = t - nT + 1; j <= t; j += 1) {
+      const d = bars[j]!.close - expectedMu
+      sq += d * d
+    }
+    const expectedSigma = Math.max(Math.sqrt(sq / (nT - 1)), 0.005 * expectedMu)
+    const expectedZ = (bars[t]!.close - expectedMu) / expectedSigma
+
+    // Then: 均价锚、标准差、Z 与 theta 区间完全匹配
+    expect(res.metrics.mu[t]).toBeCloseTo(expectedMu, 10)
+    expect(res.metrics.sigma[t]).toBeCloseTo(expectedSigma, 10)
+    expect(res.metrics.z[t]).toBeCloseTo(expectedZ, 10)
+    expect(res.metrics.theta[t]).toBeGreaterThanOrEqual(DV_ZSCORE_DEFAULTS.thetaMin)
+    expect(res.metrics.theta[t]).toBeLessThanOrEqual(DV_ZSCORE_DEFAULTS.thetaMax)
+  })
+})
+
+describe('DV-ZScore 风控门控、自定义参数与因果不变量', () => {
+  it('用户自定义总建仓金额与周期时，单笔金额随预算等比例缩放且严格限制在周期内交易', () => {
+    // Given: 前 140 根震荡，第 140..155 根温和下跌触发买点，之后 20 根在另一个窗口外下跌
+    const bars = makeRangeBars(190, (i) => {
+      if (i < 135) return 100 + Math.sin(i / 5) * 2
+      if (i < 160) return 100 - (i - 135) * 0.6
+      return 85 + Math.sin(i / 4) * 1.5
+    })
+    const startDay = yyyymmdd(bars[135]!.openTime)
+
+    // When: 固定起始日，分别以 100k 和 300k 预算、以及 25 日周期运行
+    const res100 = simulateDvZScore(bars, { budget: 100_000, cycle: 25, baseUnits: 20, startDay, continuous: 0 })
+    const res300 = simulateDvZScore(bars, { budget: 300_000, cycle: 25, baseUnits: 20, startDay, continuous: 0 })
+
+    // Then: 买点日期与次数一致，投入金额严格按 3 倍缩放，所有买点均落在 [135, 159] 周期内
+    expect(res100.events.length).toBeGreaterThanOrEqual(2)
+    expect(res300.events.map(e => e.barIndex)).toEqual(res100.events.map(e => e.barIndex))
+    expect(res300.totalInvested).toBeCloseTo(res100.totalInvested * 3, 6)
+    for (const ev of res100.events) {
+      expect(ev.barIndex).toBeGreaterThanOrEqual(135)
+      expect(ev.barIndex).toBeLessThanOrEqual(159)
+      expect(ev.orderValue).toBeLessThanOrEqual(0.15 * 100_000 + 1e-9)
+    }
+  })
+
+  it('用户遇到跳空低开超过 3*ATR 或一字跌停时，触发左尾熔断冻结 3 日并拦截跌停板买入', () => {
+    // Given: 135 根正常振幅震荡（ATR ≈ 1.4），第 136 根在较小开盘下封死一字跌停（未触发 3 ATR 跳空），第 141 根大幅跳空低开 (> 3 ATR)
+    const bars = makeRangeBars(155, i => 100 + (i % 4 - 1.5) * 0.8, { spread: 0.7 })
+    // 第 136 根：前收 101.2，一字跌停开盘/最高/最低/收盘 = 97.5（H === L 且跌于前收，跳空 3.7 < 3 * ATR≈4.8，由一字跌停规则拦截）
+    for (let i = 134; i <= 135; i += 1) {
+      bars[i] = makeBar(i, { open: 100, high: 102, low: 98.5, close: 100.5, volume: 10_000 })
+    }
+    bars[136] = makeBar(136, { open: 97.5, high: 97.5, low: 97.5, close: 97.5, volume: 100 })
+    // 第 137~140 根回到常态
+    for (let i = 137; i <= 140; i += 1) {
+      bars[i] = makeBar(i, { open: 100, high: 100.6, low: 99.4, close: 100, volume: 10_000 })
+    }
+    // 第 141 根：跳空低开 > 3 ATR（前收 100，open=89，3*ATR≈5）并延续低位至 146
+    for (let i = 141; i <= 146; i += 1) {
+      bars[i] = makeBar(i, { open: 89, high: 89.6, low: 88.4, close: 89, volume: 12_000 })
+    }
+
+    // When: 从第 135 根启动建仓
+    const res = simulateDvZScore(bars, { budget: 100_000, cycle: 20, startDay: yyyymmdd(bars[135]!.openTime) })
+
+    // Then: 第 136 根被一字跌停拦截；第 141..143 连续 3 日被冻结拦截，解冻后（>=144）才恢复低吸
+    expect(res.rejects.limitDown).toBeGreaterThanOrEqual(1)
+    expect(res.rejects.frozen).toBeGreaterThanOrEqual(2)
+    expect(res.events.some(e => e.barIndex === 136)).toBe(false)
+    expect(res.events.some(e => e.barIndex >= 141 && e.barIndex <= 143)).toBe(false)
+    expect(res.events.some(e => e.barIndex >= 144)).toBe(true)
+  })
+
+  it('用户遇到连续超跌买点时，受冷却期（2/3 日）与 ATR 价格台阶约束拦截扎堆加仓', () => {
+    // Given: 130 根震荡后连续下跌，期间穿插横盘小幅反弹测试台阶与冷却期拦截
+    const bars = makeRangeBars(160, (i) => {
+      if (i < 130) return 100 + Math.sin(i / 5) * 1.2
+      if (i === 132 || i === 133) return 95.0 // 连续两天在极接近价位
+      if (i >= 134 && i < 142) return 95.0 - (i - 134) * 0.1 // 跌幅不足 0.5 ATR
+      return 92 - (i - 142) * 0.8
+    }, { spread: 1.0 })
+
+    // When: 从第 130 根起建仓
+    const res = simulateDvZScore(bars, { budget: 100_000, cycle: 30, startDay: yyyymmdd(bars[130]!.openTime) })
+
+    // Then: 发生过冷却期和/或价格台阶拦截，任意相邻两次成交间隔 >= 2 个交易日
+    expect(res.rejects.cooldown + res.rejects.priceStep).toBeGreaterThan(0)
+    for (let k = 1; k < res.events.length; k += 1) {
+      const prev = res.events[k - 1]!
+      const curr = res.events[k]!
+      const minGap = curr.vsi > 1.25 ? 3 : 2
+      expect(curr.validIndex - prev.validIndex).toBeGreaterThanOrEqual(minGap)
+    }
+  })
+
+  it('用户在极端恐慌态（VSI > 2.0）下，未出现下跌减速时拦截，出现振幅收窄或收盘承接时放行', () => {
+    // Given: 140 根极窄幅波动（spread 0.2），随后第 141..143 根突现剧烈恐慌大跌（VSI >> 2.0）
+    // 第 141..142 根振幅放大且收在最低点附近（既未收窄也无承接 -> 拦截）；第 143 根深跌后 TR 收窄且收盘承接 >= 0.30 -> 放行
+    const bars = makeRangeBars(150, i => (i < 140 ? 100 + (i % 2) * 0.15 : 100), { spread: 0.2 })
+    bars[141] = makeBar(141, { open: 99.5, high: 99.8, low: 92.0, close: 92.1, volume: 30_000 })
+    bars[142] = makeBar(142, { open: 92.0, high: 95.0, low: 85.0, close: 85.2, volume: 40_000 })
+    bars[143] = makeBar(143, { open: 84.0, high: 84.2, low: 75.5, close: 78.8, volume: 12_000 })
+
+    // When: 从第 140 根运行
+    const res = simulateDvZScore(bars, { budget: 100_000, cycle: 15, startDay: yyyymmdd(bars[140]!.openTime) })
+
+    // Then: 第 141/142 根均处于恐慌且未减速而被拦截，第 143 根因 TR 收窄且收盘位置 >= 0.30 放行
+    expect(res.rejects.panicDecel).toBeGreaterThanOrEqual(1)
+    expect(res.events.some(e => e.barIndex === 141 || e.barIndex === 142)).toBe(false)
+    expect(res.events.some(e => e.barIndex === 143 && e.regime === '极端恐慌')).toBe(true)
+  })
+
+  it('用户将连续加码模式设为开或打满总预算时，倍率按幂函数计算且满仓后切换为 ACCUMULATION_COMPLETE', () => {
+    // Given: 连续深跌场景，设总预算 50000、基准份数 5（单份 10000，单笔上限 7500），快速打满预算
+    const bars = makeRangeBars(180, (i) => {
+      if (i < 130) return 100 + Math.sin(i / 4) * 1.5
+      return 100 - (i - 130) * 1.4
+    }, { spread: 0.7 })
+    const startDay = yyyymmdd(bars[130]!.openTime)
+
+    // When: 开启连续模式且小份数打满预算
+    const res = simulateDvZScore(bars, { budget: 30_000, cycle: 50, baseUnits: 5, startDay, continuous: 1 })
+
+    // Then: 倍率包含非整数阶梯小数且 <= 3.0，资金打满后停止下单并标为 ACCUMULATION_COMPLETE
+    expect(res.continuous).toBe(true)
+    expect(res.status).toBe('ACCUMULATION_COMPLETE')
+    expect(res.cashRemaining).toBe(0)
+    expect(res.totalInvested).toBeCloseTo(30_000, 6)
+    for (const ev of res.events) {
+      expect(ev.multiplier).toBeGreaterThanOrEqual(1.0)
+      expect(ev.multiplier).toBeLessThanOrEqual(3.0)
+    }
+  })
+
+  it('用户核验无未来函数不变量时，截断历史到 t 日与全量运行在 t 日的输出与已发生买点完全一致', () => {
+    // Given: 220 根真实感合成日线，固定第 130 根为起始日
+    const bars = makeRangeBars(220, (i) => {
+      if (i < 130) return 100 + Math.sin(i / 6) * 4
+      return 100 + Math.sin(i / 7) * 8 - (i - 130) * 0.05
+    })
+    const startDay = yyyymmdd(bars[130]!.openTime)
+    const params = { budget: 100_000, cycle: 90, baseUnits: 20, startDay, continuous: 0 }
+
+    // When: 全量计算 vs 截断至第 180 根（含第 180 根）
+    const full = simulateDvZScore(bars, params)
+    const cutT = 180
+    const prefix = simulateDvZScore(bars.slice(0, cutT + 1), params)
+
+    // Then: 截至 cutT 日的每条指标值与全部成交事件逐位相等
+    expect(prefix.metrics.mu[cutT]).toBe(full.metrics.mu[cutT])
+    expect(prefix.metrics.sigma[cutT]).toBe(full.metrics.sigma[cutT])
+    expect(prefix.metrics.z[cutT]).toBe(full.metrics.z[cutT])
+    expect(prefix.metrics.vsi[cutT]).toBe(full.metrics.vsi[cutT])
+    expect(prefix.metrics.theta[cutT]).toBe(full.metrics.theta[cutT])
+    expect(prefix.metrics.windowN[cutT]).toBe(full.metrics.windowN[cutT])
+    expect(prefix.metrics.avgCostLine[cutT]).toBe(full.metrics.avgCostLine[cutT])
+    const fullUpToT = full.events.filter(e => e.barIndex <= cutT).map(e => ({ barIndex: e.barIndex, orderValue: e.orderValue, price: e.price }))
+    const prefixEvents = prefix.events.map(e => ({ barIndex: e.barIndex, orderValue: e.orderValue, price: e.price }))
+    expect(prefixEvents).toEqual(fullUpToT)
+  })
+})
+
+describe('DV-ZScore 第 8 节三类行情压力测试', () => {
+  it('用户在（A）横盘宽幅震荡市回测时，建仓均价显著优于同期等额周定投（CostAdv > +100 bps）', () => {
+    // Given: 125 根预热期 + 120 根含多轮渐深回撤的宽幅震荡箱体
+    const bars = makeRangeBars(DV_ZSCORE_WARMUP_BARS + 120, (i) => {
+      if (i < DV_ZSCORE_WARMUP_BARS) return 100 + Math.sin(i / 7) * 4
+      const k = i - DV_ZSCORE_WARMUP_BARS
+      if (k < 30) return 100 - Math.sin((k / 30) * Math.PI) * 10
+      if (k < 60) return 100 - Math.sin(((k - 30) / 30) * Math.PI) * 14
+      if (k < 90) return 100 - Math.sin(((k - 60) / 30) * Math.PI) * 18
+      return 100 - Math.sin(((k - 90) / 30) * Math.PI) * 22
+    }, { spread: 0.9 })
+
+    // When: 运行默认 120 日建仓周期
+    const res = simulateDvZScore(bars, { budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 })
+
+    // Then: 建仓利用率 60%~100% 且成本优势显著高于 +100 bps
+    expect(res.utilizationPct).toBeGreaterThanOrEqual(60)
+    expect(res.utilizationPct).toBeLessThanOrEqual(100)
+    expect(res.costAdvBps).not.toBeNull()
+    expect(res.costAdvBps!).toBeGreaterThan(100)
+  })
+
+  it('用户在（B）单边阴跌市回测时，建仓期最大浮亏同时优于等额周定投与静态 -1σ 基线', () => {
+    // Given: 125 根震荡预热 + 120 根波动逐渐放大的单边阴跌与筑底（100 -> 58）
+    const bars = Array.from({ length: DV_ZSCORE_WARMUP_BARS + 120 }, (_, i) => {
+      let c: number
+      if (i < DV_ZSCORE_WARMUP_BARS) {
+        c = 100 + Math.sin(i / 6) * 2.2
+      } else {
+        const k = i - DV_ZSCORE_WARMUP_BARS
+        c = k < 80
+          ? 100 - k * 0.52 + Math.sin(k * 0.7) * (1.2 + k * 0.04)
+          : 58 + Math.sin(k * 0.5) * 3.0
+      }
+      const prev = i === 0 ? c : c + 0.3
+      const amp = i < DV_ZSCORE_WARMUP_BARS ? 0.6 : 0.8 + ((i - DV_ZSCORE_WARMUP_BARS) % 5) * 0.5
+      return makeBar(i, {
+        open: prev,
+        high: Math.max(prev, c) + amp,
+        low: Math.max(0.1, Math.min(prev, c) - amp),
+        close: c,
+        volume: 10_000 + (i % 6) * 1200,
+      })
+    })
+
+    // When: 分别运行 DV-ZScore 与无动态阈值的静态 -1σ 买入基线
+    const res = simulateDvZScore(bars, { budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 })
+    let sCash = 100_000
+    let sShares = 0
+    let staticMaxDd = 0
+    for (let i = DV_ZSCORE_WARMUP_BARS; i < bars.length; i += 1) {
+      const win = bars.slice(i - 19, i + 1).map(b => b.close)
+      const mu = win.reduce((a, b) => a + b, 0) / 20
+      const sd = Math.sqrt(win.reduce((a, b) => a + (b - mu) ** 2, 0) / 19)
+      const c = bars[i]!.close
+      if (sCash > 0 && (c - mu) / sd <= -1.0) {
+        const v = Math.min(5000, sCash)
+        sCash -= v
+        sShares += v / c
+      }
+      if (sShares > 0) {
+        const avg = (100_000 - sCash) / sShares
+        staticMaxDd = Math.max(staticMaxDd, ((avg - c) / avg) * 100)
+      }
+    }
+    const staticAvgCost = (100_000 - sCash) / sShares
+
+    // Then: 高波下跌期浮亏控制同时优于周定投与静态 -1σ，建仓均价显著优于静态 -1σ
+    expect(res.events.length).toBeGreaterThanOrEqual(3)
+    expect(res.avgCost!).toBeLessThan(staticAvgCost)
+    expect(res.modelMaxDrawdownPct).toBeLessThan(res.dcaMaxDrawdownPct)
+    expect(res.modelMaxDrawdownPct).toBeLessThan(staticMaxDd)
+  })
+
+  it('用户在（C）急跌 V 型反转市回测时，在低位放大建仓且成本显著优于周定投（CostAdv > +100 bps）', () => {
+    // Given: 125 根预热 + 100 根高位平台后急跌砸坑再 V 型反转（100 -> 70 -> 100）
+    const bars = makeRangeBars(DV_ZSCORE_WARMUP_BARS + 100, (i) => {
+      if (i < DV_ZSCORE_WARMUP_BARS) return 100 + Math.sin(i / 6) * 3
+      const k = i - DV_ZSCORE_WARMUP_BARS
+      if (k < 25) return 100 + Math.sin(k / 3) * 2
+      if (k < 45) return 100 - (((k - 25) / 20) ** 1.5) * 30
+      if (k < 70) return 70 + ((k - 45) / 25) * 30
+      return 100 + Math.sin((k - 70) / 4) * 2
+    }, { spread: 0.7 })
+
+    // When: 运行 100 日建仓周期
+    const res = simulateDvZScore(bars, { budget: 100_000, cycle: 100, baseUnits: 20, startDay: 0, continuous: 0 })
+
+    // Then: 在 V 坑底部分级低吸成功，平均成本远低于周定投（CostAdv > +100 bps）
+    expect(res.events.length).toBeGreaterThanOrEqual(3)
+    expect(res.costAdvBps!).toBeGreaterThan(100)
+    expect(res.avgCost!).toBeLessThan(res.dcaAvgCost!)
+  })
+})

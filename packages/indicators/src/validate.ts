@@ -33,6 +33,8 @@ const MAX_PARAMS_COUNT = 12
 const RESERVED_IDS = new Set(['ma', 'ema', 'boll', 'macd', 'rsi', 'kdj'])
 /** 市场 slug 词汇（applyScope 的键）：与 IndicatorMarketScope 的市场键同源。 */
 const MARKET_SLUG_PATTERN = /^[a-z][a-z0-9_]*$/
+const MARKER_POSITIONS = new Set(['belowBar', 'aboveBar', 'inBar'])
+const MARKER_SHAPES = new Set(['arrowUp', 'arrowDown', 'circle', 'square'])
 
 /**
  * 默认适用范围（可选字段 defaultApplyScope）的结构校验。
@@ -437,6 +439,37 @@ function checkIndicatorTrialOutputs(outputs: unknown, barsLength: number): strin
       }
       if (typeof v !== 'number' || !Number.isFinite(v)) {
         return `outputs[${outIdx}] (${output.key}) 在下标 ${valIdx} 处包含非法数值: ${String(v)}（只允许有限数字或 undefined 作为 warm-up）`
+      }
+    }
+
+    if (output.readoutOnly !== undefined && typeof output.readoutOnly !== 'boolean') {
+      return `outputs[${outIdx}] (${output.key}).readoutOnly 必须是布尔值`
+    }
+
+    if (output.markers !== undefined) {
+      if (!Array.isArray(output.markers)) {
+        return `outputs[${outIdx}] (${output.key}).markers 必须是数组`
+      }
+      for (let mIdx = 0; mIdx < output.markers.length; mIdx++) {
+        const marker = output.markers[mIdx] as Record<string, unknown> | null
+        if (typeof marker !== 'object' || marker === null) {
+          return `outputs[${outIdx}].markers[${mIdx}] 必须是非空对象`
+        }
+        if (!Number.isInteger(marker.barIndex) || (marker.barIndex as number) < 0 || (marker.barIndex as number) >= barsLength) {
+          return `outputs[${outIdx}].markers[${mIdx}].barIndex (${String(marker.barIndex)}) 必须是 0..${barsLength - 1} 之间的整数`
+        }
+        if (typeof marker.position !== 'string' || !MARKER_POSITIONS.has(marker.position)) {
+          return `outputs[${outIdx}].markers[${mIdx}].position 必须是 "belowBar"、"aboveBar" 或 "inBar"`
+        }
+        if (typeof marker.shape !== 'string' || !MARKER_SHAPES.has(marker.shape)) {
+          return `outputs[${outIdx}].markers[${mIdx}].shape 必须是 "arrowUp"、"arrowDown"、"circle" 或 "square"`
+        }
+        if (typeof marker.color !== 'string' || !marker.color.trim()) {
+          return `outputs[${outIdx}].markers[${mIdx}].color 必须是非空颜色字符串`
+        }
+        if (typeof marker.text !== 'string') {
+          return `outputs[${outIdx}].markers[${mIdx}].text 必须是字符串`
+        }
       }
     }
   }

@@ -1,11 +1,12 @@
 /**
- * 预置指标（仿富途：主图 MA/EMA/BOLL，副图 MACD/RSI/KDJ；副图另有成交「量」、
+ * 预置指标（仿富途：主图 MA/EMA/BOLL/DV-ZScore，副图 MACD/RSI/KDJ；副图另有成交「量」、
  * 全级别通用的「量比分档量能」、仅港股的「港股通持股比例」、仅 A 股的「主动买盘」
  * 与「ETF托底」四条外部序列/逐根序列指标）。全部是 definition 数据 + math.ts 纯函数的组合，无
  * 渲染逻辑；由指标插件（client-ui-indicators）注册进 tradingIndicators 服务。
  */
 import type { IndicatorDefinition, IndicatorThemeColor, Kline } from './types.ts'
 import { alignAuxToBars, FIVE_DAY_VOLUME_TIER_AUX_KEY, type AuxPoint } from './aux-series.ts'
+import { dvZScoreIndicatorDefinition } from './dv-zscore.ts'
 import { bollinger, ema, kdj, macd, rsi, sma } from './math.ts'
 
 /** MA 线配色（富途系配色 + 扩展周期轮换调色板）。 */
@@ -197,7 +198,7 @@ function volumeRatios(bars: readonly Kline[], period: number): Array<number | un
 const VOLUME_UP_COLOR = 'rgba(230, 69, 69, 0.55)'
 const VOLUME_DOWN_COLOR = 'rgba(43, 164, 113, 0.55)'
 
-/** 十一个预置 definition（纯数据，注册时机归消费方）。 */
+/** 十二个预置 definition（纯数据，注册时机归消费方）。 */
 export function presetDefinitions(): IndicatorDefinition[] {
   return [
     {
@@ -555,6 +556,7 @@ export function presetDefinitions(): IndicatorDefinition[] {
         ]
       },
     },
+    dvZScoreIndicatorDefinition,
   ]
 }
 

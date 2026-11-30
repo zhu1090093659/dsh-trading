@@ -11,9 +11,23 @@
  * 请经由子路径 `@dshtrading/indicators/tool` 引用。
  */
 export type {
-  IndicatorApplyScope, IndicatorDefinition, IndicatorInstance, IndicatorMarketScope,
-  IndicatorOutput, IndicatorPane, IndicatorParamSpec, IndicatorThemeColor, Kline,
+  IndicatorApplyScope, IndicatorDefinition, IndicatorInstance, IndicatorMarker,
+  IndicatorMarketScope, IndicatorOutput, IndicatorPane, IndicatorParamSpec,
+  IndicatorThemeColor, Kline,
 } from './types.ts'
+export {
+  DV_ZSCORE_DEFAULTS,
+  DV_ZSCORE_ID,
+  DV_ZSCORE_WARMUP_BARS,
+  formatCompactAmount,
+  simulateDvZScore,
+  type DvZScoreBuyEvent,
+  type DvZScoreMetrics,
+  type DvZScoreRegime,
+  type DvZScoreRejectCounts,
+  type DvZScoreSimulationResult,
+  type DvZScoreStatus,
+} from './dv-zscore.ts'
 export { alignAuxToBars, type AuxPoint, type AuxSeriesKey, type AuxSeriesMap } from './aux-series.ts'
 export {
   FIVE_DAY_VOLUME_TIER_AUX_KEY,

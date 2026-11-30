@@ -59,6 +59,23 @@ export interface IndicatorThemeColor {
   dark: string
 }
 
+/** 指标在 K 线图上输出的结构化事件标记（如分批建仓买点、拐点提示）。 */
+export interface IndicatorMarker {
+  /** 归属的 K 线下标（0 <= barIndex < bars.length），与 output.values 同坐标系。 */
+  barIndex: number
+  position: 'belowBar' | 'aboveBar' | 'inBar'
+  shape: 'arrowUp' | 'arrowDown' | 'circle' | 'square'
+  color: string
+  /** 深色主题色（可选，缺省回落 color）。 */
+  darkColor?: string
+  /** 图上紧凑标签（如 "T1 5k"）。 */
+  text: string
+  /** 悬停卡片标题后缀（可选，如 "T2 标准低吸"）。 */
+  title?: string
+  /** 悬停卡片结构化键值行（可选，label + value），由 MarkerTooltip 原样渲染。 */
+  rows?: ReadonlyArray<{ readonly label: string; readonly value: string }>
+}
+
 export interface IndicatorOutput {
   /** 实例内唯一（图例/序列 key）。 */
   key: string
@@ -100,6 +117,13 @@ export interface IndicatorOutput {
    * 一个数不再在读数行重复一次。
    */
   hideReadout?: boolean
+  /**
+   * 仅作读数输出（可选，缺省 false）：true 时仅进主图顶部读数行与工具读数，
+   * 不在价格坐标轴上绘制序列、也不参与主图右轴包络计算（适合 Z-Score / VSI / 仓位% 等非价位维度量）。
+   */
+  readoutOnly?: boolean
+  /** 附着在该输出上的 K 线事件标记（可选；渲染层经 createSeriesMarkers 绘制并支持悬停卡片）。 */
+  markers?: readonly IndicatorMarker[]
   /** 图例/读数小数位（缺省 2）：成本线类自定义指标可设 3 提高读数分辨率。 */
   precision?: number
 }

@@ -23,6 +23,14 @@ export interface KnowledgeTooltipData {
   cardId: string
 }
 
+export interface IndicatorTooltipData {
+  indicatorTitle: string
+  color: string
+  text: string
+  title?: string | undefined
+  rows?: ReadonlyArray<{ readonly label: string; readonly value: string }> | undefined
+}
+
 export interface MarkerTooltipProps {
   /** 绝对定位 X（TvChart 容器坐标系） */
   x: number
@@ -31,21 +39,25 @@ export interface MarkerTooltipProps {
   /** 图表容器尺寸（越界翻转钳位基准，与 x/y 同坐标系） */
   containerWidth: number
   containerHeight: number
-  /** 策略信号数据（与 knowledge 互斥） */
+  /** 策略信号数据（与 indicator / knowledge 互斥） */
   signal?: SignalTooltipData | undefined
-  /** 知识事件数据（与 signal 互斥） */
+  /** 指标标记数据（与 signal / knowledge 互斥） */
+  indicator?: IndicatorTooltipData | undefined
+  /** 知识事件数据（与 signal / indicator 互斥） */
   knowledge?: KnowledgeTooltipData | undefined
   /** 行情词典翻译函数（dshtrading.market）。 */
   t: (key: MarketLocaleKey, params?: Record<string, unknown>) => string
 }
 
-export function MarkerTooltip({ x, y, containerWidth, containerHeight, signal, knowledge, t }: MarkerTooltipProps): React.JSX.Element | null {
-  if (!signal && !knowledge) return null
+export function MarkerTooltip({ x, y, containerWidth, containerHeight, signal, indicator, knowledge, t }: MarkerTooltipProps): React.JSX.Element | null {
+  if (!signal && !indicator && !knowledge) return null
 
   // 智能定位：X/Y 任一轴越界时向另一侧翻转，并钳在容器内。
   const tooltipWidth = 280
-  // Tooltip 高度估算（signal 含交易详情取上限），翻转时据此上移。
-  const estimatedHeight = signal?.trade !== undefined ? 230 : 150
+  // Tooltip 高度估算（指标明细动态按行数估算，signal 含交易详情取上限），翻转时据此上移。
+  const estimatedHeight = indicator !== undefined
+    ? 64 + (indicator.rows?.length ?? 0) * 24
+    : signal?.trade !== undefined ? 230 : 150
   const gap = 12
   const flipX = x + gap + tooltipWidth > containerWidth
   const left = Math.max(0, flipX ? x - gap - tooltipWidth : x + gap)
@@ -60,8 +72,28 @@ export function MarkerTooltip({ x, y, containerWidth, containerHeight, signal, k
   return (
     <div className={css.tooltip} style={style}>
       {signal && <SignalContent signal={signal} t={t} />}
+      {indicator && <IndicatorContent indicator={indicator} />}
       {knowledge && <KnowledgeContent knowledge={knowledge} t={t} />}
     </div>
+  )
+}
+
+function IndicatorContent({ indicator }: { indicator: IndicatorTooltipData }): React.JSX.Element {
+  const subtitle = indicator.title ?? indicator.text
+  return (
+    <>
+      <div className={css.header} style={{ color: indicator.color }}>
+        <span className={css.indicatorDot} style={{ background: indicator.color }} aria-hidden="true" />
+        <span>{indicator.indicatorTitle}</span>
+        <span className={css.indicatorSub}>{subtitle}</span>
+      </div>
+      {indicator.rows?.map((row, index) => (
+        <div key={`${row.label}-${index}`} className={css.row}>
+          <span className={css.label}>{row.label}</span>
+          <span className={css.value}>{row.value}</span>
+        </div>
+      ))}
+    </>
   )
 }
 

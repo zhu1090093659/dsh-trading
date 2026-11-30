@@ -544,3 +544,66 @@ describe('参数控件来源 on-off（可选拓展的开关）', () => {
     expect(res.ok).toBe(false)
   })
 })
+
+describe('输出标记与仅读数标记（markers / readoutOnly）', () => {
+  it('用户声明合法的 readoutOnly 与 K 线事件 markers 时通过校验并保留结构', () => {
+    // Given 一条主图成本线带合法事件标记，和一条仅读数输出
+    const candidate = {
+      id: 'marker_probe',
+      title: '标记探针',
+      pane: 'main',
+      computeSource: `(bars) => [
+        {
+          key: 'COST',
+          kind: 'line',
+          color: '#0d9488',
+          values: bars.map(b => b.close),
+          markers: [{ barIndex: 0, position: 'belowBar', shape: 'arrowUp', color: '#2563eb', text: 'T1' }],
+        },
+        { key: 'Z', kind: 'line', color: '#475569', values: bars.map(() => -1.2), readoutOnly: true },
+      ]`,
+    }
+
+    // When 提交校验
+    const res = validateCustomIndicator(candidate)
+
+    // Then 校验通过
+    expect(res.ok).toBe(true)
+  })
+
+  it('用户声明越界 barIndex 或非布尔 readoutOnly 时校验 fail closed', () => {
+    // Given 越界的 marker barIndex（>= bars.length）以及非法 readoutOnly
+    const badMarker = {
+      id: 'bad_marker_probe',
+      title: '坏标记探针',
+      pane: 'main',
+      computeSource: `(bars) => [
+        {
+          key: 'COST',
+          kind: 'line',
+          color: '#0d9488',
+          values: bars.map(b => b.close),
+          markers: [{ barIndex: bars.length, position: 'belowBar', shape: 'arrowUp', color: '#2563eb', text: 'BAD' }],
+        },
+      ]`,
+    }
+    const badReadout = {
+      id: 'bad_readout_probe',
+      title: '坏读数探针',
+      pane: 'main',
+      computeSource: `(bars) => [
+        { key: 'Z', kind: 'line', color: '#475569', values: bars.map(() => 0), readoutOnly: 'yes' },
+      ]`,
+    }
+
+    // When 分别提交校验
+    const r1 = validateCustomIndicator(badMarker)
+    const r2 = validateCustomIndicator(badReadout)
+
+    // Then 均被明确拒收
+    expect(r1.ok).toBe(false)
+    expect(r2.ok).toBe(false)
+    if (!r1.ok) expect(r1.reason).toContain('barIndex')
+    if (!r2.ok) expect(r2.reason).toContain('readoutOnly')
+  })
+})
