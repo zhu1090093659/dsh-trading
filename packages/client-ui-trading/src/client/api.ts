@@ -1139,7 +1139,7 @@ export async function fetchChartActivations(): Promise<IndicatorInstance[]> {
 export async function putChartActivation(
   id: string,
   params?: Record<string, number>,
-  scope?: { market: string; symbol?: string; visible?: boolean },
+  scope?: { market: string; symbol?: string; visible?: boolean; clearSymbol?: boolean },
   applyScope?: IndicatorApplyScope,
 ): Promise<boolean> {
   try {
@@ -1154,6 +1154,7 @@ export async function putChartActivation(
           market: scope.market,
           ...(scope.symbol !== undefined ? { symbol: scope.symbol } : {}),
           ...(scope.visible !== undefined ? { visible: scope.visible } : {}),
+          ...(scope.clearSymbol === true ? { clearSymbol: true } : {}),
         } : {}),
       }),
     })

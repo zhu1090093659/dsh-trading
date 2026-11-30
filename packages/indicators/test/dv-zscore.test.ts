@@ -80,13 +80,15 @@ describe('DV-ZScore 预置定义与默认状态', () => {
     // When: 读取元数据与默认计算输出结构
     const keys = def.params.map(p => p.key)
 
-    // Then: 主图归属、默认不激活、参数齐全、7 条输出契约正确
+    // Then: 主图归属、默认不激活、默认按标的独立调参、参数齐全、7 条输出契约正确
     expect(def.id).toBe('dv-zscore')
     expect(def.title).toBe('DV-ZScore')
     expect(def.pane).toBe('main')
     expect(def.defaultActive).toBeUndefined()
+    expect(def.symbolScopedParams).toBe(true)
     expect(keys).toEqual(['budget', 'cycle', 'baseUnits', 'startDay', 'continuous'])
     expect(def.params.find(p => p.key === 'budget')?.default).toBe(100_000)
+    expect(def.params.find(p => p.key === 'budget')?.min).toBe(1)
     expect(def.params.find(p => p.key === 'cycle')?.default).toBe(120)
     expect(def.params.find(p => p.key === 'continuous')?.optionsSource).toBe('on-off')
 
@@ -355,6 +357,45 @@ describe('DV-ZScore 风控门控、自定义参数与因果不变量', () => {
     const fullUpToT = full.events.filter(e => e.barIndex <= cutT).map(e => ({ barIndex: e.barIndex, orderValue: e.orderValue, price: e.price }))
     const prefixEvents = prefix.events.map(e => ({ barIndex: e.barIndex, orderValue: e.orderValue, price: e.price }))
     expect(prefixEvents).toEqual(fullUpToT)
+  })
+
+  it('用户指定起始日或近N日周期并输入小额预算时，起始日前主图输出全为 undefined 且小预算不被强行钳回 1000', () => {
+    // Given: 200 根日线（前 150 根震荡预热，后 50 根回落低吸）
+    const bars = makeRangeBars(200, (i) => {
+      if (i < 150) return 100 + Math.sin(i / 5) * 2.5
+      return 100 - (i - 150) * 0.7
+    })
+    const startDay = yyyymmdd(bars[150]!.openTime)
+    const def = dvDef()
+
+    // When: 分别以显式起始日(第150根)+预算300、startDay=0(cycle=30)、未来起始日运行
+    const explicitOutputs = def.compute(bars, { budget: 300, cycle: 40, baseUnits: 20, startDay, continuous: 0 })
+    const recentOutputs = def.compute(bars, { budget: 300, cycle: 30, baseUnits: 20, startDay: 0, continuous: 0 })
+    const futureSim = simulateDvZScore(bars, { budget: 300, cycle: 30, baseUnits: 20, startDay: 20_990_101, continuous: 0 })
+    const smallSim = simulateDvZScore(bars, { budget: 300, cycle: 40, baseUnits: 20, startDay, continuous: 0 })
+
+    // Then: 显式起始日前（0..149）全部 7 条输出均为空，第 150 根起立即渲染且总预算保留为 300
+    for (const out of explicitOutputs) {
+      expect(out.values.slice(0, 150).every(v => v === undefined)).toBe(true)
+    }
+    expect(explicitOutputs[0]?.values[150]).toBeTypeOf('number')
+    expect(explicitOutputs[1]?.values[150]).toBeTypeOf('number')
+    expect(explicitOutputs[4]?.values[150]).toBeTypeOf('number')
+    expect(smallSim.budget).toBe(300)
+    expect(smallSim.totalInvested).toBeGreaterThan(0)
+    expect(smallSim.totalInvested).toBeLessThanOrEqual(300)
+    expect(smallSim.events.every(e => e.orderValue <= 45 + 1e-9)).toBe(true)
+
+    // Then: startDay=0 时仅近 cycle=30 根（170..199）渲染，之前（0..169）全部为 undefined
+    for (const out of recentOutputs) {
+      expect(out.values.slice(0, 170).every(v => v === undefined)).toBe(true)
+    }
+    expect(recentOutputs[0]?.values[170]).toBeTypeOf('number')
+
+    // Then: 起始日位于最新 K 线之后时全序列无渲染、零买点
+    expect(futureSim.windowStartBarIndex).toBeNull()
+    expect(futureSim.events).toHaveLength(0)
+    expect(futureSim.metrics.mu.every(v => v === undefined)).toBe(true)
   })
 })
 

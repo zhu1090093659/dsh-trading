@@ -453,12 +453,6 @@
   background: var(--dsw-futu-bg-surface-hover, rgba(0, 0, 0, 0.05));
 }
 
-.paramHint {
-  font-size: 11px;
-  color: var(--dsh-text-secondary, #8a8f99);
-  margin-bottom: 6px;
-}
-
 .paramEditor {
   width: 100%;
   display: flex;
@@ -495,6 +489,33 @@
   display: flex;
   justify-content: flex-end;
   gap: 6px;
+}
+
+.paramScopeRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.paramScopeLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--dsw-futu-text-secondary, #5f6672);
+  cursor: pointer;
+}
+
+.paramScopeLabel input {
+  accent-color: #2563eb;
+  width: 13px;
+  height: 13px;
+  margin: 0;
+  cursor: pointer;
+  flex: none;
 }
 
 .paramButton {

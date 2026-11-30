@@ -144,6 +144,8 @@ export interface QuoteStageProps extends GuiApprovalContextProps {
   useChart: UseStoreState<ChartState>
   toggleIndicator: (id: string) => void
   setIndicatorParams: (id: string, params: Record<string, number>, scopeKey?: string) => void
+  /** 删除某标的的参数覆盖（回退全局 params；可选以兼容最小化单测装配）。 */
+  clearIndicatorSymbolParams?: (id: string, scopeKey: string) => void
   /**
    * 按标的可见性（symbol visibility）：visible=false 记隐藏、true 清该标的隐藏。
    * scopeKey = `${market}:${symbol}`；缺省（无聚焦标的）由 shell 忽略——调用方
@@ -174,7 +176,7 @@ function inferMarketFromSymbol(symbol?: string): MarketId | undefined {
 /** 信号 reason 的币种符号（按市场；crypto 以 USD 计价近似）。 */
 const CURRENCY_SYMBOL: Record<MarketId, string> = { cn: '¥', hk: 'HK$', us: '$', crypto: '$', futures: '¥', global: '$' }
 
-export function QuoteStage({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId }: QuoteStageProps) {
+export function QuoteStage({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId }: QuoteStageProps) {
   const instrument = useSelection(value => value.instrument)
   const market: MarketId | undefined = (instrument?.market && ['crypto', 'us', 'cn', 'hk', 'futures', 'global'].includes(instrument.market))
     ? (instrument.market as MarketId)
@@ -1192,12 +1194,22 @@ export function QuoteStage({ t, useSelection, useChart, toggleIndicator, setIndi
                   }}
                   onEdit={(id) => { setEditingIndicator(current => current === id ? null : id) }}
                   onSetScope={(id, target, scope) => { setIndicatorScope(id, target, scope) }}
-                  onApply={(id, params) => {
-                    // issue #72：当前标的已有参数覆盖 → 写覆盖；否则写全局 params。
-                    const scopeKey = market !== undefined && symbol !== undefined ? symbolScopeKey(market, symbol) : undefined
-                    const instance = visibleInstances.find(candidate => candidate.id === id)
-                    const hasOverride = scopeKey !== undefined && instance?.symbolParams?.[scopeKey] !== undefined
-                    setIndicatorParams(id, params, hasOverride ? scopeKey : undefined)
+                  onApply={(id, params, onlyCurrentSymbol) => {
+                    const activeScopeKey = market !== undefined && symbol !== undefined ? symbolScopeKey(market, symbol) : undefined
+                    if (onlyCurrentSymbol && activeScopeKey !== undefined) {
+                      setIndicatorParams(id, params, activeScopeKey)
+                    } else {
+                      setIndicatorParams(id, params, undefined)
+                      const instance = visibleInstances.find(candidate => candidate.id === id)
+                      if (activeScopeKey !== undefined && instance?.symbolParams?.[activeScopeKey] !== undefined) {
+                        clearIndicatorSymbolParams?.(id, activeScopeKey)
+                      }
+                    }
+                    setEditingIndicator(null)
+                  }}
+                  onResetSymbol={(id) => {
+                    const activeScopeKey = market !== undefined && symbol !== undefined ? symbolScopeKey(market, symbol) : undefined
+                    if (activeScopeKey !== undefined) clearIndicatorSymbolParams?.(id, activeScopeKey)
                     setEditingIndicator(null)
                   }}
                   onRemoveGlobal={(id) => {
@@ -1555,12 +1567,13 @@ export function IndicatorPicker(props: {
   onEdit: (id: string) => void
   /** 适用范围写入：scope === undefined 删除该市场条目（落回全部级别应用）。 */
   onSetScope: (id: string, market: MarketId, scope: IndicatorMarketScope | undefined) => void
-  onApply: (id: string, params: Record<string, number>) => void
+  onApply: (id: string, params: Record<string, number>, onlyCurrentSymbol: boolean) => void
+  onResetSymbol?: ((id: string) => void) | undefined
   onRemoveGlobal: (id: string) => void
   onDelete: (id: string) => void
   onClose: () => void
 }): React.JSX.Element {
-  const { t, market, instances, activeInstances, editingIndicator, scopeKey, symbolLabel, loadFailure, onRetryLoad, onToggle, onEdit, onSetScope, onApply, onRemoveGlobal, onDelete, onClose } = props
+  const { t, market, instances, activeInstances, editingIndicator, scopeKey, symbolLabel, loadFailure, onRetryLoad, onToggle, onEdit, onSetScope, onApply, onResetSymbol, onRemoveGlobal, onDelete, onClose } = props
   // 决策 5：只列当前市场可用的指标（如港股通持股比例不进 crypto/us/cn 的选择器）。
   const definitions = availableDefinitions(indicators.list(), market)
   const empty = definitions.length === 0
@@ -1619,6 +1632,7 @@ export function IndicatorPicker(props: {
               onEdit={onEdit}
               onSetScope={onSetScope}
               onApply={onApply}
+              onResetSymbol={onResetSymbol}
               onRemoveGlobal={onRemoveGlobal}
               onDelete={onDelete}
             />
@@ -1636,6 +1650,7 @@ export function IndicatorPicker(props: {
               onEdit={onEdit}
               onSetScope={onSetScope}
               onApply={onApply}
+              onResetSymbol={onResetSymbol}
               onRemoveGlobal={onRemoveGlobal}
               onDelete={onDelete}
             />
@@ -1662,11 +1677,12 @@ function PickerGroup(props: {
   onToggle: (id: string) => void
   onEdit: (id: string) => void
   onSetScope: (id: string, market: MarketId, scope: IndicatorMarketScope | undefined) => void
-  onApply: (id: string, params: Record<string, number>) => void
+  onApply: (id: string, params: Record<string, number>, onlyCurrentSymbol: boolean) => void
+  onResetSymbol?: ((id: string) => void) | undefined
   onRemoveGlobal: (id: string) => void
   onDelete: (id: string) => void
 }): React.JSX.Element {
-  const { title, definitions, instances, activeInstances, keyDays, editingIndicator, scopeKey, symbolLabel, t, onToggle, onEdit, onSetScope, onApply, onRemoveGlobal, onDelete } = props
+  const { title, definitions, instances, activeInstances, keyDays, editingIndicator, scopeKey, symbolLabel, t, onToggle, onEdit, onSetScope, onApply, onResetSymbol, onRemoveGlobal, onDelete } = props
   // 适用范围面板单开（每行一个，避让参数编辑器）。
   const [scopeId, setScopeId] = useState<string | null>(null)
   return (
@@ -1741,15 +1757,17 @@ function PickerGroup(props: {
             )}
             {editing && visible !== null && (
               <IndicatorParamEditor
+                key={`${definition.id}:${scopeKey ?? 'global'}`}
                 definition={definition}
                 initial={scopedParams ?? visible.params}
-                overrideHint={scopedParams !== undefined && symbolLabel !== undefined
-                  ? t('indicator.symbolOverride', { symbol: symbolLabel })
-                  : undefined}
+                symbolLabel={scopeKey !== undefined ? symbolLabel : undefined}
+                hasSymbolOverride={scopedParams !== undefined}
+                defaultSymbolScoped={definition.symbolScopedParams === true}
                 keyDays={keyDays}
                 t={t}
                 onCancel={() => onEdit(definition.id)}
-                onApply={(params) => onApply(definition.id, params)}
+                onApply={(params, onlyCurrentSymbol) => onApply(definition.id, params, onlyCurrentSymbol)}
+                onResetSymbol={scopedParams !== undefined && onResetSymbol !== undefined ? () => onResetSymbol(definition.id) : undefined}
               />
             )}
             {scopeOpen && scoped !== null && (
@@ -1859,25 +1877,34 @@ function IndicatorScopeEditor(props: {
 export function IndicatorParamEditor(props: {
   definition: IndicatorDefinition
   initial: Record<string, number>
-  /** issue #72：当前编辑的是某标的的专属覆盖时展示的提示文案。 */
+  /** 当前标的显示名（存在有效 scopeKey 时传入，驱动「仅应用于 {symbol}」开关）。 */
+  symbolLabel?: string | undefined
+  /** 当前标的是否已存在 symbolParams 专属覆盖。 */
+  hasSymbolOverride?: boolean
+  /** 该指标定义是否默认按标的独立调参（如 DV-ZScore）。 */
+  defaultSymbolScoped?: boolean
+  /** 保留兼容字段（已由 symbolLabel + hasSymbolOverride 承载）。 */
   overrideHint?: string | undefined
   /** 声明 optionsSource='kdas-key-days' 的参数用它做下拉选项（YYYYMMDD）。 */
   keyDays?: readonly number[]
   t: Translate
   onCancel: () => void
-  onApply: (params: Record<string, number>) => void
+  onApply: (params: Record<string, number>, onlyCurrentSymbol: boolean) => void
+  onResetSymbol?: (() => void) | undefined
 }): React.JSX.Element {
-  const { definition, initial, t } = props
+  const { definition, initial, symbolLabel, hasSymbolOverride = false, defaultSymbolScoped = false, t } = props
   const keyDays = props.keyDays ?? []
   const [draft, setDraft] = useState<Record<string, number>>(() => {
     const out: Record<string, number> = {}
     for (const spec of definition.params) out[spec.key] = initial[spec.key] ?? spec.default
     return out
   })
+  const [onlyCurrentSymbol, setOnlyCurrentSymbol] = useState<boolean>(
+    () => symbolLabel !== undefined && (hasSymbolOverride || defaultSymbolScoped),
+  )
 
   return (
     <div className={css.paramEditor}>
-      {props.overrideHint !== undefined && <div className={css.paramHint}>{props.overrideHint}</div>}
       {definition.params.map(spec => {
         const current = Number.isFinite(draft[spec.key]) ? draft[spec.key] : spec.default
         // 关键日类参数的值是 YYYYMMDD 整数，键盘手填容易错位，改成从「当前标的已设置好的
@@ -1926,9 +1953,26 @@ export function IndicatorParamEditor(props: {
           </label>
         )
       })}
+      {symbolLabel !== undefined && (
+        <div className={css.paramScopeRow}>
+          <label className={css.paramScopeLabel}>
+            <input
+              type="checkbox"
+              checked={onlyCurrentSymbol}
+              onChange={(event) => { setOnlyCurrentSymbol(event.target.checked) }}
+            />
+            <span>{t('indicator.symbolScopeToggle', { symbol: symbolLabel })}</span>
+          </label>
+          {hasSymbolOverride && props.onResetSymbol !== undefined && (
+            <button type="button" className={css.pickerParams} onClick={props.onResetSymbol}>
+              {t('indicator.symbolScopeReset')}
+            </button>
+          )}
+        </div>
+      )}
       <div className={css.paramActions}>
         <button type="button" className={css.paramButton} onClick={props.onCancel}>{t('indicator.cancel')}</button>
-        <button type="button" className={`${css.paramButton} ${css.paramApply}`} onClick={() => props.onApply(draft)}>{t('indicator.apply')}</button>
+        <button type="button" className={`${css.paramButton} ${css.paramApply}`} onClick={() => props.onApply(draft, symbolLabel !== undefined && onlyCurrentSymbol)}>{t('indicator.apply')}</button>
       </div>
     </div>
   )

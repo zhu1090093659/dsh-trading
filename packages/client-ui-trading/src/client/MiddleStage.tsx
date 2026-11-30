@@ -53,6 +53,7 @@ export interface MiddleStageInjected {
   }
   toggleIndicator: (id: string) => void
   setIndicatorParams: (id: string, params: Record<string, number>, scopeKey?: string) => void
+  clearIndicatorSymbolParams?: (id: string, scopeKey: string) => void
   /** 按标的可见性（symbol visibility；scopeKey = `${market}:${symbol}`，缺省忽略）。 */
   setIndicatorVisible: (id: string, visible: boolean, scopeKey?: string) => void
   /** 适用范围（scope === undefined 删除该市场条目，落回全部级别应用）。 */
@@ -70,7 +71,7 @@ export type MiddleStageProps =
   /** GUI 实盘审批的会话读面（QuotePane 从官方 client context 解出后透传）。 */
   & GuiApprovalContextProps
 
-export function MiddleStage({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId }: MiddleStageProps) {
+export function MiddleStage({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId }: MiddleStageProps) {
   // 名册响应式：registry 版本号驱动 tab 条重渲染；当前视图是普通 state
   // （readStageView 净化 localStorage 脏值）。
   useSyncExternalStore(stageViews.subscribe, stageViews.getVersion)
@@ -103,7 +104,7 @@ export function MiddleStage({ t, useSelection, useChart, toggleIndicator, setInd
           quote 视图 = shell 内建（QuoteStage 直引——需要中栏全部指标动作面）；
           插件视图走 definition.render(props)。 */}
       {view === 'quote' ? (
-        <QuoteStage {...({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId } as never)} />
+        <QuoteStage {...({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId } as never)} />
       ) : (
         (() => {
           const definition = stageViews.get(view)

@@ -169,6 +169,12 @@ export interface IndicatorDefinition {
    */
   defaultApplyScope?: IndicatorApplyScope
   /**
+   * 参数默认是否按标的独立配置（可选，缺省 false）。
+   * true 时前端参数编辑器默认勾选「仅应用于当前标的」，适合每个标的需要独立预算/
+   * 周期/起始日的策略型主图指标；未声明时保持全局默认（由用户按需勾选单标的覆盖）。
+   */
+  symbolScopedParams?: boolean
+  /**
    * 默认勾选（可选，缺省 false；只有预置定义声明）：true = 该指标要在用户的图上
    * 默认激活一次，由宿主启动时的补种完成（seedDefaultActivations，见 chart-seed.ts）。
    *

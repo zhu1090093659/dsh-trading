@@ -32,6 +32,8 @@ export interface QuotePaneInjected {
   }
   toggleIndicator: (id: string) => void
   setIndicatorParams: (id: string, params: Record<string, number>, scopeKey?: string) => void
+  /** 删除某标的的参数覆盖（回退全局 params；缺省由调用方忽略）。 */
+  clearIndicatorSymbolParams?: (id: string, scopeKey: string) => void
   /** 按标的可见性（symbol visibility；scopeKey = `${market}:${symbol}`，缺省忽略）。 */
   setIndicatorVisible: (id: string, visible: boolean, scopeKey?: string) => void
   /** 适用范围（scope === undefined 删除该市场条目，落回全部级别应用）。 */
@@ -67,7 +69,7 @@ function sessionListHookOf(props: QuotePaneProps): SessionListHook {
 }
 
 export function QuotePane(props: QuotePaneProps) {
-  const { t, useSelection, useChart, toggleIndicator, setIndicatorParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator } = props
+  const { t, useSelection, useChart, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator } = props
   const [rect, setRect] = useState<Rect | null>(null)
   // 官方标准位（结构读取，见 sessionListHookOf）。
   const useSessions = sessionListHookOf(props)
@@ -174,7 +176,7 @@ export function QuotePane(props: QuotePaneProps) {
     >
       {/* MiddleStage 的 slot 运行时面（viewRequest 等）在面板场景不需要，
           只取 t/两个 store hook 与指标动作。 */}
-      <MiddleStage {...({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId } as MiddleStageProps)} />
+      <MiddleStage {...({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId } as MiddleStageProps)} />
     </div>
   )
 }

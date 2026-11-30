@@ -574,6 +574,8 @@ export type MarketLocaleKey =
   | 'indicator.apply'
   | 'indicator.cancel'
   | 'indicator.symbolOverride'
+  | 'indicator.symbolScopeToggle'
+  | 'indicator.symbolScopeReset'
   | 'indicator.scope'
   | 'indicator.scope.hint'
   | 'indicator.scope.enabled'

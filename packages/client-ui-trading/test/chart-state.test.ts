@@ -60,6 +60,35 @@ describe('chart-state store', () => {
     })
   })
 
+  it('用户删除某标的专属参数覆盖时保留其余覆盖与全局 params，清空时移除 symbolParams 字段', () => {
+    // Given 一个含多个标的参数覆盖与全局参数的实例
+    const store = makeStore()
+    store.setParams('dv-zscore', { budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 })
+    store.setParams('dv-zscore', { budget: 300, cycle: 60, baseUnits: 20, startDay: 20261102, continuous: 1 }, 'cn:600519.SH')
+    store.setParams('dv-zscore', { budget: 50_000, cycle: 90, baseUnits: 20, startDay: 0, continuous: 0 }, 'us:AAPL')
+
+    // When 删除 cn:600519.SH 覆盖
+    store.clearSymbolParams('dv-zscore', 'cn:600519.SH')
+
+    // Then 仅删除目标覆盖，全局与 us:AAPL 覆盖均完整保留
+    expect(store.instanceFor('dv-zscore')?.params.budget).toBe(100_000)
+    expect(store.instanceFor('dv-zscore')?.symbolParams).toEqual({
+      'us:AAPL': { budget: 50_000, cycle: 90, baseUnits: 20, startDay: 0, continuous: 0 },
+    })
+
+    // When 删除最后一条覆盖；并对不存在的 scope/id 调用
+    store.clearSymbolParams('dv-zscore', 'us:AAPL')
+    store.clearSymbolParams('dv-zscore', 'hk:00700.HK')
+    store.clearSymbolParams('rsi', 'us:AAPL')
+
+    // Then symbolParams 字段整体消失，且未反向创建 rsi 实例
+    expect(store.instanceFor('dv-zscore')).toEqual({
+      id: 'dv-zscore',
+      params: { budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 },
+    })
+    expect(store.isActive('rsi')).toBe(false)
+  })
+
   it('setSymbolVisibility：symbol 级隐藏/显示，其它标的与全局 params 不受影响（symbol visibility）', () => {
     const store = makeStore()
     // 隐藏当前标的：实例保留，仅 hiddenScopes 记录

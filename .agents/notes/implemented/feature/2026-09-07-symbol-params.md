@@ -12,7 +12,7 @@ Status: implemented
 
 - 存储层：`sanitizeInstance` 统一深拷贝规范化（symbolParams 非法键/值只丢该字段不连累实例），内存/文件 store 与迁移导入（parseChartInstances 行保留语义不变）全链路保真。
 - 写入边界：bridge `PUT /chart/indicators` 与 `indicator_activate` 工具接受 market+symbol 写单标的覆盖（clearSymbol 删除）；不带 scope 写全局 params 且保留已有覆盖（修复旧行为整体覆盖会抹掉 symbolParams 的隐患）。**新实例的首个按标的写入，其全局 params 取 schema 默认值**——首个标的的覆盖不得泄漏成全局值。
-- 客户端：QuoteStage 计算指标用 `effectiveInstanceParams(instance, market, symbol)`；参数编辑器初值 = 当前标的生效参数，存在覆盖时展示「专属参数」提示（i18n key indicator.symbolOverride）；Apply 在已有覆盖时写覆盖、否则写全局。chart-state.setParams 增加可选 scopeKey，host-chart-sync 解析 scopeKey 透传 bridge。
+- 客户端：QuoteStage 计算指标用 `effectiveInstanceParams(instance, market, symbol)`；`IndicatorParamEditor` 初值取当前标的生效参数，以 `key={`${definition.id}:${scopeKey ?? 'global'}`}` 隔离切标的草稿态，并在存在聚焦标的时提供「仅应用于 {symbol}」复选框（当该标的存在覆盖或 `definition.symbolScopedParams === true` 时默认勾选，其余指标默认不勾选）以及存在专属覆盖时的「恢复全局」按钮（调用 `chart.clearSymbolParams` → bridge `clearSymbol: true`）。`chart-state.setParams`/`clearSymbolParams` 按 `scopeKey` 读写覆盖，`host-chart-sync` 以串行队列保序透传 bridge（先改全局再清本标的覆盖不竞态）。
 
 ## Alternatives considered
 
@@ -22,8 +22,8 @@ Status: implemented
 ## Consequences
 
 - 通用机制，预置与自定义指标均可按标的调参；`indicator_list` 的 active 名册自动带出 symbolParams。
-- GUI 暂不能在「无覆盖的标的」上直接创建覆盖（走 agent 工具或 bridge），编辑器提示只在已有覆盖时出现——后续如需 GUI 建覆盖，加「仅当前标的」开关即可，数据模型已就绪。
-- 测试：indicators 包 4 个 symbolParams 用例 + activate 工具按标的写/全局保留用例；client-ui-trading 桥端点 scope/clearSymbol/import 保真用例、chart-state scopeKey 用例。门禁 pnpm build / pnpm test / i18n:check 全绿。
+- GUI 已支持从无覆盖标的直接勾选创建覆盖或从已有覆盖一键「恢复全局」；`definition.symbolScopedParams` 控制指标首次编辑时复选框默认态（策略型指标默认按标的独立配置，均线/布林等基础指标默认全局共享）。
+- 测试：indicators 包 4 个 symbolParams 用例 + activate 工具按标的写/全局保留用例；client-ui-trading 桥端点 scope/clearSymbol/import 保真用例、chart-state `setParams`/`clearSymbolParams` 用例与 `indicator-param-editor` 按标的勾选/恢复全局用例。门禁 pnpm build / pnpm test / i18n:check 全绿。
 
 ## Review hardening（2026-09-07 PR #73 复审修正）
 

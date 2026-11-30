@@ -29,6 +29,8 @@ export interface ChartStateStore extends WritableObservable<ChartState> {
    * 全局 params 与其它标的覆盖保持不变；不带 scopeKey 写全局 params 并保留覆盖表。
    */
   setParams(id: string, params: Record<string, number>, scopeKey?: string): void
+  /** 删除某标的的参数覆盖（清空后自动移除 symbolParams 字段，回退全局 params）。 */
+  clearSymbolParams(id: string, scopeKey: string): void
   /**
    * 按标的可见性（GUI 复选框，symbol 级）：visible=false 记隐藏、true 清隐藏；
    * 实例缺席静默（挂载走 togglePreset）。隐藏 ≠ 取消激活，其它标的不受影响。
@@ -98,6 +100,27 @@ export function createChartStateStore(registry: IndicatorRegistry): ChartStateSt
           : [...current.instances, { id, params: clamped }] }
       })
       persist()
+    },
+    clearSymbolParams(id, scopeKey) {
+      let changed = false
+      store.update((current) => {
+        const existing = current.instances.find(instance => instance.id === id)
+        if (existing?.symbolParams === undefined || !(scopeKey in existing.symbolParams)) return current
+        changed = true
+        const nextSymbolParams = { ...existing.symbolParams }
+        delete nextSymbolParams[scopeKey]
+        const hasRemaining = Object.keys(nextSymbolParams).length > 0
+        return {
+          instances: current.instances.map((instance) => {
+            if (instance.id !== id) return instance
+            if (hasRemaining) return { ...instance, symbolParams: nextSymbolParams }
+            const rest = { ...instance }
+            delete rest.symbolParams
+            return rest
+          }),
+        }
+      })
+      if (changed) persist()
     },
     removeInstance(id) {
       store.update((current) => ({ instances: current.instances.filter(instance => instance.id !== id) }))

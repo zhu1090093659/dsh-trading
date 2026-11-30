@@ -19,14 +19,14 @@ Status: implemented
   - 两者缺省行为与存量指标逐字一致，存量预置与自定义指标零迁移。
 
 - **DV-ZScore 纯函数引擎（`packages/indicators/src/dv-zscore.ts`）**：
-  - 导出 `simulateDvZScore(bars, params)` 与 `dvZScoreIndicatorDefinition`，追加至 `presetDefinitions()` 末尾且**不设 `defaultActive`**（默认不使用，由用户在技术指标选择器按需启用）。
-  - **严格因果计算与异常过滤**：有效样本达 $\max(60, 120) + 5 = 125$ 根前保持 `WARMUP`（返回 7 条与 `bars.length` 严格等长的全 `undefined` 数组）；若标的含正成交量则剔除停牌/零成交日出滚动窗口且原位置留空（不前向填充），若整段缺失成交量则自动退化为窗口 $N_t$ 简单移动平均。
+  - 导出 `simulateDvZScore(bars, params)` 与 `dvZScoreIndicatorDefinition`，追加至 `presetDefinitions()` 末尾且**不设 `defaultActive`**（默认不使用，由用户在技术指标选择器按需启用），并声明 `symbolScopedParams: true`（前端编辑参数时默认勾选「仅应用于当前标的」，每个标的独立配置预算、周期与起始日，详见 [按标的参数覆盖记录](2026-09-07-symbol-params.md)）。
+  - **严格因果计算、起始日截取渲染与异常过滤**：有效样本达 $\max(60, 120) + 5 = 125$ 根前保持 `WARMUP`；历史对数收益率与 14/120 日 Wilder ATR/NATR 预热在全有效样本上计算，但主图线条（`均价锚`/`低吸线`/`深跌线`/`建仓均价`）与读数（`Z`/`VSI`/`已投%`）仅从建仓起点 `windowStartV`（显式 `startDay` 或 `startDay=0` 对应的近 `cycle` 日起点）开始计算并填充，起始日之前全部保持 `undefined`（主图不绘制）；若标的含正成交量则剔除停牌/零成交日且原位置留空，无成交量标的退化为简单移动平均。
   - **三模块算法**：考夫曼效率系数 $ER_t$（20 日）线性映射动态窗口 $N_t \in [10, 60]$ 计算典型价 VWAP 均价锚 $\mu_t$；$N_t-1$ 自由度样本标准差 $\sigma_t = \max(s_t, 0.005\mu_t)$ 计算 $Z_t$；融合 $HV_{20}/HV_{120}$ 与 $NATR_{14}/\text{SMA}_{120}(NATR)$ 得到情绪指数 $VSI_t$ 并映射动态阈值 $\theta_t = \text{clip}(VSI_t^{0.8}, 0.75, 2.25)$。
   - **硬性风控与状态机**：串联预算硬顶与单笔 15% 上限、冷却期（常态 2 日 / 过热 $VSI > 1.25$ 为 3 日）、ATR 价格台阶（距上次成交 $\le -0.5 \cdot ATR_t$ 或距持仓均价 $\le -1.0 \cdot ATR_t$）、左尾跳空低开 $> 3 \cdot ATR_t$ 冻结 3 日、一字跌停（`high === low && close < prevClose`）拦截，以及极端恐慌态（$VSI > 2.0$ 或 $R_{ATR} > 2.2$）下的振幅收窄 / 收盘承接减速确认。
-  - **可配置参数（5 个整数参数，匹配 `clampParamsBySpecs` 的取整契约）**：`budget`（总建仓金额，默认 100,000）、`cycle`（建仓周期日，默认 120）、`baseUnits`（基准份数 K，默认 20）、`startDay`（起始日 `YYYYMMDD`，0 表示取最近 `cycle` 个有效交易日）、`continuous`（连续加码模式开关，`optionsSource: 'on-off'`）。
+  - **可配置参数（5 个整数参数，匹配 `clampParamsBySpecs` 的取整契约）**：`budget`（总建仓金额，默认 100,000，范围 `1..1,000,000,000`）、`cycle`（建仓周期日，默认 120）、`baseUnits`（基准份数 K，默认 20）、`startDay`（起始日 `YYYYMMDD`，0 表示取最近 `cycle` 个有效交易日）、`continuous`（连续加码模式开关，`optionsSource: 'on-off'`）。
   - **7 条主图输出**：`均价锚`（实线）、`低吸线`（$\mu_t - \theta_t\sigma_t$，虚线 + 左轴价签）、`深跌线`（$\mu_t - (\theta_t + 1.5)\sigma_t$，点线 + `hideReadout: true`）、`建仓均价`（加粗实线 + 左轴价签 + 附着 `markers`），以及 3 条 `readoutOnly: true` 读数（`Z` / `VSI` / `已投%`）。
 
-- **跨包同步**：按[指标参考线与包耦合记录](2026-11-15-indicator-output-style-and-param-source.md)要求，同步重建 `@dshtrading/indicators`、`@dshtrading/client-ui-indicators`（内联预置名册）与 `@dshtrading/client-ui-trading`。
+- **跨包同步**：按[指标参考线与包耦合记录](2026-11-15-indicator-output-style-and-param-source.md)要求，同步重建 `@dshtrading/indicators`、`@dshtrading/client-ui-indicators`（内联预置名册）、`@dshtrading/client-ui-trading` 与 `@dshtrading/dsh-i18n`（静态合入 `client-ui-trading` 词典）。
 
 ## Alternatives considered
 
@@ -39,6 +39,6 @@ Status: implemented
 - **默认不激活**：`dvZScoreIndicatorDefinition` 未设 `defaultActive`，不进入 `chart-state.ts` 初始表，老用户与新工作区在未手动勾选前主图零变化。
 - **参数数量变更**：因新增一个全市场可用的 7 输出预置指标，`*_get_indicators` 工具在默认全指标请求时产出数量同步递增（crypto / us 8 -> 9 个指标，hk 9 -> 10 个指标；`tool.test.ts` 已同步更新）。
 - **验证证据**：
-  - `packages/indicators/test/dv-zscore.test.ts` 14 条 BDD 用例覆盖元数据、手算公式精校、125 日冷启动与停牌剔除、全部第 4 节风控门控、自定义预算/周期/起始日/连续加码、无未来函数截断等价以及第 8 节三类行情（宽幅震荡 `CostAdv > +100 bps`、高波单边阴跌最大浮亏优于周定投与静态 $-1\sigma$、急跌 V 反 `CostAdv > +100 bps`）。
-  - `packages/client-ui-trading/test/tv-chart-indicator-markers.test.ts` 验证 `syncIndicators` 跳过 `readoutOnly`、`collectChartMarkers` 主题取色/越界过滤及 `readoutItems` 布局稳定性。
-  - 组件级真实 Chrome 验证：`node scripts/ui-component-check.mjs --harness packages/client-ui-trading/harness/dv-zscore-main-overlay.harness.tsx` 通过 2/2 步骤，实机渲染确认 4 条价格线、左轴价签、买点箭头、悬停结构化卡片、顶部读数行及 5 控件 120px 等宽参数编辑器无遮挡、无 K 线压缩。
+  - `packages/indicators/test/dv-zscore.test.ts` 15 条 BDD 用例覆盖元数据（含 `symbolScopedParams` 与 `budget.min=1`）、手算公式精校、125 日冷启动与停牌剔除、起始日前空置与未来起始日空渲染、全部第 4 节风控门控、自定义预算（含小额 300）/周期/起始日/连续加码、无未来函数截断等价以及第 8 节三类行情压力测试。
+  - `packages/client-ui-trading/test/tv-chart-indicator-markers.test.ts`、`chart-state.test.ts` 与 `indicator-param-editor.test.tsx` 验证 `syncIndicators` 跳过 `readoutOnly`、`collectChartMarkers` 主题取色/越界过滤、`readoutItems` 布局稳定性以及按标的参数覆盖勾选/提交/`clearSymbolParams` 恢复全局路径。
+  - 组件级真实 Chrome 验证：`node scripts/ui-component-check.mjs --harness packages/client-ui-trading/harness/dv-zscore-main-overlay.harness.tsx` 通过 3/3 步骤，实机渲染确认起始日前无线条、4 条价格线、左轴价签、买点箭头、悬停结构化卡片、顶部读数行及带「仅应用于 {symbol}」开关的 5 控件 120px 等宽参数编辑器无遮挡、无 K 线压缩。

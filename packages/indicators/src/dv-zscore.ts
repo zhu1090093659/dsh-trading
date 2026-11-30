@@ -187,6 +187,7 @@ export function formatCompactAmount(value: number): string {
   if (!Number.isFinite(value) || value <= 0) return '0'
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`
   if (value >= 1_000) return `${(value / 1_000).toFixed(1).replace(/\.0$/, '')}k`
+  if (value < 10 && !Number.isInteger(value)) return value.toFixed(1).replace(/\.0$/, '')
   return String(Math.round(value))
 }
 
@@ -285,7 +286,7 @@ export function simulateDvZScore(
   const len = Array.isArray(bars) ? bars.length : 0
   const blank = (): Array<number | undefined> => new Array<number | undefined>(len).fill(undefined)
 
-  const budget = resolveIntParam(params, 'budget', DV_ZSCORE_DEFAULTS.defaultBudget, 1000, 100_000_000)
+  const budget = resolveIntParam(params, 'budget', DV_ZSCORE_DEFAULTS.defaultBudget, 1, 1_000_000_000)
   const cycle = resolveIntParam(params, 'cycle', DV_ZSCORE_DEFAULTS.defaultCycle, 10, 500)
   const baseUnits = resolveIntParam(params, 'baseUnits', DV_ZSCORE_DEFAULTS.baseUnitsK, 5, 50)
   const startDay = resolveIntParam(params, 'startDay', DV_ZSCORE_DEFAULTS.defaultStartDay, 0, 20_991_231)
@@ -429,110 +430,9 @@ export function simulateDvZScore(
     }
   }
 
-  // 3) 冷启动预热完成（v >= 124 即至少 125 根有效交易日）：逐日因果计算模块一/二/三
-  const sqrt252 = Math.sqrt(252)
-  const erWin = DV_ZSCORE_DEFAULTS.erWindow
-  const hvS = DV_ZSCORE_DEFAULTS.hvShort
-  const hvL = DV_ZSCORE_DEFAULTS.hvLong
-  const nMin = DV_ZSCORE_DEFAULTS.nMin
-  const nMax = DV_ZSCORE_DEFAULTS.nMax
-  const eps = DV_ZSCORE_DEFAULTS.EPS
-
-  const muV = new Array<number | undefined>(M).fill(undefined)
-  const sigmaV = new Array<number | undefined>(M).fill(undefined)
-  const zV = new Array<number | undefined>(M).fill(undefined)
-  const rHvV = new Array<number | undefined>(M).fill(undefined)
-  const rAtrV = new Array<number | undefined>(M).fill(undefined)
-  const vsiV = new Array<number | undefined>(M).fill(undefined)
-  const thetaV = new Array<number | undefined>(M).fill(undefined)
-  const winNV = new Array<number | undefined>(M).fill(undefined)
-
-  for (let v = DV_ZSCORE_WARMUP_BARS - 1; v < M; v += 1) {
-    // 模块一：考夫曼效率系数 ER_t -> 动态窗口 N_t -> 典型价 VWAP 均价锚 mu_t
-    const netChange = Math.abs((closes[v] as number) - (closes[v - erWin] as number))
-    let pathSum = 0
-    for (let i = 0; i < erWin; i += 1) {
-      pathSum += Math.abs((closes[v - i] as number) - (closes[v - i - 1] as number))
-    }
-    const er = clamp(netChange / (pathSum + eps), 0, 1)
-    const nT = clamp(Math.round(nMax - er * (nMax - nMin)), nMin, nMax)
-
-    let pvSum = 0
-    let volSum = 0
-    let closeSum = 0
-    const wStart = v - nT + 1
-    for (let j = wStart; j <= v; j += 1) {
-      const vol = volumes[j] as number
-      if (vol > 0) {
-        pvSum += (typicals[j] as number) * vol
-        volSum += vol
-      }
-      closeSum += closes[j] as number
-    }
-    const mu = volSum > 0 ? pvSum / volSum : closeSum / nT
-
-    // 模块二：样本标准差（N_t - 1 自由度 + 下限 0.005 * mu_t）与 Z-Score
-    let devSqSum = 0
-    for (let j = wStart; j <= v; j += 1) {
-      const delta = (closes[j] as number) - mu
-      devSqSum += delta * delta
-    }
-    const sampleStd = Math.sqrt(devSqSum / Math.max(1, nT - 1))
-    const sigma = Math.max(sampleStd, DV_ZSCORE_DEFAULTS.sigmaFloorRatio * mu)
-    const z = sigma > 0 ? ((closes[v] as number) - mu) / sigma : 0
-
-    // 模块三：HV20/HV120 比值 + NATR/SMA120(NATR) 比值 -> VSI_t -> 动态阈值 theta_t
-    const hvShort = sampleStdRange(logReturns, v - hvS + 1, v) * sqrt252
-    const hvLong = sampleStdRange(logReturns, v - hvL + 1, v) * sqrt252
-    const rHv = hvShort === 0 && hvLong === 0 ? 0 : hvShort / Math.max(hvLong, eps)
-
-    const natrNow = natrArr[v] ?? 0
-    const natrWinStart = Math.max(atrP - 1, v - hvL + 1)
-    let natrSum = 0
-    let natrCount = 0
-    for (let j = natrWinStart; j <= v; j += 1) {
-      const val = natrArr[j]
-      if (val !== undefined && Number.isFinite(val)) {
-        natrSum += val
-        natrCount += 1
-      }
-    }
-    const natrLong = natrCount > 0 ? natrSum / natrCount : 0
-    const rAtr = natrNow === 0 && natrLong === 0 ? 0 : natrNow / Math.max(natrLong, eps)
-
-    const vsi = DV_ZSCORE_DEFAULTS.vsiWHv * rHv + DV_ZSCORE_DEFAULTS.vsiWAtr * rAtr
-    const theta = clamp(
-      DV_ZSCORE_DEFAULTS.thetaBase * (Math.max(vsi, 0) ** DV_ZSCORE_DEFAULTS.thetaGamma),
-      DV_ZSCORE_DEFAULTS.thetaMin,
-      DV_ZSCORE_DEFAULTS.thetaMax,
-    )
-
-    muV[v] = mu
-    sigmaV[v] = sigma
-    zV[v] = z
-    rHvV[v] = rHv
-    rAtrV[v] = rAtr
-    vsiV[v] = vsi
-    thetaV[v] = theta
-    winNV[v] = nT
-
-    const origIdx = validIndices[v]!
-    metrics.mu[origIdx] = finiteOrUndefined(mu)
-    metrics.sigma[origIdx] = finiteOrUndefined(sigma)
-    metrics.z[origIdx] = finiteOrUndefined(z)
-    metrics.rHv[origIdx] = finiteOrUndefined(rHv)
-    metrics.rAtr[origIdx] = finiteOrUndefined(rAtr)
-    metrics.atr[origIdx] = finiteOrUndefined(atrArr[v])
-    metrics.vsi[origIdx] = finiteOrUndefined(vsi)
-    metrics.theta[origIdx] = finiteOrUndefined(theta)
-    metrics.windowN[origIdx] = nT
-    const buyTrig = mu - theta * sigma
-    const deepTrig = mu - (theta + DV_ZSCORE_DEFAULTS.stepDeltaZ * 3) * sigma
-    metrics.buyTriggerLine[origIdx] = buyTrig > 0 ? finiteOrUndefined(buyTrig) : undefined
-    metrics.deepTriggerLine[origIdx] = deepTrig > 0 ? finiteOrUndefined(deepTrig) : undefined
-  }
-
-  // 4) 确定自定义建仓周期窗口 [windowStartV, windowEndV]
+  // 3) 确定自定义建仓周期窗口 [windowStartV, windowEndV]：主图线条与读数仅从给定起始日
+  // （或 startDay=0 时的近 N 个有效交易日起点）开始计算并渲染，起始日之前保持 undefined；
+  // 前述 Step 1-2 已在全历史运行，确保起始日首根即具备完整的 120 日 HV 与 14/120 日 NATR 预热。
   const warmupStartV = DV_ZSCORE_WARMUP_BARS - 1
   let windowStartV = -1
   let windowEndV = -1
@@ -553,6 +453,111 @@ export function simulateDvZScore(
   } else {
     windowStartV = Math.max(warmupStartV, M - cycle)
     windowEndV = M - 1
+  }
+
+  // 4) 从建仓起始日起逐日因果计算模块一/二/三（起始日之前不填充主图轨迹）
+  const sqrt252 = Math.sqrt(252)
+  const erWin = DV_ZSCORE_DEFAULTS.erWindow
+  const hvS = DV_ZSCORE_DEFAULTS.hvShort
+  const hvL = DV_ZSCORE_DEFAULTS.hvLong
+  const nMin = DV_ZSCORE_DEFAULTS.nMin
+  const nMax = DV_ZSCORE_DEFAULTS.nMax
+  const eps = DV_ZSCORE_DEFAULTS.EPS
+
+  const muV = new Array<number | undefined>(M).fill(undefined)
+  const sigmaV = new Array<number | undefined>(M).fill(undefined)
+  const zV = new Array<number | undefined>(M).fill(undefined)
+  const rHvV = new Array<number | undefined>(M).fill(undefined)
+  const rAtrV = new Array<number | undefined>(M).fill(undefined)
+  const vsiV = new Array<number | undefined>(M).fill(undefined)
+  const thetaV = new Array<number | undefined>(M).fill(undefined)
+  const winNV = new Array<number | undefined>(M).fill(undefined)
+
+  if (windowStartV >= 0) {
+    for (let v = windowStartV; v < M; v += 1) {
+      // 模块一：考夫曼效率系数 ER_t -> 动态窗口 N_t -> 典型价 VWAP 均价锚 mu_t
+      const netChange = Math.abs((closes[v] as number) - (closes[v - erWin] as number))
+      let pathSum = 0
+      for (let i = 0; i < erWin; i += 1) {
+        pathSum += Math.abs((closes[v - i] as number) - (closes[v - i - 1] as number))
+      }
+      const er = clamp(netChange / (pathSum + eps), 0, 1)
+      const nT = clamp(Math.round(nMax - er * (nMax - nMin)), nMin, nMax)
+
+      let pvSum = 0
+      let volSum = 0
+      let closeSum = 0
+      const wStart = v - nT + 1
+      for (let j = wStart; j <= v; j += 1) {
+        const vol = volumes[j] as number
+        if (vol > 0) {
+          pvSum += (typicals[j] as number) * vol
+          volSum += vol
+        }
+        closeSum += closes[j] as number
+      }
+      const mu = volSum > 0 ? pvSum / volSum : closeSum / nT
+
+      // 模块二：样本标准差（N_t - 1 自由度 + 下限 0.005 * mu_t）与 Z-Score
+      let devSqSum = 0
+      for (let j = wStart; j <= v; j += 1) {
+        const delta = (closes[j] as number) - mu
+        devSqSum += delta * delta
+      }
+      const sampleStd = Math.sqrt(devSqSum / Math.max(1, nT - 1))
+      const sigma = Math.max(sampleStd, DV_ZSCORE_DEFAULTS.sigmaFloorRatio * mu)
+      const z = sigma > 0 ? ((closes[v] as number) - mu) / sigma : 0
+
+      // 模块三：HV20/HV120 比值 + NATR/SMA120(NATR) 比值 -> VSI_t -> 动态阈值 theta_t
+      const hvShort = sampleStdRange(logReturns, v - hvS + 1, v) * sqrt252
+      const hvLong = sampleStdRange(logReturns, v - hvL + 1, v) * sqrt252
+      const rHv = hvShort === 0 && hvLong === 0 ? 0 : hvShort / Math.max(hvLong, eps)
+
+      const natrNow = natrArr[v] ?? 0
+      const natrWinStart = Math.max(atrP - 1, v - hvL + 1)
+      let natrSum = 0
+      let natrCount = 0
+      for (let j = natrWinStart; j <= v; j += 1) {
+        const val = natrArr[j]
+        if (val !== undefined && Number.isFinite(val)) {
+          natrSum += val
+          natrCount += 1
+        }
+      }
+      const natrLong = natrCount > 0 ? natrSum / natrCount : 0
+      const rAtr = natrNow === 0 && natrLong === 0 ? 0 : natrNow / Math.max(natrLong, eps)
+
+      const vsi = DV_ZSCORE_DEFAULTS.vsiWHv * rHv + DV_ZSCORE_DEFAULTS.vsiWAtr * rAtr
+      const theta = clamp(
+        DV_ZSCORE_DEFAULTS.thetaBase * (Math.max(vsi, 0) ** DV_ZSCORE_DEFAULTS.thetaGamma),
+        DV_ZSCORE_DEFAULTS.thetaMin,
+        DV_ZSCORE_DEFAULTS.thetaMax,
+      )
+
+      muV[v] = mu
+      sigmaV[v] = sigma
+      zV[v] = z
+      rHvV[v] = rHv
+      rAtrV[v] = rAtr
+      vsiV[v] = vsi
+      thetaV[v] = theta
+      winNV[v] = nT
+
+      const origIdx = validIndices[v]!
+      metrics.mu[origIdx] = finiteOrUndefined(mu)
+      metrics.sigma[origIdx] = finiteOrUndefined(sigma)
+      metrics.z[origIdx] = finiteOrUndefined(z)
+      metrics.rHv[origIdx] = finiteOrUndefined(rHv)
+      metrics.rAtr[origIdx] = finiteOrUndefined(rAtr)
+      metrics.atr[origIdx] = finiteOrUndefined(atrArr[v])
+      metrics.vsi[origIdx] = finiteOrUndefined(vsi)
+      metrics.theta[origIdx] = finiteOrUndefined(theta)
+      metrics.windowN[origIdx] = nT
+      const buyTrig = mu - theta * sigma
+      const deepTrig = mu - (theta + DV_ZSCORE_DEFAULTS.stepDeltaZ * 3) * sigma
+      metrics.buyTriggerLine[origIdx] = buyTrig > 0 ? finiteOrUndefined(buyTrig) : undefined
+      metrics.deepTriggerLine[origIdx] = deepTrig > 0 ? finiteOrUndefined(deepTrig) : undefined
+    }
   }
 
   // 5) 在建仓窗口内执行严格因果状态机 + 同期等额周定投基线
@@ -764,20 +769,21 @@ export function simulateDvZScore(
   }
 }
 
-/** 预置主图指标定义（默认不激活，不设 defaultActive）。 */
+/** 预置主图指标定义（默认不激活，不设 defaultActive；默认按标的配置参数）。 */
 export const dvZScoreIndicatorDefinition: IndicatorDefinition = {
   id: DV_ZSCORE_ID,
   pane: 'main',
   title: 'DV-ZScore',
+  symbolScopedParams: true,
   description:
     '动态波动率感知分批建仓主图指标（默认不启用）。'
     + '结合考夫曼 ER 动态伸缩窗口 N∈[10,60] 计算典型价 VWAP 均价锚 μ（无成交量标的退化为 SMA），'
     + '以 HV(20/120) 与 NATR(14/120) 融合情绪指数 VSI 动态映射超跌阈值 θ∈[0.75,2.25] 并按 Z-Score 分级加码（支持阶梯与连续模式），'
     + '串联冷却期（常态 2 日/过热 3 日）、ATR 价格台阶、跳空 >3ATR 熔断冻结 3 日、一字跌停与极端波动减速确认。'
-    + '支持自定义总建仓金额、建仓周期（0 代表近 N 个有效交易日，或输入 YYYYMMDD 固定起点）、基准份数 K。'
+    + '支持自定义总建仓金额、建仓周期（0 代表近 N 个有效交易日，或输入 YYYYMMDD 固定起点）、基准份数 K，且主图线条仅从给定起始日起算渲染。'
     + '注：日线研究模式按收盘价精确金额成交，不依赖实时盘口价差/一手股数取整。',
   params: [
-    { key: 'budget', label: '总建仓金额', default: DV_ZSCORE_DEFAULTS.defaultBudget, min: 1000, max: 100_000_000 },
+    { key: 'budget', label: '总建仓金额', default: DV_ZSCORE_DEFAULTS.defaultBudget, min: 1, max: 1_000_000_000 },
     { key: 'cycle', label: '建仓周期(日)', default: DV_ZSCORE_DEFAULTS.defaultCycle, min: 10, max: 500 },
     { key: 'baseUnits', label: '基准份数(K)', default: DV_ZSCORE_DEFAULTS.baseUnitsK, min: 5, max: 50 },
     { key: 'startDay', label: '起始日(0近N日)', default: DV_ZSCORE_DEFAULTS.defaultStartDay, min: 0, max: 20_991_231 },

@@ -100,12 +100,14 @@ function DvZScoreHarnessApp() {
 
   const collected = collectChartMarkers({ bars: tvBars, mainOverlays, dark: false })
   const lastIndicatorMeta = [...collected.meta].reverse().find(m => m.indicator !== undefined)?.indicator
+  const dvOverlay = mainOverlays.find(g => g.outputs.some(o => o.key === '均价锚'))
+  const dvInstance = instances.find(i => i.id === DV_ZSCORE_ID)
 
   return (
     <div style={{ display: 'flex', gap: 16, padding: 16, width: '1248px', height: '740px', boxSizing: 'border-box', background: '#f8fafc', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
       {/* 左栏：主图读数行 + TvChart + 真实买点 MarkerTooltip */}
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6, background: '#ffffff', border: '1px solid #e3e6ea', borderRadius: 8, padding: 12 }}>
-        <div className={css.indicatorReadout} data-testid="readout-row">
+        <div className={css.indicatorReadout} data-testid="readout-row" data-dv-instance={JSON.stringify(dvInstance ?? null)} data-dv-before-start-empty={String(dvOverlay !== undefined && dvOverlay.outputs.every(o => o.values.slice(0, 135).every(v => v === undefined)) && typeof dvOverlay.outputs[0]?.values[135] === 'number')}>
           {readouts.map(item => (
             <span key={item.key} style={{ color: item.color, fontWeight: 500 }}>
               {item.title} {item.label}:{' '}
@@ -165,8 +167,31 @@ function DvZScoreHarnessApp() {
           }}
           onEdit={(id) => setEditing(cur => (cur === id ? null : id))}
           onSetScope={() => undefined}
-          onApply={(id, params) => {
-            setInstances(prev => prev.map(i => (i.id === id ? { ...i, params } : i)))
+          onApply={(id, params, onlyCurrentSymbol) => {
+            setInstances(prev => prev.map((inst) => {
+              if (inst.id !== id) return inst
+              if (onlyCurrentSymbol) {
+                return { ...inst, symbolParams: { ...(inst.symbolParams ?? {}), 'cn:600519.SH': params } }
+              }
+              const nextSymbolParams = { ...(inst.symbolParams ?? {}) }
+              delete nextSymbolParams['cn:600519.SH']
+              const next: IndicatorInstance = { ...inst, params }
+              if (Object.keys(nextSymbolParams).length > 0) next.symbolParams = nextSymbolParams
+              else delete next.symbolParams
+              return next
+            }))
+            setEditing(null)
+          }}
+          onResetSymbol={(id) => {
+            setInstances(prev => prev.map((inst) => {
+              if (inst.id !== id || inst.symbolParams === undefined) return inst
+              const nextSymbolParams = { ...inst.symbolParams }
+              delete nextSymbolParams['cn:600519.SH']
+              const next = { ...inst }
+              if (Object.keys(nextSymbolParams).length > 0) next.symbolParams = nextSymbolParams
+              else delete next.symbolParams
+              return next
+            }))
             setEditing(null)
           }}
           onRemoveGlobal={(id) => setInstances(prev => prev.filter(i => i.id !== id))}
@@ -208,12 +233,37 @@ const openDvParams = (): void => {
   paramBtn?.click()
 }
 
+const applyPerSymbolBudget300 = (): void => {
+  const budgetInput = [...document.querySelectorAll('label')].find(el => (el.textContent ?? '').includes('总建仓金额'))?.querySelector('input')
+  if (budgetInput) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    setter?.call(budgetInput, '300')
+    budgetInput.dispatchEvent(new Event('input', { bubbles: true }))
+  }
+  const applyBtn = [...document.querySelectorAll('button')].find(b => b.textContent === '应用')
+  applyBtn?.click()
+}
+
 const controlWidths = (): number[] => [
   ...document.querySelectorAll('input[type="number"]'),
   ...document.querySelectorAll('select'),
 ].map(el => Math.round(el.getBoundingClientRect().width * 10) / 10)
 
-window.__h = { spanTexts, dvColorPixels, openDvParams, controlWidths }
+const scopeCheckboxChecked = (): boolean => {
+  const label = [...document.querySelectorAll('label')].find(el => (el.textContent ?? '').includes('仅应用于 贵州茅台'))
+  const box = label?.querySelector('input[type="checkbox"]') as HTMLInputElement | null | undefined
+  return box?.checked === true
+}
+
+const dvInstanceState = (): IndicatorInstance | null => {
+  const raw = document.querySelector('[data-testid="readout-row"]')?.getAttribute('data-dv-instance')
+  return raw ? JSON.parse(raw) as IndicatorInstance : null
+}
+
+const beforeStartEmpty = (): boolean =>
+  document.querySelector('[data-testid="readout-row"]')?.getAttribute('data-dv-before-start-empty') === 'true'
+
+window.__h = { spanTexts, dvColorPixels, openDvParams, applyPerSymbolBudget300, controlWidths, scopeCheckboxChecked, dvInstanceState, beforeStartEmpty }
 
 window.__uiHarness = {
   ready: (async () => {
@@ -229,12 +279,13 @@ window.__uiHarness = {
         const hasReadouts = texts.includes('DV-ZScore 均价锚:') && texts.includes('DV-ZScore 低吸线:') && texts.includes('DV-ZScore 建仓均价:') && texts.includes('DV-ZScore Z:') && texts.includes('DV-ZScore VSI:') && texts.includes('DV-ZScore 已投%:');
         const hidesDeep = !texts.includes('DV-ZScore 深跌线:');
         const hasTooltip = texts.includes('累计已投') && texts.includes('对比周定投');
+        const startEmpty = __h.beforeStartEmpty();
         const amber = __h.dvColorPixels([217, 119, 6]);
         const blue = __h.dvColorPixels([37, 99, 235]);
         const teal = __h.dvColorPixels([13, 148, 136]);
         return {
-          ok: hasReadouts && hidesDeep && hasTooltip && amber > 200 && blue > 200 && teal > 100,
-          detail: '读数=' + hasReadouts + ' 隐深跌=' + hidesDeep + ' 卡片=' + hasTooltip + ' 像素(锚/低吸/成本)=' + amber + '/' + blue + '/' + teal,
+          ok: hasReadouts && hidesDeep && hasTooltip && startEmpty && amber > 200 && blue > 200 && teal > 100,
+          detail: '读数=' + hasReadouts + ' 隐深跌=' + hidesDeep + ' 起始日前空=' + startEmpty + ' 卡片=' + hasTooltip + ' 像素(锚/低吸/成本)=' + amber + '/' + blue + '/' + teal,
         };
       })()`,
     },
@@ -246,9 +297,24 @@ window.__uiHarness = {
         const aligned = widths.length === 5 && widths.every(w => Math.abs(w - widths[0]) < 0.5);
         const texts = __h.spanTexts().join('|');
         const hasBudgetAndCycle = texts.includes('总建仓金额') && texts.includes('建仓周期(日)');
+        const checked = __h.scopeCheckboxChecked();
         return {
-          ok: aligned && hasBudgetAndCycle,
-          detail: '控件宽度=' + widths.join('/') + 'px，含金额与周期=' + hasBudgetAndCycle,
+          ok: aligned && hasBudgetAndCycle && checked,
+          detail: '控件宽度=' + widths.join('/') + 'px，含金额与周期=' + hasBudgetAndCycle + '，默认单标的=' + checked,
+        };
+      })()`,
+    },
+    {
+      name: 'dv-zscore-per-symbol-apply',
+      run: "(async () => { __h.applyPerSymbolBudget300(); await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); __h.openDvParams(); })()",
+      expect: `(() => {
+        const inst = __h.dvInstanceState();
+        const scopedBudget = inst?.symbolParams?.['cn:600519.SH']?.budget;
+        const globalBudget = inst?.params?.budget;
+        const hasReset = [...document.querySelectorAll('button')].some(b => b.textContent === '恢复全局');
+        return {
+          ok: scopedBudget === 300 && globalBudget === 100000 && hasReset,
+          detail: '单标的预算=' + scopedBudget + '，全局预算=' + globalBudget + '，恢复全局按钮=' + hasReset,
         };
       })()`,
     },

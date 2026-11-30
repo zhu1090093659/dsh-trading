@@ -352,6 +352,7 @@ export function apply(ctx: ClientContext): void {
       // 槽注册处不参与推断（PR #74 合并遗留债，2026-09-07 顺手清偿）。
       toggleIndicator: (id: string) => { chart.togglePreset(id) },
       setIndicatorParams: (id: string, params: Record<string, number>, scopeKey?: string) => { chart.setParams(id, params, scopeKey) },
+      clearIndicatorSymbolParams: (id: string, scopeKey: string) => { chart.clearSymbolParams(id, scopeKey) },
       // symbol visibility：scopeKey = "<market>:<symbol>"；缺省（无聚焦标的）忽略——
       // QuoteStage 在该情形走 toggleIndicator 全局语义。
       setIndicatorVisible: (id: string, visible: boolean, scopeKey?: string) => {

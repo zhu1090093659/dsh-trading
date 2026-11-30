@@ -68,10 +68,15 @@ export function wireHostChartSync(options: HostChartSyncOptions): () => void {
   }
   void boot()
 
-  // 变更接管：host-first（成功后才更新本地 observable；localStorage 由原方法持久化为镜像）。
+  // 变更接管：host-first（串行队列保序，成功后才更新本地 observable；localStorage 由原方法持久化为镜像）。
+  let pending: Promise<void> = Promise.resolve()
+  const enqueue = (task: () => Promise<void>): void => {
+    pending = pending.then(task, task)
+  }
+
   const originalToggle = chart.togglePreset.bind(chart)
   chart.togglePreset = (id: string): void => {
-    void (async () => {
+    enqueue(async () => {
       // 目标状态在本地翻转前判定：未激活 → 挂载（schema 默认参数）；已激活 → 摘除。
       const willActivate = !chart.isActive(id)
       const ok = willActivate
@@ -79,11 +84,11 @@ export function wireHostChartSync(options: HostChartSyncOptions): () => void {
         : await removeChartActivation(id)
       if (ok) originalToggle(id)
       else console.warn('[dsh-trading] chart toggle failed on host — local state unchanged')
-    })()
+    })
   }
   const originalSetParams = chart.setParams.bind(chart)
   chart.setParams = (id: string, params: Record<string, number>, scopeKey?: string): void => {
-    void (async () => {
+    enqueue(async () => {
       // scopeKey = "<market>:<symbol>"（issue #72）：写该标的覆盖；缺省写全局。
       const split = scopeKey !== undefined ? scopeKey.indexOf(':') : -1
       const scope = split > 0 && scopeKey !== undefined
@@ -92,20 +97,31 @@ export function wireHostChartSync(options: HostChartSyncOptions): () => void {
       const ok = await putChartActivation(id, params, scope)
       if (ok) originalSetParams(id, params, scopeKey)
       else console.warn('[dsh-trading] chart param update failed on host — local state unchanged')
-    })()
+    })
+  }
+  const originalClearSymbol = chart.clearSymbolParams.bind(chart)
+  chart.clearSymbolParams = (id: string, scopeKey: string): void => {
+    const split = scopeKey.indexOf(':')
+    if (split <= 0) return
+    const scope = { market: scopeKey.slice(0, split), symbol: scopeKey.slice(split + 1), clearSymbol: true }
+    enqueue(async () => {
+      const ok = await putChartActivation(id, undefined, scope)
+      if (ok) originalClearSymbol(id, scopeKey)
+      else console.warn('[dsh-trading] chart clear-symbol failed on host — local state unchanged')
+    })
   }
   const originalSetSymbolVisibility = chart.setSymbolVisibility.bind(chart)
   chart.setSymbolVisibility = (id: string, market: string, symbol: string, visible: boolean): void => {
-    void (async () => {
+    enqueue(async () => {
       // symbol visibility：GUI 只写 symbol 级（整市场隐藏走工具/桥）。
       const ok = await putChartActivation(id, undefined, { market, symbol, visible })
       if (ok) originalSetSymbolVisibility(id, market, symbol, visible)
       else console.warn('[dsh-trading] chart visibility update failed on host — local state unchanged')
-    })()
+    })
   }
   const originalSetMarketScope = chart.setMarketScope.bind(chart)
   chart.setMarketScope = (id: string, market: string, scope: IndicatorMarketScope | undefined): void => {
-    void (async () => {
+    enqueue(async () => {
       // 适用范围：host 侧是整表写（PUT applyScope），故先按本次变更算出候选整表
       // 再送 host；成功后落地本地（失败保持本地现状，与其它 host-first 写同语义，
       // 下一次 SSE 'chart' 重拉会回 host 权威值）。
@@ -115,15 +131,15 @@ export function wireHostChartSync(options: HostChartSyncOptions): () => void {
       const ok = await putChartActivation(id, undefined, undefined, applyScope)
       if (ok) originalSetMarketScope(id, market, scope)
       else console.warn('[dsh-trading] chart apply-scope update failed on host — local state unchanged')
-    })()
+    })
   }
   const originalRemove = chart.removeInstance.bind(chart)
   chart.removeInstance = (id: string): void => {
-    void (async () => {
+    enqueue(async () => {
       const ok = await removeChartActivation(id)
       if (ok) originalRemove(id)
       else console.warn('[dsh-trading] chart instance removal failed on host — local state unchanged')
-    })()
+    })
   }
 
   // SSE 失效信号：工具写入（indicator_activate 等）或其它标签页变更 → 重拉覆盖。
