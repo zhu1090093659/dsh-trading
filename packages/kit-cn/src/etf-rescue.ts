@@ -82,6 +82,12 @@ export const ETF_RESCUE_BASKET_CODES: readonly string[] = [
   ...new Set(ETF_RESCUE_BASKETS.flatMap((basket) => basket.etfs)),
 ]
 
+/** 上交所白名单篮子 ETF（5xxxxx）；由唯一事实源派生，避免两份清单漂移。 */
+const ETF_RESCUE_SSE_CODES: readonly string[] = ETF_RESCUE_BASKET_CODES.filter((code) => code.startsWith('5'))
+
+/** 深交所白名单篮子 ETF（15xxxx）；由唯一事实源派生，避免两份清单漂移。 */
+const ETF_RESCUE_SZSE_CODES: readonly string[] = ETF_RESCUE_BASKET_CODES.filter((code) => !code.startsWith('5'))
+
 /** 篮子代码 → 是否属于冻结白名单（解析时只留白名单，缓存文件才不至于存全市场）。 */
 export function isEtfRescueBasketCode(code: string): boolean {
   return ETF_RESCUE_BASKET_CODES.includes(code)
@@ -428,10 +434,23 @@ export interface EtfRescueSeries {
   readonly endDate?: string
 }
 
+/** 当日沪深两所是否都至少有一只篮子 ETF 规模可得（整所缺席时不出假断崖点）。 */
+function bothExchangesAvailableAt(
+  date: string,
+  sharesByCode: SeriesByKey,
+  navByCode: SeriesByKey,
+): boolean {
+  const hasSse = ETF_RESCUE_SSE_CODES.some((code) => etfScaleAt(code, date, sharesByCode, navByCode) !== undefined)
+  if (!hasSse) return false
+  return ETF_RESCUE_SZSE_CODES.some((code) => etfScaleAt(code, date, sharesByCode, navByCode) !== undefined)
+}
+
 /**
  * 三源（份额、净值、指数收盘）都齐备的交易日 → 升序去重的 EtfRescuePoint[]。
  *
  * 出点条件（冻结口径）：
+ *   - 沪深两所当日均至少有一只篮子 ETF 规模可得，任一所整所缺席即不出点
+ *     （单所披露未到或缓存为空时若强行按另一所规模除以全市场流通市值，会画出假断崖）；
  *   - 目标指数当日 close 与 k 可得，且目标篮子至少一只 ETF 的规模可得；
  *   - 广度分子/分母只取当日 close 与 k 都可得的「非300」指数：分母是它们的流通
  *     市值之和，分子是这些指数篮子的规模合计，至少一个篮子有规模才出点；
@@ -450,6 +469,7 @@ export function computeEtfRescuePoints(series: EtfRescueSeries): EtfRescuePoint[
 
   const points: EtfRescuePoint[] = []
   for (const date of dates) {
+    if (!bothExchangesAvailableAt(date, series.sharesByCode, series.navByCode)) continue
     const targetClose = targetCloses[date]
     const targetK = series.kByIndex[series.targetIndexCode]
     if (targetClose === undefined || targetK === undefined) continue

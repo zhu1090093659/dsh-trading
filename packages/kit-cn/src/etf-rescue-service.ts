@@ -265,11 +265,13 @@ export class EtfRescueService {
     const sseMissing: string[] = []
     await runBounded(tradingDays, CACHE_READ_CONCURRENCY, async (date) => {
       const cached = await this.cache.readShares('sse', date)
-      if (cached === undefined) sseMissing.push(date)
+      if (cached === undefined || Object.keys(cached).length === 0) sseMissing.push(date)
       else put(date, cached)
     })
     await runBounded(sseMissing, this.shareConcurrency, async (date) => {
       const shares = await this.source.fetchSseShares(date)
+      // 上游尚未披露（如晚间时差返回 result:[]）绝不落盘，避免空缓存封死后续回补。
+      if (Object.keys(shares).length === 0) return
       await this.cache.writeShares('sse', date, shares)
       put(date, shares)
     })
@@ -277,31 +279,26 @@ export class EtfRescueService {
     const szseMissing: string[] = []
     await runBounded(tradingDays, CACHE_READ_CONCURRENCY, async (date) => {
       const cached = await this.cache.readShares('szse', date)
-      if (cached === undefined) szseMissing.push(date)
+      if (cached === undefined || Object.keys(cached).length === 0) szseMissing.push(date)
       else put(date, cached)
     })
     if (szseMissing.length > 0) {
       const covered = await this.cache.readSzseWindows()
       const added: SzseWindowRecord[] = []
       for (const window of groupSzseWindows(szseMissing)) {
-        const coveredBefore = covered.some((record) =>
-          record.start <= window.start && record.end >= window.end && windowSettled(record, window.end))
-        if (coveredBefore) continue
         const fetched = await this.source.fetchSzseShares(window.start, window.end)
-        const returned = Object.keys(fetched).sort()
+        const returned = Object.keys(fetched)
+          .filter((date) => Object.keys(fetched[date] ?? {}).length > 0)
+          .sort()
         await runBounded(returned, this.shareConcurrency, async (date) => {
           const shares = fetched[date] as Record<string, number>
           await this.cache.writeShares('szse', date, shares)
           put(date, shares)
         })
         const fetchedAt = this.now().toISOString()
-        // 只有「窗口末日的下一个上海日历日之后」取到的结果才敢记成定版：未结清的窗口
-        // 不写空文件、也不记水位，下次调用会重新取一次（当日数据可能还没披露）。
-        if (windowSettled({ start: window.start, end: window.end, fetchedAt }, window.end)) {
-          const empties = window.dates.filter((date) => fetched[date] === undefined)
-          await runBounded(empties, this.shareConcurrency, async (date) => {
-            await this.cache.writeShares('szse', date, {})
-          })
+        // 只有窗口内缺失交易日全部拿到非空份额且跨日结清时，才写水位（不落空文件、不挡自愈）。
+        const allReturned = window.dates.every((date) => Object.keys(fetched[date] ?? {}).length > 0)
+        if (allReturned && windowSettled({ start: window.start, end: window.end, fetchedAt }, window.end)) {
           added.push({ start: window.start, end: window.end, fetchedAt })
         }
       }

@@ -5,14 +5,14 @@
  * 落盘位置经 @dshtrading/dsh-home 的 dshHomeDir() 解析（与全仓其它 home 数据同一入口），
  * 分文件存四类事实（口径见 packages/api 的 EtfRescueHistory）：
  *   shares/sse|szse/<日期>.json      ETF 份额（按交易所 + 日期；值是**份**）
- *   shares/szse-covered.json         深交所已取区间水位（避免「已确认无数据」的日期反复重取）
+ *   shares/szse-covered.json         深交所已取区间水位（仅记录全部缺失日均已拿到非空份额且跨日结清的窗口）
  *   nav/<ETF代码>.json               单位净值（按代码；键为交易日）
  *   index/<指数代码>.json            指数收盘（按代码；键为交易日）
  *   index-k.json                     指数 k 标定值（长缓存；失败时沿用上次值）
  *
- * 「已存在的日期不再重取」由调用方按缓存文件/水位判断，本模块只负责读写与形状校验。
- * 损坏或不认识的缓存一律当「没有」返回 undefined（重取比信坏值安全），但
- * **读不到 ≠ 0**：空 map 是「取过、确实没有」，undefined 是「没取过」。
+ * 「已存在的日期不再重取」由调用方按缓存文件判断，本模块只负责读写与形状校验。
+ * 损坏或不认识的缓存一律当「没有」返回 undefined（重取比信坏值安全）；空份额
+ * map 不再作为「已确认无数据」落盘，读取侧也会把历史遗留空 map 视为待补缺。
  */
 
 import { readFile } from 'node:fs/promises'
@@ -144,7 +144,7 @@ export class EtfRescueCache {
     return numberMap(raw.shares)
   }
 
-  /** 写某交易所某日的份额（空 map 表示「取过、当日没有数据」，下次不再重取）。 */
+  /** 写某交易所某日的份额（调用方仅在拿到非空份额后落盘，绝不写空 map 封死重取）。 */
   async writeShares(exchange: EtfShareExchange, date: string, shares: Record<string, number>): Promise<void> {
     await writeJsonAtomic(
       this.sharesPath(exchange, date),

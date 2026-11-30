@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest'
-import { mkdtemp, readFile, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
@@ -19,6 +20,8 @@ const K = 1e10
 
 interface FakeFetchOptions {
   readonly closes?: readonly string[] | undefined
+  readonly sseDays?: readonly string[] | undefined
+  readonly szseDays?: readonly string[] | undefined
   readonly failAll?: boolean | undefined
   readonly failCalibration?: boolean | undefined
 }
@@ -51,6 +54,8 @@ function fakeUpstream(options: FakeFetchOptions = {}): { impl: typeof fetch; url
   const json = (body: unknown): Response =>
     new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } })
   const days = options.closes ?? TRADING_DAYS
+  const sseDays = options.sseDays ?? TRADING_DAYS
+  const szseDays = options.szseDays ?? TRADING_DAYS
   const impl = (async (input: unknown) => {
     const url = String(input)
     urls.push(url)
@@ -63,7 +68,7 @@ function fakeUpstream(options: FakeFetchOptions = {}): { impl: typeof fetch; url
     if (options.failAll === true) return new Response('boom', { status: 500 })
     if (url.includes('query.sse.com.cn')) {
       const date = /STAT_DATE=(\d{4}-\d{2}-\d{2})/.exec(url)?.[1] ?? ''
-      const rows = TRADING_DAYS.includes(date)
+      const rows = sseDays.includes(date)
         ? SSE_CODES.map((code) => ({ STAT_DATE: date, SEC_CODE: code, TOT_VOL: String(SHARES / 10_000) }))
         : []
       return json({ result: rows, pageHelp: { total: rows.length } })
@@ -72,7 +77,7 @@ function fakeUpstream(options: FakeFetchOptions = {}): { impl: typeof fetch; url
       const start = /txtStart=(\d{4}-\d{2}-\d{2})/.exec(url)?.[1] ?? ''
       const end = /txtEnd=(\d{4}-\d{2}-\d{2})/.exec(url)?.[1] ?? ''
       const rows: string[][] = []
-      for (const day of TRADING_DAYS.filter((value) => value >= start && value <= end)) {
+      for (const day of szseDays.filter((value) => value >= start && value <= end)) {
         for (const code of SZSE_CODES) rows.push([day, code + ' ', 'ETF', String(SHARES) + '.00'])
       }
       return new Response(zipSync({ 'xl/worksheets/sheet1.xml': strToU8(sheetOf(rows)) }), { status: 200 })
@@ -227,6 +232,97 @@ describe('getEtfRescue 端到端（契约化假上游）', () => {
     expect(history.symbol).toBe('000300.SH')
     expect(history.points).toEqual(warm.points)
     expect(upstream.urls).toEqual([])
+  })
+
+  it('用户晚间在上交所尚未披露时刷新不写空缓存也不出断崖，次日披露后自动补齐', async () => {
+    // Given: 2026-11-20 晚间上交所尚未返回当日份额，深交所已返回两日份额
+    const cacheDir = await tempCacheDir()
+    const evening = new Date('2026-11-20T20:15:00+08:00')
+    const sse20Path = join(cacheDir, 'shares', 'sse', '2026-11-20.json')
+
+    // When: 首轮晚间调用 → 次日披露后再次调用 → 第三次断网核验命中全缓存
+    const first = await serviceWith(
+      cacheDir,
+      fakeUpstream({ sseDays: ['2026-11-19'], szseDays: TRADING_DAYS }).impl,
+      { now: () => evening },
+    ).getEtfRescue('000300.SH')
+    const existsAfterEvening = existsSync(sse20Path)
+
+    const second = await serviceWith(cacheDir, fakeUpstream().impl).getEtfRescue('000300.SH')
+    const thirdUpstream = fakeUpstream({ failAll: true })
+    const third = await serviceWith(cacheDir, thirdUpstream.impl).getEtfRescue('000300.SH')
+
+    // Then: 首轮不出 11-20 断崖点也不落空文件；二轮自动补齐两日；三轮零请求
+    expect(first.points.map((point) => point.date)).toEqual([Date.UTC(2026, 10, 19)])
+    expect(existsAfterEvening).toBe(false)
+    expect(second.points).toHaveLength(2)
+    expect(second.points[1]?.date).toBe(Date.UTC(2026, 10, 20))
+    expect(second.points[1]?.depthPct).toBeCloseTo(0.01, 12)
+    const healed = JSON.parse(await readFile(sse20Path, 'utf8')) as { shares: Record<string, number> }
+    expect(Object.keys(healed.shares)).toHaveLength(SSE_CODES.length)
+    expect(third.points).toEqual(second.points)
+    expect(thirdUpstream.urls).toEqual([])
+  })
+
+  it('用户缓存中已有历史空份额文件与旧深交所水位时，下次调用自动重取自愈', async () => {
+    // Given: 先跑出正常两日缓存，再把 11-20 改写成空 shares 且写入覆盖该日的 szse-covered.json
+    const cacheDir = await tempCacheDir()
+    const warm = await serviceWith(cacheDir, fakeUpstream().impl).getEtfRescue('000300.SH')
+    const sse20Path = join(cacheDir, 'shares', 'sse', '2026-11-20.json')
+    const szse20Path = join(cacheDir, 'shares', 'szse', '2026-11-20.json')
+    await writeFile(sse20Path, JSON.stringify({ exchange: 'sse', date: '2026-11-20', shares: {} }))
+    await writeFile(szse20Path, JSON.stringify({ exchange: 'szse', date: '2026-11-20', shares: {} }))
+    await writeFile(
+      join(cacheDir, 'shares', 'szse-covered.json'),
+      JSON.stringify({
+        windows: [{ start: '2026-11-19', end: '2026-11-20', fetchedAt: '2026-11-23T02:00:00.000Z' }],
+      }),
+    )
+    const upstream = fakeUpstream()
+
+    // When: 再次调用 getEtfRescue
+    const history = await serviceWith(cacheDir, upstream.impl).getEtfRescue('000300.SH')
+
+    // Then: 仅重取 11-20 缺失日并覆写恢复正常读数
+    expect(history.points).toEqual(warm.points)
+    const healedSse = JSON.parse(await readFile(sse20Path, 'utf8')) as { shares: Record<string, number> }
+    const healedSzse = JSON.parse(await readFile(szse20Path, 'utf8')) as { shares: Record<string, number> }
+    expect(healedSse.shares['510300']).toBe(SHARES)
+    expect(healedSzse.shares['159919']).toBe(SHARES)
+    expect(upstream.urls.filter((url) => url.includes('query.sse.com.cn'))).toHaveLength(1)
+    expect(upstream.urls.some((url) => url.includes('www.szse.cn'))).toBe(true)
+  })
+
+  it('用户在次日凌晨深交所尚未披露时刷新不写空文件也不锁死水位，披露后自动补齐', async () => {
+    // Given: 上海墙钟已跨到 2026-11-21 01:00（shanghaiDate > 11-20），但深交所尚未披露 11-20
+    const cacheDir = await tempCacheDir()
+    const earlyMorning = new Date('2026-11-21T01:00:00+08:00')
+    const szse20Path = join(cacheDir, 'shares', 'szse', '2026-11-20.json')
+    const coveredPath = join(cacheDir, 'shares', 'szse-covered.json')
+
+    // When: 凌晨先取一次 → 随后深交所披露后再次调用 → 第三次断网核验命中缓存
+    const first = await serviceWith(
+      cacheDir,
+      fakeUpstream({ sseDays: TRADING_DAYS, szseDays: ['2026-11-19'] }).impl,
+      { now: () => earlyMorning },
+    ).getEtfRescue('000300.SH')
+    const szseExistsAfterFirst = existsSync(szse20Path)
+    const coveredExistsAfterFirst = existsSync(coveredPath)
+
+    const second = await serviceWith(cacheDir, fakeUpstream().impl).getEtfRescue('000300.SH')
+    const thirdUpstream = fakeUpstream({ failAll: true })
+    const third = await serviceWith(cacheDir, thirdUpstream.impl).getEtfRescue('000300.SH')
+
+    // Then: 首轮不写空文件也不落 szse-covered；披露后自动补齐且水位生效、三轮零请求
+    expect(first.points.map((point) => point.date)).toEqual([Date.UTC(2026, 10, 19)])
+    expect(szseExistsAfterFirst).toBe(false)
+    expect(coveredExistsAfterFirst).toBe(false)
+    expect(second.points).toHaveLength(2)
+    expect(existsSync(coveredPath)).toBe(true)
+    const healedSzse = JSON.parse(await readFile(szse20Path, 'utf8')) as { shares: Record<string, number> }
+    expect(Object.keys(healedSzse.shares)).toHaveLength(SZSE_CODES.length)
+    expect(third.points).toEqual(second.points)
+    expect(thirdUpstream.urls).toEqual([])
   })
 })
 

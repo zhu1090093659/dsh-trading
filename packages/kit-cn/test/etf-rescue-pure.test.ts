@@ -217,6 +217,48 @@ describe('深度与广度公式', () => {
     expect(points).toHaveLength(1)
     expect(points[0]?.date).toBe(tradingDateMs('2026-11-20'))
   })
+
+  it('用户遇到单所整所缺席的交易日时不出点，避免画出跨市场断崖', () => {
+    // Given: 四日完整底数，其中 11-25 缺全部上交所 ETF、11-27 缺全部深交所 ETF
+    const dates = ['2026-11-24', '2026-11-25', '2026-11-26', '2026-11-27'] as const
+    const sseSet = new Set(codesOf(INDEX_CODES).filter((code) => code.startsWith('5')))
+    const base = baseSeries(dates)
+    const sharesByCode: Record<string, Record<string, number>> = {}
+    for (const [code, series] of Object.entries(base.sharesByCode)) {
+      const next: Record<string, number> = { ...series }
+      if (sseSet.has(code)) delete next['2026-11-25']
+      else delete next['2026-11-27']
+      sharesByCode[code] = next
+    }
+    const closeByIndex = byDate([...INDEX_CODES, '000985'], dates, CLOSE)
+    const kByIndex = ksFor([...INDEX_CODES, '000985'])
+
+    // When: 分别计算中证全指（000985）与沪深300（000300）
+    const onAllShare = computeEtfRescuePoints({
+      ...base,
+      targetIndexCode: '000985',
+      sharesByCode,
+      closeByIndex,
+      kByIndex,
+    })
+    const onCsi300 = computeEtfRescuePoints({
+      ...base,
+      targetIndexCode: '000300',
+      sharesByCode,
+      closeByIndex,
+      kByIndex,
+    })
+
+    // Then: 任一所整所缺席的 11-25 与 11-27 均不出点，仅保留两所齐备的两日
+    expect(onAllShare.map((point) => point.date)).toEqual([
+      tradingDateMs('2026-11-24'),
+      tradingDateMs('2026-11-26'),
+    ])
+    expect(onCsi300.map((point) => point.date)).toEqual([
+      tradingDateMs('2026-11-24'),
+      tradingDateMs('2026-11-26'),
+    ])
+  })
 })
 
 describe('符号解析', () => {
