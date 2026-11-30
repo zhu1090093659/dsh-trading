@@ -5,8 +5,11 @@ import {
   addDays,
   basketScaleAt,
   computeEtfRescuePoints,
+  etfListedSince,
   etfScaleAt,
+  expectedExchangeCodesAt,
   findEtfRescueBasket,
+  hasCompleteExchangeShares,
   isTradingDate,
   normalizeEtfRescueSymbol,
   parseFundNavPayload,
@@ -171,8 +174,8 @@ describe('深度与广度公式', () => {
     expect(points[0]?.date).toBeLessThan(points[1]?.date as number)
   })
 
-  it('用户看到 ETF 缺净值/缺份额的交易日不参与合计，全部缺失则当日不出点', () => {
-    // Given: 第二日 510310 缺净值、第三日沪深300 全部 ETF 缺份额
+  it('用户遇到已上市 ETF 缺净值或篮子缺份额时整日不出点，绝不踢掉成员硬算假断崖', () => {
+    // Given: 第二日仅 510310 缺净值（但 510310 在 2023-01-01 已上市）、第三日沪深300 全部 ETF 缺份额
     const series = baseSeries(['2026-11-19', '2026-11-20', '2026-11-21'])
     const navByCode = { ...series.navByCode }
     navByCode['510310'] = { '2026-11-19': NAV }
@@ -184,26 +187,109 @@ describe('深度与广度公式', () => {
     // When: 出点
     const points = computeEtfRescuePoints({ ...series, navByCode, sharesByCode })
 
-    // Then: 第二日深度 = 3e12/1e15×100 = 0.3（不是 0.4，也没补 0）；第三日没有点
-    expect(points.map((point) => point.depthPct)).toHaveLength(2)
+    // Then: 只有三源成员全齐备的 2026-11-19 出点；11-20（缺一只已上市 ETF）与 11-21 均不出点
+    expect(points).toHaveLength(1)
     expect(points[0]?.depthPct).toBeCloseTo(0.4, 12)
-    expect(points[1]?.depthPct).toBeCloseTo(0.3, 12)
-    expect(points[1]?.date).toBe(tradingDateMs('2026-11-20'))
+    expect(points[0]?.date).toBe(tradingDateMs('2026-11-19'))
   })
 
-  it('用户看到指数尚未发布（无收盘）时该指数整条不进广度合计', () => {
-    // Given: 000510 只有第二日有收盘（指数 2024-09-23 才发布，更早日期没有点位）
-    const series = baseSeries(['2026-11-19', '2026-11-20'])
-    const closeByIndex = { ...series.closeByIndex }
-    closeByIndex['000510'] = { '2026-11-20': CLOSE }
+  it('用户区分「指数未发布」与「指数已发布但缺收盘」：未发布前按五指数出点，已发布后缺收盘则整日不出点', () => {
+    // Given: 第一组跨越 000510 发布日（2024-09-20 未发布 vs 2024-09-23 已发布且 A500 ETF 尚未上市）；
+    // 第二组在 2026 年 000510 缺 11-19 收盘
+    const preDates = ['2024-09-20', '2024-09-23'] as const
+    const preEtfs = codesOf(['000016', '000300', '000905', '000852', '000688', '399006'])
+    const preSeries: EtfRescueSeries = {
+      targetIndexCode: '000300',
+      sharesByCode: byDate(preEtfs, preDates, SHARES),
+      navByCode: byDate(preEtfs, preDates, NAV),
+      closeByIndex: { ...byDate(INDEX_CODES, preDates, CLOSE), '000510': { '2024-09-23': CLOSE } },
+      kByIndex: ksFor(INDEX_CODES),
+      startDate: '2023-01-01',
+    }
+    const postSeries = baseSeries(['2026-11-19', '2026-11-20'])
+    const postCloses = { ...postSeries.closeByIndex, '000510': { '2026-11-20': CLOSE } }
 
-    // When: 出点
-    const points = computeEtfRescuePoints({ ...series, closeByIndex })
+    // When: 分别出点
+    const prePoints = computeEtfRescuePoints(preSeries)
+    const postPoints = computeEtfRescuePoints({ ...postSeries, closeByIndex: postCloses })
 
-    // Then: 第一日按五指数口径 = 8e12/5e15×100 = 0.16；第二日按六指数口径 = 11/60
-    expect(points).toHaveLength(2)
-    expect(points[0]?.breadthPct).toBeCloseTo(0.16, 12)
-    expect(points[1]?.breadthPct).toBeCloseTo(11 / 60, 12)
+    // Then: 2024-09-20 按五指数口径正常出点（8e12/5e15×100 = 0.16）；2024-09-23 纳入 000510 市值（8e12/6e15×100）；
+    // 而 2026-11-19 在 000510 已发布后缺收盘时整日不出点，只留 11-20
+    expect(prePoints).toHaveLength(2)
+    expect(prePoints[0]?.breadthPct).toBeCloseTo(0.16, 12)
+    expect(prePoints[1]?.breadthPct).toBeCloseTo(8 / 60, 12)
+    expect(postPoints.map((point) => point.date)).toEqual([tradingDateMs('2026-11-20')])
+  })
+
+  it('用户看到中证A500 三只 ETF 按真实上市日渐次纳入，未上市阶段不影响历史出点', () => {
+    // Given: 覆盖 A500 指数发布及三只 ETF 上市节点的五个交易日，每只 ETF 只从各自上市日起有份额与净值
+    const dates = ['2024-09-20', '2024-09-23', '2024-10-14', '2024-10-15', '2024-11-15'] as const
+    const allEtfs = codesOf(INDEX_CODES)
+    const sharesByCode: Record<string, Record<string, number>> = {}
+    const navByCode: Record<string, Record<string, number>> = {}
+    for (const code of allEtfs) {
+      const since = etfListedSince(code)
+      const s: Record<string, number> = {}
+      const n: Record<string, number> = {}
+      for (const dt of dates) {
+        if (dt >= since) {
+          s[dt] = SHARES
+          n[dt] = NAV
+        }
+      }
+      sharesByCode[code] = s
+      navByCode[code] = n
+    }
+    const closeByIndex = byDate(INDEX_CODES, dates, CLOSE)
+    closeByIndex['000510'] = {
+      '2024-09-23': CLOSE,
+      '2024-10-14': CLOSE,
+      '2024-10-15': CLOSE,
+      '2024-11-15': CLOSE,
+    }
+
+    // When: 计算沪深300 序列
+    const points = computeEtfRescuePoints({
+      targetIndexCode: '000300',
+      sharesByCode,
+      navByCode,
+      closeByIndex,
+      kByIndex: ksFor(INDEX_CODES),
+    })
+
+    // Then: 5 天全部出点，广度从 5 指数(8/50) → 6 指数无 A500 ETF(8/60) → 9/60 → 10/60 → 11/60 演进
+    expect(points).toHaveLength(5)
+    expect(points.map((point) => point.breadthPct)).toEqual([
+      (8e12 / 5e15) * 100,
+      (8e12 / 6e15) * 100,
+      (9e12 / 6e15) * 100,
+      (10e12 / 6e15) * 100,
+      (11e12 / 6e15) * 100,
+    ])
+  })
+
+  it('用户校验两所份额齐备度时，按日期核对全部已上市成员，少一只或为 0 即判不齐备', () => {
+    // Given: 2024-01-05（A500 未上市）、2024-10-15（159338+563360 已上市）、2026-11-25（全 15 只）
+    const makeMap = (codes: readonly string[]) => Object.fromEntries(codes.map((code) => [code, SHARES]))
+    const sse8 = expectedExchangeCodesAt('sse', '2024-01-05')
+    const sse9 = expectedExchangeCodesAt('sse', '2024-10-15')
+    const sse10 = expectedExchangeCodesAt('sse', '2026-11-25')
+    const szse4 = expectedExchangeCodesAt('szse', '2024-01-05')
+    const szse5 = expectedExchangeCodesAt('szse', '2024-10-15')
+
+    // When/Then: 上市日与齐备判定一一对应；少一只或读数为 0 均返回 false
+    expect(sse8).toHaveLength(8)
+    expect(sse9).toHaveLength(9)
+    expect(sse10).toHaveLength(10)
+    expect(szse4).toHaveLength(4)
+    expect(szse5).toHaveLength(5)
+    expect(hasCompleteExchangeShares('sse', '2024-01-05', makeMap(sse8))).toBe(true)
+    expect(hasCompleteExchangeShares('szse', '2024-01-05', makeMap(szse4))).toBe(true)
+    expect(hasCompleteExchangeShares('sse', '2024-10-15', makeMap(sse9))).toBe(true)
+    expect(hasCompleteExchangeShares('szse', '2024-10-15', makeMap(szse5))).toBe(true)
+    expect(hasCompleteExchangeShares('sse', '2026-11-25', makeMap(sse10))).toBe(true)
+    expect(hasCompleteExchangeShares('sse', '2026-11-25', makeMap(sse10.slice(0, 9)))).toBe(false)
+    expect(hasCompleteExchangeShares('sse', '2026-11-25', { ...makeMap(sse10), '510300': 0 })).toBe(false)
   })
 
   it('用户看到回溯起点之前的日期与终点之后的日期都不出点', () => {

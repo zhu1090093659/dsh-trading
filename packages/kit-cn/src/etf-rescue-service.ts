@@ -23,12 +23,15 @@ import {
   ETF_RESCUE_START_DATE,
   addDays,
   computeEtfRescuePoints,
+  etfListedSince,
+  hasCompleteExchangeShares,
   resolveEtfRescueTarget,
   tradingDateMs,
 } from './etf-rescue.js'
 import {
   EtfRescueCache,
   runBounded,
+  type CachedCloses,
   type IndexCalibrationEntry,
   type SzseWindowRecord,
 } from './etf-rescue-cache.js'
@@ -113,6 +116,13 @@ function windowSettled(record: SzseWindowRecord, end: string): boolean {
   return shanghaiDate(fetchedAt) > end
 }
 
+interface EtfRescueLoadedData {
+  readonly closes: Record<string, Record<string, number>>
+  readonly navs: Record<string, Record<string, number>>
+  readonly shares: Record<string, Record<string, number>>
+  readonly ks: Record<string, number>
+}
+
 /**
  * 「ETF 托底」服务：getEtfRescue 的唯一实现。
  *
@@ -127,6 +137,7 @@ export class EtfRescueService {
   private readonly calibrationTtlMs: number
   private readonly shareConcurrency: number
   private readonly navConcurrency: number
+  private readonly inflightLoads = new Map<string, Promise<EtfRescueLoadedData>>()
 
   constructor(options: EtfRescueServiceOptions = {}) {
     this.cache = new EtfRescueCache({
@@ -157,24 +168,13 @@ export class EtfRescueService {
       return { symbol: target.symbol, indexCode: '', depthLabel: '', points: [] }
     }
     const settled = lastSettledDate(this.now())
-    const closes = await this.loadCloses(settled)
-    const tradingDays = this.tradingDays(closes, settled)
-    if (tradingDays.length === 0) {
-      throw new TradingServiceError(
-        'TRADING_UPSTREAM_ERROR',
-        'etf-rescue: 七个宽基指数都没有 ' + ETF_RESCUE_START_DATE + ' 之后的收盘，无法确定交易日序列',
-      )
-    }
-    const latestTradingDay = tradingDays[tradingDays.length - 1] as string
-    const navs = await this.loadNavs(latestTradingDay)
-    const shares = await this.loadShares(tradingDays)
-    const ks = await this.loadKs()
+    const loaded = await this.loadAllCoalesced(settled)
     const points = computeEtfRescuePoints({
       targetIndexCode: target.basket.indexCode,
-      sharesByCode: shares,
-      navByCode: navs,
-      closeByIndex: closes,
-      kByIndex: ks,
+      sharesByCode: loaded.shares,
+      navByCode: loaded.navs,
+      closeByIndex: loaded.closes,
+      kByIndex: loaded.ks,
       startDate: ETF_RESCUE_START_DATE,
       endDate: settled,
     })
@@ -184,6 +184,32 @@ export class EtfRescueService {
       depthLabel: target.basket.depthLabel,
       points,
     }
+  }
+
+  /** 同结算日并发调用共享一轮四源拉取与落盘，避免切标的时重复打上游。 */
+  private async loadAllCoalesced(settled: string): Promise<EtfRescueLoadedData> {
+    const existing = this.inflightLoads.get(settled)
+    if (existing !== undefined) return existing
+    const pending = this.loadAll(settled).finally(() => {
+      this.inflightLoads.delete(settled)
+    })
+    this.inflightLoads.set(settled, pending)
+    return pending
+  }
+
+  private async loadAll(settled: string): Promise<EtfRescueLoadedData> {
+    const closes = await this.loadCloses(settled)
+    const tradingDays = this.tradingDays(closes, settled)
+    if (tradingDays.length === 0) {
+      throw new TradingServiceError(
+        'TRADING_UPSTREAM_ERROR',
+        'etf-rescue: 七个宽基指数都没有 ' + ETF_RESCUE_START_DATE + ' 之后的收盘，无法确定交易日序列',
+      )
+    }
+    const navs = await this.loadNavs(tradingDays)
+    const shares = await this.loadShares(tradingDays)
+    const ks = await this.loadKs()
+    return { closes, navs, shares, ks }
   }
 
   /** 全部指数的交易日并集（≥起点、≤已结算上界）。 */
@@ -197,61 +223,105 @@ export class EtfRescueService {
     return [...days].sort()
   }
 
-  /** 指数收盘：按指数增量补齐到已结算上界（fetchedThrough 水位挡住重复请求）。 */
+  /**
+   * 指数收盘：增量补齐 + 同日水位守卫 + 跨指数缺口自愈。
+   *
+   * 1) 当日 16:00 后抢跑刷新时腾讯日线收盘可能尚未落地：若 settled === today 且未拿到今日收盘，
+   *    水位最多推进到前一天，避免把今日永久记成已取过；
+   * 2) 汇总全部指数交易日并集后，若任一已发布指数落后或中间缺日，补拉并把水位封顶在缺口前一日。
+   */
   private async loadCloses(settled: string): Promise<Record<string, Record<string, number>>> {
+    const cachedByIndex = new Map<string, CachedCloses | undefined>()
+    const fetchedFromByIndex = new Map<string, string>()
     const out: Record<string, Record<string, number>> = {}
+    const today = shanghaiDate(this.now())
+    const previousDay = addDays(settled, -1)
+
     for (const basket of ETF_RESCUE_INDEX_BASKETS) {
       const cached = await this.cache.readCloses(basket.indexCode)
+      cachedByIndex.set(basket.indexCode, cached)
       if (cached !== undefined && cached.fetchedThrough >= settled) {
         out[basket.indexCode] = cached.closes
         continue
       }
       const from = cached === undefined || cached.fetchedThrough === ''
-        ? ETF_RESCUE_START_DATE
+        ? basket.listedSince
         : addDays(cached.fetchedThrough, 1)
       if (from > settled) {
         out[basket.indexCode] = cached?.closes ?? {}
         continue
       }
+      fetchedFromByIndex.set(basket.indexCode, from)
       const fetched = await this.source.fetchIndexCloses(basket.indexCode, from, settled)
       const merged: Record<string, number> = { ...(cached?.closes ?? {}), ...fetched }
-      await this.cache.writeCloses(basket.indexCode, { closes: merged, fetchedThrough: settled })
+      const hasSettledClose = (merged[settled] ?? 0) > 0
+      const nextThrough = settled === today && !hasSettledClose
+        ? (cached !== undefined && cached.fetchedThrough > previousDay ? cached.fetchedThrough : previousDay)
+        : settled
+      await this.cache.writeCloses(basket.indexCode, { closes: merged, fetchedThrough: nextThrough })
+      cachedByIndex.set(basket.indexCode, { closes: merged, fetchedThrough: nextThrough })
       out[basket.indexCode] = merged
+    }
+
+    const allDays = this.tradingDays(out, settled)
+    for (const basket of ETF_RESCUE_INDEX_BASKETS) {
+      const closes = out[basket.indexCode] ?? {}
+      const firstMissing = allDays.find((date) => date >= basket.listedSince && !((closes[date] ?? 0) > 0))
+      if (firstMissing === undefined) continue
+      const fetchedFrom = fetchedFromByIndex.get(basket.indexCode)
+      let merged = closes
+      if (fetchedFrom === undefined || firstMissing < fetchedFrom) {
+        const refetched = await this.source.fetchIndexCloses(basket.indexCode, firstMissing, settled)
+        merged = { ...closes, ...refetched }
+        out[basket.indexCode] = merged
+      }
+      const stillMissing = allDays.find((date) => date >= basket.listedSince && !((merged[date] ?? 0) > 0))
+      const currentThrough = cachedByIndex.get(basket.indexCode)?.fetchedThrough ?? ''
+      const cappedThrough = stillMissing === undefined
+        ? (settled === today && !((merged[settled] ?? 0) > 0) ? previousDay : settled)
+        : addDays(stillMissing, -1)
+      if (merged !== closes || cappedThrough !== currentThrough) {
+        await this.cache.writeCloses(basket.indexCode, { closes: merged, fetchedThrough: cappedThrough })
+      }
     }
     return out
   }
 
-  /** 单位净值：按 ETF 代码增量补齐（每页 20 行翻页）。 */
-  private async loadNavs(latestTradingDay: string): Promise<Record<string, Record<string, number>>> {
+  /** 单位净值：按 ETF 代码与真实交易日缺口增量补齐（含中间缺口自愈，每页 20 行翻页）。 */
+  private async loadNavs(tradingDays: readonly string[]): Promise<Record<string, Record<string, number>>> {
     const out: Record<string, Record<string, number>> = {}
     await runBounded(ETF_RESCUE_BASKET_CODES, this.navConcurrency, async (code) => {
       const cached = await this.cache.readNav(code)
-      if (cached !== undefined && cached.fetchedThrough >= latestTradingDay) {
-        out[code] = cached.dates
-        return
-      }
-      const from = cached === undefined || cached.fetchedThrough === ''
-        ? ETF_RESCUE_START_DATE
-        : addDays(cached.fetchedThrough, 1)
-      if (from > latestTradingDay) {
+      const since = etfListedSince(code)
+      const expectedDays = tradingDays.filter((date) => date >= since)
+      const firstMissing = expectedDays.find((date) => !((cached?.dates[date] ?? 0) > 0))
+      if (firstMissing === undefined) {
         out[code] = cached?.dates ?? {}
         return
       }
-      const fetched = await this.source.fetchFundNav(code, from)
+      const fetched = await this.source.fetchFundNav(code, firstMissing)
       const merged: Record<string, number> = { ...(cached?.dates ?? {}), ...fetched }
-      // 水位取「实际拿到的最新净值日」，不取请求终点：基金净值常 T+1 才披露，按请求
-      // 终点记账会把「还没发布」永久记成「没有」，之后再也不回补。
+      // 水位先取「实际拿到的最新净值日」，不取请求终点：基金净值常 T+1 才披露；
+      // 若合并后仍有中间缺失交易日，再把水位封顶在首个缺口前一日，确保下次继续自愈。
       let fetchedThrough = cached?.fetchedThrough ?? ''
-      for (const date of Object.keys(fetched)) {
-        if (date > fetchedThrough) fetchedThrough = date
+      for (const date of Object.keys(merged)) {
+        if (date > fetchedThrough && (merged[date] ?? 0) > 0) fetchedThrough = date
       }
-      await this.cache.writeNav(code, { dates: merged, fetchedThrough })
+      const stillMissing = expectedDays.find((date) => !((merged[date] ?? 0) > 0))
+      if (stillMissing !== undefined) {
+        const cap = addDays(stillMissing, -1)
+        if (fetchedThrough > cap) fetchedThrough = cap
+      }
+      const hasNewData = Object.keys(fetched).length > 0
+      if (cached === undefined || hasNewData || fetchedThrough !== cached.fetchedThrough) {
+        await this.cache.writeNav(code, { dates: merged, fetchedThrough })
+      }
       out[code] = merged
     })
     return out
   }
 
-  /** 两所份额：只取缓存里没有的交易日；深交所按 ≤3 个月窗口取并记水位。 */
+  /** 两所份额：按已上市成员全齐备核查缓存与上游响应；残缺或空响应绝不落盘，深交所仅全齐且跨日结清才记水位。 */
   private async loadShares(tradingDays: readonly string[]): Promise<Record<string, Record<string, number>>> {
     const sharesByCode: Record<string, Record<string, number>> = {}
     const put = (date: string, shares: Record<string, number>): void => {
@@ -265,13 +335,13 @@ export class EtfRescueService {
     const sseMissing: string[] = []
     await runBounded(tradingDays, CACHE_READ_CONCURRENCY, async (date) => {
       const cached = await this.cache.readShares('sse', date)
-      if (cached === undefined || Object.keys(cached).length === 0) sseMissing.push(date)
+      if (cached === undefined || !hasCompleteExchangeShares('sse', date, cached)) sseMissing.push(date)
       else put(date, cached)
     })
     await runBounded(sseMissing, this.shareConcurrency, async (date) => {
       const shares = await this.source.fetchSseShares(date)
-      // 上游尚未披露（如晚间时差返回 result:[]）绝不落盘，避免空缓存封死后续回补。
-      if (Object.keys(shares).length === 0) return
+      // 仅当当日全部已上市上交所篮子 ETF 齐备才落盘并参与计算；残缺响应绝不落盘也不混入计算。
+      if (!hasCompleteExchangeShares('sse', date, shares)) return
       await this.cache.writeShares('sse', date, shares)
       put(date, shares)
     })
@@ -279,7 +349,7 @@ export class EtfRescueService {
     const szseMissing: string[] = []
     await runBounded(tradingDays, CACHE_READ_CONCURRENCY, async (date) => {
       const cached = await this.cache.readShares('szse', date)
-      if (cached === undefined || Object.keys(cached).length === 0) szseMissing.push(date)
+      if (cached === undefined || !hasCompleteExchangeShares('szse', date, cached)) szseMissing.push(date)
       else put(date, cached)
     })
     if (szseMissing.length > 0) {
@@ -288,7 +358,7 @@ export class EtfRescueService {
       for (const window of groupSzseWindows(szseMissing)) {
         const fetched = await this.source.fetchSzseShares(window.start, window.end)
         const returned = Object.keys(fetched)
-          .filter((date) => Object.keys(fetched[date] ?? {}).length > 0)
+          .filter((date) => hasCompleteExchangeShares('szse', date, fetched[date] ?? {}))
           .sort()
         await runBounded(returned, this.shareConcurrency, async (date) => {
           const shares = fetched[date] as Record<string, number>
@@ -296,8 +366,8 @@ export class EtfRescueService {
           put(date, shares)
         })
         const fetchedAt = this.now().toISOString()
-        // 只有窗口内缺失交易日全部拿到非空份额且跨日结清时，才写水位（不落空文件、不挡自愈）。
-        const allReturned = window.dates.every((date) => Object.keys(fetched[date] ?? {}).length > 0)
+        // 只有窗口内缺失交易日全部拿到齐备份额且跨日结清时，才写水位（不落空文件/残缺文件、不挡自愈）。
+        const allReturned = window.dates.every((date) => hasCompleteExchangeShares('szse', date, fetched[date] ?? {}))
         if (allReturned && windowSettled({ start: window.start, end: window.end, fetchedAt }, window.end)) {
           added.push({ start: window.start, end: window.end, fetchedAt })
         }

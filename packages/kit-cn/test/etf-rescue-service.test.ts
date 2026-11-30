@@ -20,8 +20,11 @@ const K = 1e10
 
 interface FakeFetchOptions {
   readonly closes?: readonly string[] | undefined
+  readonly closeDaysByIndex?: Readonly<Record<string, readonly string[]>> | undefined
   readonly sseDays?: readonly string[] | undefined
+  readonly sseCodesByDate?: Readonly<Record<string, readonly string[]>> | undefined
   readonly szseDays?: readonly string[] | undefined
+  readonly navDaysByCode?: Readonly<Record<string, readonly string[]>> | undefined
   readonly failAll?: boolean | undefined
   readonly failCalibration?: boolean | undefined
 }
@@ -68,8 +71,9 @@ function fakeUpstream(options: FakeFetchOptions = {}): { impl: typeof fetch; url
     if (options.failAll === true) return new Response('boom', { status: 500 })
     if (url.includes('query.sse.com.cn')) {
       const date = /STAT_DATE=(\d{4}-\d{2}-\d{2})/.exec(url)?.[1] ?? ''
+      const codes = options.sseCodesByDate?.[date] ?? SSE_CODES
       const rows = sseDays.includes(date)
-        ? SSE_CODES.map((code) => ({ STAT_DATE: date, SEC_CODE: code, TOT_VOL: String(SHARES / 10_000) }))
+        ? codes.map((code) => ({ STAT_DATE: date, SEC_CODE: code, TOT_VOL: String(SHARES / 10_000) }))
         : []
       return json({ result: rows, pageHelp: { total: rows.length } })
     }
@@ -83,9 +87,11 @@ function fakeUpstream(options: FakeFetchOptions = {}): { impl: typeof fetch; url
       return new Response(zipSync({ 'xl/worksheets/sheet1.xml': strToU8(sheetOf(rows)) }), { status: 200 })
     }
     if (url.includes('fund.eastmoney.com')) {
+      const code = /fundCode=(\d{6})/.exec(url)?.[1] ?? ''
       const page = Number(/pageIndex=(\d+)/.exec(url)?.[1] ?? '1')
       const startDate = /startDate=([^&]*)/.exec(url)?.[1] ?? ''
-      const available = TRADING_DAYS.filter((day) => day >= startDate)
+      const fundDays = options.navDaysByCode?.[code] ?? TRADING_DAYS
+      const available = fundDays.filter((day) => day >= startDate)
       const rows = page === 1
         ? available.slice().reverse().map((day) => ({ FSRQ: day, DWJZ: String(NAV) + '.0000' }))
         : []
@@ -97,10 +103,12 @@ function fakeUpstream(options: FakeFetchOptions = {}): { impl: typeof fetch; url
     }
     if (url.includes('ifzq.gtimg.cn')) {
       const key = /param=([a-z]{2}\d{6})/.exec(url)?.[1] ?? 'sh000300'
+      const indexCode = key.slice(2)
+      const indexDays = options.closeDaysByIndex?.[indexCode] ?? days
       const start = /day,(\d{4}-\d{2}-\d{2}),(\d{4}-\d{2}-\d{2})/.exec(url)
       const from = start?.[1] ?? ''
       const to = start?.[2] ?? ''
-      const rows = days
+      const rows = indexDays
         .filter((day) => day >= from && day <= to)
         .map((day) => [day, String(CLOSE) + '.000', String(CLOSE) + '.000', '4010.000', '3990.000', '1'])
       return json({ code: 0, msg: '', data: { [key]: { day: rows } } })
@@ -323,6 +331,135 @@ describe('getEtfRescue 端到端（契约化假上游）', () => {
     expect(Object.keys(healedSzse.shares)).toHaveLength(SZSE_CODES.length)
     expect(third.points).toEqual(second.points)
     expect(thirdUpstream.urls).toEqual([])
+  })
+
+  it('用户遇到上交所返回残缺份额子集时不落盘也不出断崖，齐全后自动补齐', async () => {
+    // Given: 11-20 上交所上游只返回前 7 只 ETF（缺 512100/588000/588080）
+    const cacheDir = await tempCacheDir()
+    const sse20Path = join(cacheDir, 'shares', 'sse', '2026-11-20.json')
+    const partialUpstream = fakeUpstream({ sseCodesByDate: { '2026-11-20': SSE_CODES.slice(0, 7) } })
+
+    // When: 首轮残缺 → 二轮齐全 → 三轮断网核验命中缓存
+    const first = await serviceWith(cacheDir, partialUpstream.impl).getEtfRescue('000300.SH')
+    const existsAfterPartial = existsSync(sse20Path)
+    const second = await serviceWith(cacheDir, fakeUpstream().impl).getEtfRescue('000300.SH')
+    const thirdUpstream = fakeUpstream({ failAll: true })
+    const third = await serviceWith(cacheDir, thirdUpstream.impl).getEtfRescue('000300.SH')
+
+    // Then: 首轮不落残缺文件也不出 11-20；二轮自动补全 10 只并出点；三轮零请求
+    expect(first.points.map((point) => point.date)).toEqual([Date.UTC(2026, 10, 19)])
+    expect(existsAfterPartial).toBe(false)
+    expect(second.points).toHaveLength(2)
+    const healed = JSON.parse(await readFile(sse20Path, 'utf8')) as { shares: Record<string, number> }
+    expect(Object.keys(healed.shares)).toHaveLength(SSE_CODES.length)
+    expect(third.points).toEqual(second.points)
+    expect(thirdUpstream.urls).toEqual([])
+  })
+
+  it('用户磁盘上已有残缺历史份额文件（少一只已上市 ETF）时，下次调用自动重取自愈', async () => {
+    // Given: 先暖好两日缓存，再把 11-20 的 SSE 缓存篡改为少了 510300 的残缺 map
+    const cacheDir = await tempCacheDir()
+    const warm = await serviceWith(cacheDir, fakeUpstream().impl).getEtfRescue('000300.SH')
+    const sse20Path = join(cacheDir, 'shares', 'sse', '2026-11-20.json')
+    const partialShares = Object.fromEntries(SSE_CODES.filter((code) => code !== '510300').map((code) => [code, SHARES]))
+    await writeFile(sse20Path, JSON.stringify({ exchange: 'sse', date: '2026-11-20', shares: partialShares }))
+    const upstream = fakeUpstream()
+
+    // When: 再次调用 getEtfRescue
+    const history = await serviceWith(cacheDir, upstream.impl).getEtfRescue('000300.SH')
+
+    // Then: 自动重取 11-20 并覆写恢复全部 10 只与正常读数
+    expect(history.points).toEqual(warm.points)
+    const healed = JSON.parse(await readFile(sse20Path, 'utf8')) as { shares: Record<string, number> }
+    expect(healed.shares['510300']).toBe(SHARES)
+    expect(upstream.urls.filter((url) => url.includes('query.sse.com.cn'))).toHaveLength(1)
+  })
+
+  it('用户遇到晚间基金净值错峰或中间交易日缺口时不出断崖，并自动按缺口补齐', async () => {
+    // Given: 首轮仅 510300 缺 11-20 净值；再构造 11-19 缺失但 fetchedThrough=11-20 的中间缺口缓存
+    const cacheDir = await tempCacheDir()
+    const first = await serviceWith(
+      cacheDir,
+      fakeUpstream({ navDaysByCode: { '510300': ['2026-11-19'] } }).impl,
+    ).getEtfRescue('000300.SH')
+    const nav510300AfterFirst = JSON.parse(await readFile(join(cacheDir, 'nav', '510300.json'), 'utf8')) as {
+      fetchedThrough: string
+    }
+    const second = await serviceWith(cacheDir, fakeUpstream().impl).getEtfRescue('000300.SH')
+
+    // 人为写入中间缺口：有 11-20 且 fetchedThrough=11-20，但缺 11-19
+    await writeFile(
+      join(cacheDir, 'nav', '510300.json'),
+      JSON.stringify({ code: '510300', fetchedThrough: '2026-11-20', dates: { '2026-11-20': NAV } }),
+    )
+    const healUpstream = fakeUpstream()
+    const healed = await serviceWith(cacheDir, healUpstream.impl).getEtfRescue('000300.SH')
+    const afterHealUpstream = fakeUpstream({ failAll: true })
+    const afterHeal = await serviceWith(cacheDir, afterHealUpstream.impl).getEtfRescue('000300.SH')
+
+    // Then: 错峰当日不出断崖且水位停在 11-19；补齐后全出点；中间缺口按 11-19 重取自愈后命中缓存
+    expect(first.points.map((point) => point.date)).toEqual([Date.UTC(2026, 10, 19)])
+    expect(nav510300AfterFirst.fetchedThrough).toBe('2026-11-19')
+    expect(second.points).toHaveLength(2)
+    expect(healed.points).toEqual(second.points)
+    expect(healUpstream.urls.some((url) => url.includes('fundCode=510300') && url.includes('startDate=2026-11-19'))).toBe(true)
+    expect(afterHeal.points).toEqual(second.points)
+    expect(afterHealUpstream.urls).toEqual([])
+  })
+
+  it('用户遇到盘后同日收盘尚未落地或单指数落后缺口时不锁死水位，并自动跨指数自愈', async () => {
+    // Given: 11-20 16:05 腾讯盘后收盘尚未出 11-20；另有 000905 缓存 fetchedThrough=11-22 却缺 11-20 收盘
+    const cacheDir = await tempCacheDir()
+    const afterCloseNotReady = new Date('2026-11-20T16:05:00+08:00')
+    const early = await serviceWith(
+      cacheDir,
+      fakeUpstream({ closes: ['2026-11-19'], sseDays: ['2026-11-19'], szseDays: ['2026-11-19'] }).impl,
+      { now: () => afterCloseNotReady },
+    ).getEtfRescue('000300.SH')
+    const close300AfterEarly = JSON.parse(await readFile(join(cacheDir, 'index', '000300.json'), 'utf8')) as {
+      fetchedThrough: string
+    }
+
+    const ready = await serviceWith(cacheDir, fakeUpstream().impl).getEtfRescue('000300.SH')
+    // 篡改 000905 缓存：水位已到 11-22 但缺少 11-20 收盘
+    await writeFile(
+      join(cacheDir, 'index', '000905.json'),
+      JSON.stringify({ indexCode: '000905', fetchedThrough: '2026-11-22', closes: { '2026-11-19': CLOSE } }),
+    )
+    const lagUpstream = fakeUpstream()
+    const healed = await serviceWith(cacheDir, lagUpstream.impl).getEtfRescue('000300.SH')
+    const cachedUpstream = fakeUpstream({ failAll: true })
+    const cached = await serviceWith(cacheDir, cachedUpstream.impl).getEtfRescue('000300.SH')
+
+    // Then: 16:05 未出收盘时水位只进到 11-19；就绪后自动补齐 11-20；单指数缺口跨指数自动回补后命中缓存
+    expect(early.points.map((point) => point.date)).toEqual([Date.UTC(2026, 10, 19)])
+    expect(close300AfterEarly.fetchedThrough).toBe('2026-11-19')
+    expect(ready.points).toHaveLength(2)
+    expect(healed.points).toEqual(ready.points)
+    expect(lagUpstream.urls.some((url) => url.includes('sh000905'))).toBe(true)
+    expect(cached.points).toEqual(ready.points)
+    expect(cachedUpstream.urls).toEqual([])
+  })
+
+  it('用户并发查询多个宽基指数时复用同一轮上游拉取，不重复打接口', async () => {
+    // Given: 空缓存 + 并发查沪深300 与中证全指
+    const cacheDir = await tempCacheDir()
+    const upstream = fakeUpstream()
+    const service = serviceWith(cacheDir, upstream.impl)
+
+    // When: Promise.all 并发调用两个不同标的
+    const [csi300, allShare] = await Promise.all([
+      service.getEtfRescue('000300.SH'),
+      service.getEtfRescue('000985.SH'),
+    ])
+
+    // Then: 两个标的各自按自身深度正确出点、广度逐条一致，且上交所每日只打 1 次、基金净值每只只打 1 次
+    expect(csi300.points).toHaveLength(2)
+    expect(allShare.points).toHaveLength(2)
+    expect(allShare.points.map((point) => point.breadthPct)).toEqual(csi300.points.map((point) => point.breadthPct))
+    expect(allShare.points[0]?.depthPct).toBeGreaterThan(csi300.points[0]?.depthPct ?? 0)
+    expect(upstream.urls.filter((url) => url.includes('query.sse.com.cn'))).toHaveLength(TRADING_DAYS.length)
+    expect(upstream.urls.filter((url) => url.includes('fund.eastmoney.com'))).toHaveLength(SSE_CODES.length + SZSE_CODES.length)
   })
 })
 

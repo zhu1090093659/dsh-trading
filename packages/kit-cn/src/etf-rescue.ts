@@ -10,7 +10,8 @@
  *   深度_t     = Σ规模(该指数篮子) ÷ 流通市值(该指数) × 100
  *   广度_t     = Σ规模(非300 六个篮子) ÷ Σ流通市值(那六个指数) × 100
  *   流通市值_指数,t = k_指数 × close_指数,t（k 由东财 f117 ÷ f43 标定后长缓存）
- * 空 ≠ 0：缺份额或缺净值的 ETF 当日不参与合计；全部 ETF 都不可得则该日不出点。
+ * 空 ≠ 0（已上市成员全齐备不变量）：任一已上市篮子 ETF 缺份额或净值、或任一已发布指数
+ * 缺收盘时，当日不出点——绝不踢掉残缺成员硬算而画出单日假断崖。
  */
 
 import type { EtfRescuePoint } from '@dshtrading/api'
@@ -32,19 +33,21 @@ export interface EtfRescueBasket {
   readonly depthLabel: string
   /** 指数行情市场前缀（腾讯 fqkline 的 sh/sz）。 */
   readonly exchange: 'sh' | 'sz'
+  /** 指数发布或回溯可用起点（'YYYY-MM-DD'）。 */
+  readonly listedSince: string
   /** 该指数对应的宽基 ETF 代码篮子。 */
   readonly etfs: readonly string[]
 }
 
 /** 七个宽基指数篮子（冻结白名单）。 */
 export const ETF_RESCUE_BASKETS: readonly EtfRescueBasket[] = [
-  { indexCode: '000016', indexName: '上证50', depthLabel: '上证50ETF', exchange: 'sh', etfs: ['510050'] },
-  { indexCode: '000300', indexName: '沪深300', depthLabel: '沪深300ETF', exchange: 'sh', etfs: ['510300', '510310', '510330', '159919'] },
-  { indexCode: '000510', indexName: '中证A500', depthLabel: '中证A500ETF', exchange: 'sh', etfs: ['563360', '512050', '159338'] },
-  { indexCode: '000905', indexName: '中证500', depthLabel: '中证500ETF', exchange: 'sh', etfs: ['510500', '159922'] },
-  { indexCode: '000852', indexName: '中证1000', depthLabel: '中证1000ETF', exchange: 'sh', etfs: ['512100', '159845'] },
-  { indexCode: '000688', indexName: '科创50', depthLabel: '科创50ETF', exchange: 'sh', etfs: ['588000', '588080'] },
-  { indexCode: '399006', indexName: '创业板指', depthLabel: '创业板ETF', exchange: 'sz', etfs: ['159915'] },
+  { indexCode: '000016', indexName: '上证50', depthLabel: '上证50ETF', exchange: 'sh', listedSince: ETF_RESCUE_START_DATE, etfs: ['510050'] },
+  { indexCode: '000300', indexName: '沪深300', depthLabel: '沪深300ETF', exchange: 'sh', listedSince: ETF_RESCUE_START_DATE, etfs: ['510300', '510310', '510330', '159919'] },
+  { indexCode: '000510', indexName: '中证A500', depthLabel: '中证A500ETF', exchange: 'sh', listedSince: '2024-09-23', etfs: ['563360', '512050', '159338'] },
+  { indexCode: '000905', indexName: '中证500', depthLabel: '中证500ETF', exchange: 'sh', listedSince: ETF_RESCUE_START_DATE, etfs: ['510500', '159922'] },
+  { indexCode: '000852', indexName: '中证1000', depthLabel: '中证1000ETF', exchange: 'sh', listedSince: ETF_RESCUE_START_DATE, etfs: ['512100', '159845'] },
+  { indexCode: '000688', indexName: '科创50', depthLabel: '科创50ETF', exchange: 'sh', listedSince: ETF_RESCUE_START_DATE, etfs: ['588000', '588080'] },
+  { indexCode: '399006', indexName: '创业板指', depthLabel: '创业板ETF', exchange: 'sz', listedSince: ETF_RESCUE_START_DATE, etfs: ['159915'] },
 ]
 
 /** 除沪深300 外的六个篮子（广度分子/分母的口径范围）。 */
@@ -62,6 +65,7 @@ export const ETF_RESCUE_ALL_SHARE_BASKET: EtfRescueBasket = {
   indexName: '中证全指',
   depthLabel: '全市场宽基ETF',
   exchange: 'sh',
+  listedSince: ETF_RESCUE_START_DATE,
   // 并集去重：七个篮子没有任何重复代码，这里仍用 Set 表达「并集」这个语义。
   etfs: [...new Set(ETF_RESCUE_BASKETS.flatMap((basket) => basket.etfs))],
 }
@@ -87,6 +91,43 @@ const ETF_RESCUE_SSE_CODES: readonly string[] = ETF_RESCUE_BASKET_CODES.filter((
 
 /** 深交所白名单篮子 ETF（15xxxx）；由唯一事实源派生，避免两份清单漂移。 */
 const ETF_RESCUE_SZSE_CODES: readonly string[] = ETF_RESCUE_BASKET_CODES.filter((code) => !code.startsWith('5'))
+
+/** 晚于回溯起点才上市的宽基 ETF（代码 → 首个完整交易日；其余均为 ETF_RESCUE_START_DATE）。 */
+export const ETF_RESCUE_ETF_LISTED_SINCE: Readonly<Record<string, string>> = {
+  '159338': '2024-10-14',
+  '563360': '2024-10-15',
+  '512050': '2024-11-15',
+}
+
+/** 单只 ETF 的生效起点（未登记则取回溯起点 2023-01-01）。 */
+export function etfListedSince(code: string): string {
+  return ETF_RESCUE_ETF_LISTED_SINCE[code] ?? ETF_RESCUE_START_DATE
+}
+
+/** 过滤出在给定交易日已上市的 ETF 代码子集。 */
+export function expectedEtfCodesAt(codes: readonly string[], date: string): readonly string[] {
+  return codes.filter((code) => etfListedSince(code) <= date)
+}
+
+/** 某交易所某交易日应齐备的白名单篮子 ETF 代码。 */
+export function expectedExchangeCodesAt(exchange: 'sse' | 'szse', date: string): readonly string[] {
+  const codes = exchange === 'sse' ? ETF_RESCUE_SSE_CODES : ETF_RESCUE_SZSE_CODES
+  return expectedEtfCodesAt(codes, date)
+}
+
+/** 某交易所某交易日的份额记录是否覆盖全部已上市篮子成员（非空且全部为有限正数）。 */
+export function hasCompleteExchangeShares(
+  exchange: 'sse' | 'szse',
+  date: string,
+  shares: Readonly<Record<string, number>>,
+): boolean {
+  const expected = expectedExchangeCodesAt(exchange, date)
+  if (expected.length === 0) return false
+  return expected.every((code) => {
+    const value = shares[code]
+    return typeof value === 'number' && Number.isFinite(value) && value > 0
+  })
+}
 
 /** 篮子代码 → 是否属于冻结白名单（解析时只留白名单，缓存文件才不至于存全市场）。 */
 export function isEtfRescueBasketCode(code: string): boolean {
@@ -434,29 +475,43 @@ export interface EtfRescueSeries {
   readonly endDate?: string
 }
 
-/** 当日沪深两所是否都至少有一只篮子 ETF 规模可得（整所缺席时不出假断崖点）。 */
-function bothExchangesAvailableAt(
+/**
+ * 按「已上市成员全齐备」统计一个篮子当日的规模合计（元）：
+ *   - 任意已上市（etfListedSince <= date）成员缺份额或净值 → 返回 undefined（数据残缺，不出假断崖）；
+ *   - 篮子尚未有任何 ETF 上市（expected 为空，如 000510 在 2024-09-23..10-13）→ 返回 { scale: 0, contributors: 0 }。
+ */
+function completeBasketScaleAt(
+  basket: EtfRescueBasket,
   date: string,
   sharesByCode: SeriesByKey,
   navByCode: SeriesByKey,
-): boolean {
-  const hasSse = ETF_RESCUE_SSE_CODES.some((code) => etfScaleAt(code, date, sharesByCode, navByCode) !== undefined)
-  if (!hasSse) return false
-  return ETF_RESCUE_SZSE_CODES.some((code) => etfScaleAt(code, date, sharesByCode, navByCode) !== undefined)
+): { readonly scale: number; readonly contributors: number } | undefined {
+  const expected = new Set(expectedEtfCodesAt(basket.etfs, date))
+  let scale = 0
+  let contributors = 0
+  for (const code of basket.etfs) {
+    const value = etfScaleAt(code, date, sharesByCode, navByCode)
+    if (value === undefined) {
+      if (expected.has(code)) return undefined
+      continue
+    }
+    scale += value
+    contributors += 1
+  }
+  return { scale, contributors }
 }
 
 /**
  * 三源（份额、净值、指数收盘）都齐备的交易日 → 升序去重的 EtfRescuePoint[]。
  *
- * 出点条件（冻结口径）：
- *   - 沪深两所当日均至少有一只篮子 ETF 规模可得，任一所整所缺席即不出点
- *     （单所披露未到或缓存为空时若强行按另一所规模除以全市场流通市值，会画出假断崖）；
- *   - 目标指数当日 close 与 k 可得，且目标篮子至少一只 ETF 的规模可得；
- *   - 广度分子/分母只取当日 close 与 k 都可得的「非300」指数：分母是它们的流通
- *     市值之和，分子是这些指数篮子的规模合计，至少一个篮子有规模才出点；
- *     000510 指数 2024-09-23 才发布，更早日期它没有 close，故整条不进合计
- *     （缺 = 未知，不是 0）；指数已发布但其 ETF 尚未上市时，该篮子规模贡献是
- *     真实的 0（渗透率确实为 0），分母照计。
+ * 出点条件（冻结口径 + 成员全齐备不变量）：
+ *   - 目标指数当日已发布（date >= listedSince）、close 与 k 均有限正值，
+ *     且目标篮子全部已上市 ETF 规模可得（completeBasketScaleAt 返回且 scale/contributors > 0）；
+ *   - 广度分子/分母遍历除沪深300 外的六个篮子：
+ *     - 尚未发布（date < other.listedSince，如 000510 在 2024-09-23 之前）→ 跳过不进合计；
+ *     - 已发布 → 必须同时满足指数 close 与 k 有限正值，且该篮子全部已上市 ETF 规模齐备；
+ *       任意已发布指数或已上市 ETF 缺数即跳过整个交易日，绝不踢出残缺成员硬算假断崖；
+ *     - 指数已发布但其 ETF 尚未上市时，篮子规模贡献为真实 0，分母照计。
  */
 export function computeEtfRescuePoints(series: EtfRescueSeries): EtfRescuePoint[] {
   const startDate = series.startDate ?? ETF_RESCUE_START_DATE
@@ -469,31 +524,49 @@ export function computeEtfRescuePoints(series: EtfRescueSeries): EtfRescuePoint[
 
   const points: EtfRescuePoint[] = []
   for (const date of dates) {
-    if (!bothExchangesAvailableAt(date, series.sharesByCode, series.navByCode)) continue
+    if (date < target.listedSince) continue
     const targetClose = targetCloses[date]
     const targetK = series.kByIndex[series.targetIndexCode]
-    if (targetClose === undefined || targetK === undefined) continue
+    if (
+      targetClose === undefined ||
+      targetK === undefined ||
+      !Number.isFinite(targetClose) ||
+      !Number.isFinite(targetK) ||
+      targetClose <= 0 ||
+      targetK <= 0
+    ) {
+      continue
+    }
     const targetMcap = targetK * targetClose
-    const targetBasket = basketScaleAt(target, date, series.sharesByCode, series.navByCode)
-    if (targetBasket === undefined || !(targetMcap > 0)) continue
+    const targetBasket = completeBasketScaleAt(target, date, series.sharesByCode, series.navByCode)
+    if (targetBasket === undefined || targetBasket.contributors === 0 || !(targetBasket.scale > 0) || !(targetMcap > 0)) {
+      continue
+    }
 
-    // 广度：分子与分母只取「当日 close 与 k 都可得」的指数——份额规模离开它自己的
-    // 指数流通市值就没有可比的分母；指数没发布（000510 在 2024-09-23 之前）时它整条
-    // 不进合计（空 ≠ 0），而不是拿它的 ETF 规模去配一个不存在的市值。
+    // 广度：每个已发布（date >= listedSince）的非300 指数及其已上市 ETF 必须全齐备；
+    // 任意已发布指数缺收盘或已上市 ETF 缺规模，整日不出点。
     let breadthScale = 0
     let breadthContributors = 0
     let breadthMcap = 0
+    let breadthComplete = true
     for (const other of ETF_RESCUE_OTHER_BASKETS) {
+      if (date < other.listedSince) continue
       const close = (series.closeByIndex[other.indexCode] ?? {})[date]
       const k = series.kByIndex[other.indexCode]
-      if (close === undefined || k === undefined || !(k > 0) || !(close > 0)) continue
+      if (close === undefined || k === undefined || !Number.isFinite(close) || !Number.isFinite(k) || !(k > 0) || !(close > 0)) {
+        breadthComplete = false
+        break
+      }
+      const basket = completeBasketScaleAt(other, date, series.sharesByCode, series.navByCode)
+      if (basket === undefined) {
+        breadthComplete = false
+        break
+      }
       breadthMcap += k * close
-      const basket = basketScaleAt(other, date, series.sharesByCode, series.navByCode)
-      if (basket === undefined) continue
       breadthScale += basket.scale
       breadthContributors += basket.contributors
     }
-    if (breadthContributors === 0 || !(breadthMcap > 0) || !(breadthScale > 0)) continue
+    if (!breadthComplete || breadthContributors === 0 || !(breadthMcap > 0) || !(breadthScale > 0)) continue
 
     const depthPct = (targetBasket.scale / targetMcap) * 100
     const breadthPct = (breadthScale / breadthMcap) * 100
