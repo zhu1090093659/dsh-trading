@@ -347,8 +347,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      # gh release create 需要仓库上下文（确定 repo、生成 notes），必须先 checkout
+      # gh release create 需要仓库上下文与完整提交/tag 历史（生成 release notes）
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Download desktop artifacts
         uses: actions/download-artifact@v4
@@ -365,15 +367,19 @@ jobs:
           cd dist
           sha256sum ./* > SHA256SUMS.txt
 
-      # notes = 固定安装提示前缀（.github/release-preamble.md）+ 自动生成段落；
-      # gh 不允许 --notes-file 与 --generate-notes 同用，因此先调 API 生成再拼接
+      # notes = CHANGELOG/提交汇总的真实更新说明（release-notes 区块）+
+      # 固定安装放行提示（.github/release-preamble.md，install-notes 区块）+
+      # Full Changelog 链接；分段标记供应用内更新器精确剥离安装警告。
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/${{ github.repository }}/releases/generate-notes" \
-            -f tag_name="$GITHUB_REF_NAME" --jq .body > "$RUNNER_TEMP/generated.md"
-          cat .github/release-preamble.md "$RUNNER_TEMP/generated.md" > "$RUNNER_TEMP/notes.md"
+          PREV_TAG="$(gh release list --exclude-drafts --exclude-pre-releases --limit 10 --json tagName --jq "[.[] | select(.tagName != \"$GITHUB_REF_NAME\")][0].tagName // \"\"")"
+          node scripts/build-release-notes.mjs \
+            --tag "$GITHUB_REF_NAME" \
+            --prev-tag "$PREV_TAG" \
+            --repo "${{ github.repository }}" \
+            --out "$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" \
             dist/* \
             --notes-file "$RUNNER_TEMP/notes.md" \

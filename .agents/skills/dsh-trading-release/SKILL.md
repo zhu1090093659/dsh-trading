@@ -58,7 +58,7 @@ pnpm i18n:check
 1. `check-version`：校验家族版本与 tag。
 2. `npm-publish`：install/build/test 后按 NPM_PUBLISH_ENABLED 门控发布，与桌面构建并行。因此 **Release 尚未创建不表示 npm 未发布**。
 3. `build-desktop`：macOS/Windows matrix，workspace 构建/测试、desktop `npm ci`、`npm run prepare-runtime` 拉取 Node 并构建 runtime payload、按 tag 设置桌面版本，再 electron-builder。mac arm64/x64 的 dmg/zip，win x64 的 nsis/zip。
-4. `github-release`：汇总资产与 SHA256SUMS.txt，notes 使用 `.github/release-preamble.md`（保留 macOS 放行提示）加自动说明，创建 GitHub Release。
+4. `github-release`：汇总资产与 SHA256SUMS.txt，notes 由 `scripts/build-release-notes.mjs` 从 `(PREV_TAG, TAG]` 范围的 `packages/*/CHANGELOG.md`（无则按 Conventional Commits 归组）提取去重变更并包裹于 `<!-- dsh-release-notes:start/end -->`，再附加 `.github/release-preamble.md`（`<!-- dsh-install-notes:start/end -->`）与 `Full Changelog`，创建 GitHub Release。
 
 用 `gh run list --workflow=desktop-release.yml` 定位本次 SHA 的 run，再 `gh run watch <run-id>`，不把“最新 run”误认作本次。
 

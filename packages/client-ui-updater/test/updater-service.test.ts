@@ -71,11 +71,11 @@ function buildPayloadZip(packages: Array<{ name: string; version: string; extra?
   return zipSync(entries)
 }
 
-function releasePayload(tag: string, assets: Array<{ name: string }>) {
+function releasePayload(tag: string, assets: Array<{ name: string }>, body: string = '## What changed\n- What changed in this version') {
   return {
     tag_name: tag,
     name: 'dsh-trading ' + tag,
-    body: '## What changed\n- something',
+    body,
     html_url: `https://github.com/zhu1090093659/dsh-trading/releases/tag/${tag}`,
     published_at: '2026-09-04T00:00:00.000Z',
     assets: assets.map((asset) => ({ name: asset.name, browser_download_url: `https://assets.example/${asset.name}`, size: 1 })),
@@ -108,6 +108,7 @@ interface Harness {
   profileRoot: string
   packagesDir: string
   release: ReturnType<typeof releasePayload>
+  releases: Array<ReturnType<typeof releasePayload>>
   manifest: {
     schema: 2
     version: string
@@ -127,6 +128,8 @@ function makeHarness(options: {
   stamp?: string
   manifestHost?: string
   manifestAssetNameOverride?: string
+  releaseBody?: string
+  extraReleases?: Array<ReturnType<typeof releasePayload>>
 }): Harness {
   const profile = makeProfile(options.installed, options.familyVersion, options.stamp)
   const statePath = path.join(makeTempDir('dsh-updater-state-'), 'state.json')
@@ -143,12 +146,14 @@ function makeHarness(options: {
   const release = releasePayload(TARGET_TAG, [
     { name: options.manifestAssetNameOverride ?? manifestAssetName(TARGET_TAG) },
     { name: payloadAssetName(TARGET_TAG) },
-  ])
+  ], options.releaseBody)
+  const releases = [release, ...(options.extraReleases ?? [])]
   const calls: string[] = []
   const fetchImpl = (async (input: RequestInfo | URL) => {
     const url = String(input instanceof Request ? input.url : input)
     calls.push(url)
     if (url.includes('/releases/latest')) return stubResponse({ json: release })
+    if (url.includes('/releases')) return stubResponse({ json: releases })
     if (url.includes('updates-manifest')) return stubResponse({ text: JSON.stringify(manifest) })
     if (url.includes('trading-update')) return stubResponse({ bytes: zip })
     throw new Error('unexpected fetch: ' + url)
@@ -159,7 +164,7 @@ function makeHarness(options: {
     statePath,
     github: { fetchImpl, apiBase: 'https://api.example' },
   })
-  return { service, statePath, profileRoot: profile.root, packagesDir: profile.packagesDir, release, manifest, calls }
+  return { service, statePath, profileRoot: profile.root, packagesDir: profile.packagesDir, release, releases, manifest, calls }
 }
 
 function installedVersion(packagesDir: string, name: string): string {
@@ -237,7 +242,7 @@ describe('UpdaterService.check', () => {
     cleanup.push(harness.profileRoot)
     await harness.service.check(true)
     await harness.service.check(false)
-    expect(harness.calls.filter((url) => url.includes('/releases/latest'))).toHaveLength(1)
+    expect(harness.calls.filter((url) => url.includes('/releases'))).toHaveLength(1)
   })
 
   it('reports up-to-date for equal versions and keeps previous latest on fetch errors', async () => {
@@ -396,7 +401,7 @@ describe('UpdaterService 的 available 推导（升级之后不再报同一个�
 
     // Then 结论跟着磁盘版本走，且没有多发一次 GitHub 请求
     expect(snapshot.check.available).toBe(false)
-    expect(harness.calls.filter(url => url.includes('/releases/latest'))).toHaveLength(1)
+    expect(harness.calls.filter(url => url.includes('/releases'))).toHaveLength(1)
   })
 
   it('用户点「立即更新」时若发现早已是最新，直接拒绝而不是白下载一遍 payload', async () => {
@@ -540,5 +545,105 @@ describe('UpdaterService 的宿主世代兼容门控（防止跨宿主增量更�
     expect(snapshot.check.available).toBe(true)
     expect(snapshot.check.latest?.payloadAvailable).toBe(false)
     expect(snapshot.check.latest?.hostUpgradeRequired).toBe(false)
+  })
+})
+
+describe('UpdaterService 的真实更新说明聚合与旧缓存清洗', () => {
+  it('用户跨版本升级时聚合所有新版清洗后的说明，剔除 macOS 安装警告与 Full Changelog', async () => {
+    // Given current version is 0.1.1 while GitHub returns 0.2.0, 0.1.5, and already-installed 0.1.1
+    const harness = makeHarness({
+      installed: [{ name: 'base', version: CURRENT_VERSION }],
+      targetPackages: [{ name: 'base', version: TARGET_VERSION }],
+      releaseBody: [
+        '<!-- dsh-release-notes:start -->',
+        '## 更新内容',
+        '',
+        '- **0.2.0**：支持多市场增量说明渲染。',
+        '<!-- dsh-release-notes:end -->',
+        '',
+        '<!-- dsh-install-notes:start -->',
+        '> **macOS 首次打开被拦？** `xattr -cr "/Applications/DSH Trading.app"`',
+        '<!-- dsh-install-notes:end -->',
+        '',
+        '**Full Changelog**: https://github.com/zhu1090093659/dsh-trading/compare/v0.1.5...v0.2.0',
+      ].join('\n'),
+      extraReleases: [
+        releasePayload('v0.1.5', [], '> **macOS 首次打开被拦？** `xattr -cr`\n\n- 修复缓存投毒问题。\n\n**Full Changelog**: https://github.com/zhu1090093659/dsh-trading/compare/v0.1.1...v0.1.5'),
+        releasePayload('v0.1.1', [], '<!-- dsh-release-notes:start -->\n- 当前版本旧说明\n<!-- dsh-release-notes:end -->'),
+      ],
+    })
+    cleanup.push(harness.profileRoot)
+
+    // When checking for updates
+    const snapshot = await harness.service.check(true)
+
+    // Then latest notes and multi-version changelog contain only newer cleaned release notes
+    expect(snapshot.check.latest?.notes).toBe('- **0.2.0**：支持多市场增量说明渲染。')
+    expect(snapshot.check.latest?.changelog?.map((c) => c.version)).toEqual(['0.2.0', '0.1.5'])
+    expect(snapshot.check.latest?.changelog?.[1]?.notes).toBe('- 修复缓存投毒问题。')
+    expect(JSON.stringify(snapshot.check.latest)).not.toContain('xattr')
+    expect(JSON.stringify(snapshot.check.latest)).not.toContain('Full Changelog')
+  })
+
+  it('用户面对仅含 macOS 放行警告与 Full Changelog 的历史 Release 时得到空说明', async () => {
+    // Given a release whose body has only install preamble and Full Changelog URL
+    const harness = makeHarness({
+      installed: [{ name: 'base', version: CURRENT_VERSION }],
+      targetPackages: [{ name: 'base', version: TARGET_VERSION }],
+      releaseBody: [
+        '> **macOS 首次打开被拦？** 本应用未签名，请先在终端运行：',
+        '> `xattr -cr "/Applications/DSH Trading.app"`',
+        '',
+        '**Full Changelog**: https://github.com/zhu1090093659/dsh-trading/compare/v0.1.1...v0.2.0',
+      ].join('\n'),
+    })
+    cleanup.push(harness.profileRoot)
+
+    // When checking for updates
+    const snapshot = await harness.service.check(true)
+
+    // Then notes and changelog are cleanly empty instead of showing install warnings
+    expect(snapshot.check.latest?.notes).toBe('')
+    expect(snapshot.check.latest?.changelog).toEqual([])
+  })
+
+  it('用户升级到新版插件后加载残留着旧版 macOS 警告的 state.json 时立即原地洗净', () => {
+    // Given a persisted state.json carrying the old macOS xattr warning in lastCheck.latest.notes
+    const profile = makeProfile([{ name: 'base', version: CURRENT_VERSION }], CURRENT_VERSION)
+    cleanup.push(profile.root)
+    const stateDir = makeTempDir('dsh-updater-state-')
+    cleanup.push(stateDir)
+    const statePath = path.join(stateDir, 'state.json')
+    writeFileSync(statePath, JSON.stringify({
+      version: 1,
+      lastCheck: {
+        at: '2026-12-01T00:00:00.000Z',
+        status: 'ok',
+        error: undefined,
+        available: true,
+        latest: {
+          version: TARGET_VERSION,
+          tagName: TARGET_TAG,
+          name: 'dsh-trading ' + TARGET_TAG,
+          notes: '> **macOS 首次打开被拦？** 请执行 `xattr -cr "/Applications/DSH Trading.app"`\n\n**Full Changelog**: https://github.com/zhu1090093659/dsh-trading/compare/v0.1.1...v0.2.0',
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/' + TARGET_TAG,
+          publishedAt: '2026-12-01T00:00:00.000Z',
+          payloadAvailable: false,
+        },
+      },
+    }, null, 2))
+    const service = offlineService(profile.root, statePath)
+
+    // When snapshot() and start() run
+    const snap = service.snapshot()
+    service.start()
+    try {
+      // Then both the live snapshot and persisted state.json are scrubbed clean
+      expect(snap.check.latest?.notes).toBe('')
+      const persisted = JSON.parse(readFileSync(statePath, 'utf8')) as { lastCheck: { latest: { notes: string } } }
+      expect(persisted.lastCheck.latest.notes).toBe('')
+    } finally {
+      service.dispose()
+    }
   })
 })

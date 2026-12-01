@@ -88,8 +88,8 @@ arm64+x64、win nsis/zip x64）→ GitHub Release 附全部安装包 + SHA256SUM
   面板改为 shell.overlay 对话框，新增「有新版」文案——见
   [2026-09-14-updater-entry-in-sidebar](2026-09-14-updater-entry-in-sidebar.md)。
 - 设置一级菜单「软件更新」：版本卡（插件家族版本 + 桌面应用版本）→ 检查/状态行 →
-  可用更新卡（版本号、发布日期、release notes 原文 pre-wrap、立即更新/发布页链接、
-  payload 缺失时明确提示走完整安装包）→ 运行中进度条（下载百分比/校验安装不定态）→
+  可用更新卡（版本号、发布日期、结构化 Markdown 更新说明、立即更新/发布页链接、
+  payload 缺失时明确提示走完整安装包；无可用更新时若当前已安装版本有发布说明，仍展示「当前版本更新说明」与发布页链接）→ 运行中进度条（下载百分比/校验安装不定态）→
   完成卡（重启应用按钮 / 手动重启提示）→ 错误行。
 - 轮询策略：面板挂载期 30s（运行中 1.2s），不引 SSE 依赖（ updater 不 inject
   tradingBridge，避免与 shell 的耦合方向反转）。
@@ -120,6 +120,15 @@ arm64+x64、win nsis/zip x64）→ GitHub Release 附全部安装包 + SHA256SUM
   1. **旧版隔离（资产命名 + schema 2）**：`scripts/pack-update-payload.mjs` 从 `desktop/runtime/host/package.json` 读取精确 `@deepseek-ai/dsh` 版本（并与 `desktop/resources/runtime/VERSION.json` 一致性校验），输出 `updates-manifest-v2-<tag>.json`（`schema: 2` + `host: "@deepseek-ai/dsh@<version>"`）。所有 `<=0.9.1` 旧客户端只认 `updates-manifest-<tag>.json`（`schema: 1`），不会跨宿主世代误拉后续增量包。
   2. **宿主世代校验（`check()` + `snapshot()` + `apply()`/`runApply()`）**：`discoverEnvironmentFrom` 从 `.dsh-desktop-seed.json` 的 `stamp` 解析当前桌面内置宿主版本 `hostVersion`；`UpdaterService` 在 `check()` 抓到 v2 manifest 后即比对 `manifest.host` 与 `env.hostVersion`（任一缺失或不一致即 fail-closed 置 `payloadAvailable: false`、`hostUpgradeRequired: true`、`requiredHostVersion`），UI 提示下载完整安装包而非增量更新；`apply()` 与 `runApply()` 在下载 payload zip 前再次强校验，不匹配即抛 `UPDATER_HOST_UPGRADE_REQUIRED`。
 - **验证**：`packages/client-ui-updater/test/{github,updater-service}.test.ts` 与 `scripts/pack-update-payload.test.mjs` 覆盖 manifest schema 2 校验、`stamp` 解析、跨宿主世代阻断、缺失 stamp 降级、apply 二次漂移拦截及打包漂移拒收。
+
+### D10：真实更新说明生成与客户端结构化渲染（2026-12-01）
+
+- **问题根因**：原 `github-release` 仅拼接 `.github/release-preamble.md`（macOS `xattr -cr` 与 Windows SmartScreen 放行提示）和 `--generate-notes` 产出的一行 `Full Changelog` 链接，`packages/*/CHANGELOG.md` 的真实改动没有进入 GitHub Release正文；客户端面板则将 `release.body` 原文当成 `notes` `pre-wrap` 直出，导致用户点击检查更新看到的始终是「怎么绕过签名报错」而不是版本变更说明，跨多版本升级时也无法汇总中间跳过的版本说明。
+- **双端管线与标记隔离契约**：
+  1. **构建期生成（`scripts/build-release-notes.mjs` + `.github/workflows/desktop-release.yml`）**：`github-release` job 开启 `fetch-depth: 0` 解析上一发布 tag `PREV_TAG` 并执行 `node scripts/build-release-notes.mjs`，在 `(prevTag, tag]` 提交窗口内扫描各包 `packages/*/CHANGELOG.md` 与根 `CHANGELOG.md`，按条目正文跨包去重、剥离 Changesets 模板噪声（`Major/Minor/Patch Changes`、`Updated dependencies`、`@dshtrading/*@x.y.z`），并对反引号外的裸 `@org` 做反引号转义；无 CHANGELOG 条目时降级按类型分组渲染 Conventional Commits（排除 `chore(release)` / `Version Packages`）。输出用 HTML 注释标记清晰分区：发布变更正文包裹于 `<!-- dsh-release-notes:start -->` ... `<!-- dsh-release-notes:end -->`，安装放行提示（`.github/release-preamble.md`）包裹于 `<!-- dsh-install-notes:start -->` ... `<!-- dsh-install-notes:end -->`，底部附 `Full Changelog` 比较链接。
+  2. **服务端清洗与跨版本聚合（`packages/client-ui-updater/src/{notes.ts,github.ts,updater-service.ts}`）**：`extractReleaseNotes` 优先裁剪 `dsh-release-notes` 标记区间，对无标记的历史 Release 原样剥除 `dsh-install-notes` 区间、macOS `xattr` / Windows SmartScreen 提示块与 `**Full Changelog**` 尾巴。`github.ts` 新增 `fetchRecentReleases`（一次拉取 `/releases?per_page=20`）；`UpdaterService.check()` 与 `runApply()` 通过一次最近 Releases 列表计算目标发布版、抽取单版清洗后的 `notes` 并按 `(currentVersion, targetVersion]` 聚合多版本 `changelog`（新版本在前）；`reconcileLatest` 在启动/读取 `state.json` 时原地清洗历史遗留含安装告警或缺失 `changelog` 的持久化记录，面板「已是最新版本」状态也通过 `notes` 展示当前安装版本的更新说明。
+  3. **前端结构化渲染与 KFL 合规（`packages/client-ui-updater/src/client/{ReleaseNotesView.tsx,UpdaterPanel.tsx,updater-panel.module.css}`）**：`ReleaseNotesView` 为零依赖安全 Markdown 渲染器，支持标题、两级无序列表、段落、行内加粗（含嵌套行内代码 pill）、`code` 与 `http(s)` 外链，全程不使用 `dangerouslySetInnerHTML`。`UpdaterPanel` 在发现新版本时按多版本分段或单版本展示清晰说明（空正文降级提示前往发布页），在已是最新版本且存在当前版本说明时显示「当前版本更新说明」。同步修复客户端 CSS 的全部 5 项 KFL `fail`（`--upd-on-primary`、`--upd-primary-hover`、进度条 `scaleX` + `@keyframes upd-slide` 水平位移与 `prefers-reduced-motion` 兜底）。
+- **验证**：`scripts/build-release-notes.test.mjs`（4 例，含 `v0.10.1` CHANGELOG 提取与 commit 回退）、`packages/client-ui-updater/test/notes.test.ts`（3 例）与 `updater-service.test.ts`（19 例含多版本 `changelog`、旧版无标记正文、遗留 `state.json` 清洗）、`kfl scan`（0 `fail`）以及 `harness/updater-panel-notes.harness.tsx`（4 态 CDP 渲染与截图审查：`01-01-available-light`、`02-02-available-dark`、`03-03-host-upgrade`、`04-04-uptodate-notes`）全部通过。
 
 ### D7：i18n 与门禁
 

@@ -10,6 +10,7 @@ import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
 import type { UpdaterSnapshot } from '../updater-service.ts'
 import { desktopBridge, fetchUpdaterState, requestUpdaterApply, requestUpdaterCheck } from './api.ts'
 import { UPDATE_AVAILABLE_EVENT } from './contract.ts'
+import { ReleaseNotesView } from './ReleaseNotesView.tsx'
 import css from './updater-panel.module.css'
 
 export type UpdaterPanelProps = PropsLocale<'dshtrading.updater'>
@@ -98,7 +99,7 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
   const releasesUrl = latest?.url ?? 'https://github.com/zhu1090093659/dsh-trading/releases'
   const publishedDay = formatDay(latest?.publishedAt)
   const hasUpdate = check?.available === true && apply?.phase !== 'done'
-  const applyable = hasUpdate && latest?.payloadAvailable === true
+  const changelogEntries = latest?.changelog ?? []
 
   return (
     <div className={css.root}>
@@ -183,7 +184,7 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
               >
                 <div
                   className={`${css.progressFill} ${progress?.percent === undefined ? css.progressIndeterminate : ''}`}
-                  style={progress?.percent === undefined ? undefined : { width: `${progress.percent}%` }}
+                  style={progress?.percent === undefined ? undefined : { transform: `scaleX(${Math.max(0, Math.min(100, progress.percent)) / 100})` }}
                 />
               </div>
             </div>
@@ -195,11 +196,33 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
               {publishedDay !== '' && (
                 <p className={css.availableMeta}>{t('publishedAt', { date: publishedDay })}</p>
               )}
-              {latest.notes.trim() !== '' && (
+              {changelogEntries.length > 1 ? (
                 <>
                   <span className={css.notesTitle}>{t('notesTitle')}</span>
-                  <pre className={css.notes}>{latest.notes}</pre>
+                  <div className={css.notesBox}>
+                    {changelogEntries.map((entry) => {
+                      const entryDay = formatDay(entry.publishedAt)
+                      return (
+                        <section key={entry.tagName} className={css.notesVersionGroup}>
+                          <div className={css.notesVersionHead}>
+                            <span className={css.notesVersionTag}>{entry.tagName}</span>
+                            {entryDay !== '' && <span className={css.notesVersionDate}>{entryDay}</span>}
+                          </div>
+                          <ReleaseNotesView markdown={entry.notes} />
+                        </section>
+                      )
+                    })}
+                  </div>
                 </>
+              ) : latest.notes.trim() !== '' ? (
+                <>
+                  <span className={css.notesTitle}>{t('notesTitle')}</span>
+                  <div className={css.notesBox}>
+                    <ReleaseNotesView markdown={latest.notes} />
+                  </div>
+                </>
+              ) : (
+                <p className={css.notesEmpty}>{t('notesEmpty')}</p>
               )}
               <div className={css.actions}>
                 {latest.payloadAvailable && (
@@ -222,6 +245,20 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
                     : t('payloadMissing')}
                 </p>
               )}
+            </div>
+          )}
+
+          {check?.status === 'ok' && !hasUpdate && apply?.phase !== 'done' && latest !== undefined && latest.notes.trim() !== '' && (
+            <div className={css.currentNotesCard}>
+              <div className={css.currentNotesHead}>
+                <span className={css.notesTitle}>{t('currentNotesTitle', { version: latest.version })}</span>
+                <a className={css.link} href={releasesUrl} target="_blank" rel="noreferrer">
+                  {t('viewReleases')}
+                </a>
+              </div>
+              <div className={css.notesBox}>
+                <ReleaseNotesView markdown={latest.notes} />
+              </div>
             </div>
           )}
 

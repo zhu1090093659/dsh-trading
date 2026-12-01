@@ -164,5 +164,6 @@ export function apply(ctx: Context): void {
 
 /** Re-exports for tests and tooling. */
 export { UpdaterError, UpdaterService } from './updater-service.ts'
-export type { UpdaterSnapshot } from './updater-service.ts'
+export type { UpdaterChangelogEntry, UpdaterLatest, UpdaterSnapshot } from './updater-service.ts'
 export { discoverEnvironment } from './environment.ts'
+export { extractReleaseNotes } from './notes.ts'

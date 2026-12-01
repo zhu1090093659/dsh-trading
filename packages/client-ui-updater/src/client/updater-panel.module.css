@@ -14,7 +14,10 @@
   --upd-border: var(--dsw-alias-border-l2, #e3e6ea);
   --upd-bg-hover: var(--dsw-alias-fill-hover, rgba(0, 0, 0, 0.04));
   --upd-bg-active: var(--dsw-alias-primary-bg, rgba(37, 99, 235, 0.06));
+  --upd-code-bg: rgba(15, 23, 42, 0.06);
   --upd-primary: var(--dsw-alias-primary, #2563eb);
+  --upd-primary-hover: #1d4ed8;
+  --upd-on-primary: #f8fafc;
   --upd-ok: #16a34a;
   --upd-danger: #dc2626;
 
@@ -33,13 +36,16 @@
   --upd-border: var(--dsw-alias-border-l2, rgba(255, 255, 255, 0.1));
   --upd-bg-hover: var(--dsw-alias-fill-hover, rgba(255, 255, 255, 0.06));
   --upd-bg-active: rgba(37, 99, 235, 0.16);
+  --upd-code-bg: rgba(255, 255, 255, 0.08);
   --upd-primary: #3b82f6;
+  --upd-primary-hover: #2563eb;
+  --upd-on-primary: #f8fafc;
   --upd-ok: #4ade80;
   --upd-danger: #f87171;
 }
 
 .lead {
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--upd-text-secondary);
   line-height: 1.6;
   margin: 0;
@@ -62,7 +68,7 @@
 }
 
 .versionLabel {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--upd-text-muted);
 }
 
@@ -121,20 +127,133 @@
   color: var(--upd-text-secondary);
 }
 
-.notes {
-  margin: 0;
+.notesBox {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
   padding: 10px 12px;
   border: 1px solid var(--upd-border);
   border-radius: 6px;
   background: var(--upd-bg-hover);
+  max-height: 280px;
+  overflow: auto;
+}
+
+.notesVersionGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.notesVersionGroup + .notesVersionGroup {
+  padding-top: 10px;
+  border-top: 1px solid var(--upd-border);
+}
+
+.notesVersionHead {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.notesVersionTag {
+  font-size: 13px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--upd-text-primary);
+}
+
+.notesVersionDate {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--upd-text-muted);
+}
+
+.notesEmpty {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--upd-text-muted);
+  line-height: 1.5;
+}
+
+.currentNotesCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--upd-border);
+  border-radius: 8px;
+}
+
+.currentNotesHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.mdRoot {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
   color: var(--upd-text-secondary);
   font-size: 12.5px;
   line-height: 1.6;
-  white-space: pre-wrap;
+}
+
+.mdHeading {
+  margin: 2px 0 0;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--upd-text-primary);
+}
+
+.mdParagraph {
+  margin: 0;
   word-break: break-word;
-  max-height: 260px;
-  overflow: auto;
-  font-family: inherit;
+}
+
+.mdList,
+.mdSubList {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.mdSubList {
+  margin-top: 4px;
+}
+
+.mdItem,
+.mdSubItem {
+  word-break: break-word;
+}
+
+.mdStrong {
+  font-weight: 600;
+  color: var(--upd-text-primary);
+}
+
+.mdCode {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--upd-code-bg);
+  color: var(--upd-text-primary);
+  font-size: 12px;
+}
+
+.mdLink {
+  color: var(--upd-primary);
+  text-decoration: none;
+  word-break: break-all;
+}
+
+.mdLink:hover {
+  text-decoration: underline;
 }
 
 .actions {
@@ -149,7 +268,7 @@
   border: none;
   border-radius: 6px;
   background: var(--upd-primary);
-  color: #fff;
+  color: var(--upd-on-primary);
   font-size: 13px;
   font-weight: 500;
   padding: 7px 16px;
@@ -157,13 +276,13 @@
 }
 
 .primaryButton:hover {
-  filter: brightness(1.08);
+  background: var(--upd-primary-hover);
 }
 
 .primaryButton:disabled {
   opacity: 0.55;
   cursor: default;
-  filter: none;
+  background: var(--upd-primary);
 }
 
 .secondaryButton {
@@ -218,10 +337,12 @@
 }
 
 .progressFill {
+  width: 100%;
   height: 100%;
   background: var(--upd-primary);
   border-radius: 3px;
-  transition: width 240ms ease;
+  transform-origin: left center;
+  transition: transform 240ms ease;
 }
 
 .progressIndeterminate {
@@ -231,11 +352,21 @@
 
 @keyframes upd-slide {
   from {
-    margin-left: 0;
+    transform: translateX(0%);
   }
 
   to {
-    margin-left: 60%;
+    transform: translateX(150%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .progressFill {
+    transition: none;
+  }
+
+  .progressIndeterminate {
+    animation: none;
   }
 }
 

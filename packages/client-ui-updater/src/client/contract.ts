@@ -24,6 +24,8 @@ export type UpdaterLocaleKey =
   | 'available'
   | 'publishedAt'
   | 'notesTitle'
+  | 'notesEmpty'
+  | 'currentNotesTitle'
   | 'applyNow'
   | 'payloadMissing'
   | 'hostUpgradeRequired'

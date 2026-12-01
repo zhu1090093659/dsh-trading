@@ -1,0 +1,260 @@
+/**
+ * 组件级 UI 实渲 harness：验证 UpdaterPanel 在「多版本更新说明」「暗色主题」
+ * 「跨宿主世代阻断」和「已是最新仍可看更新说明」四态下的排版、结构化 Markdown
+ * 渲染与无 xattr/Full Changelog 泄露。
+ */
+import { createElement } from 'react'
+import { createRoot } from 'react-dom/client'
+import { UpdaterPanel } from '../src/client/UpdaterPanel.tsx'
+import { zh } from '../src/client/locales.ts'
+import type { UpdaterSnapshot } from '../src/updater-service.ts'
+
+const t = (key: keyof typeof zh, params?: Record<string, unknown>): string => {
+  const template = zh[key] as string
+  if (params === undefined) return template
+  return template.replace(/\{(\w+)\}/g, (match, name: string) => (name in params ? String(params[name]) : match))
+}
+
+const MULTI_VERSION_NOTES_101 = '- 修复 `mygo` 桌面载荷裁剪脚本在已删平台包目录内重复删除 `.d.ts.map` 触发 `ENOENT` 的问题。'
+const MULTI_VERSION_NOTES_100 = [
+  '- **SDK 0.2.3-alpha.3 / React 19 / Node 24 适配**：全家族对齐 `@deepseek-ai` 0.2.3-alpha.3 与 Cordis 4.2 世代；`@dshtrading/api` 统一导出 `registerToolIfAbsent`。',
+  '  - 五处 HTTP 路由迁至 `dsh-host-webserver` `auth: \'required\'` peer 准入。',
+  '- **`@dshtrading/indicators` / `@dshtrading/client-ui-trading`**：新增 **DV-ZScore** 主图预设指标，支持按标的保存参数与动态调整基础仓位；交易界面默认折叠启动对话栏。',
+  '- **`@dshtrading/kit-cn`**：修复 ETF 托底空缓存投毒与单所断崖问题，增加成分清单完整性校验。',
+].join('\n')
+
+let activeSnapshot: UpdaterSnapshot = {
+  environment: {
+    familyVersion: '0.9.1',
+    hostVersion: '0.2.3-alpha.3',
+    appVersion: '0.10.1',
+    profileRoot: '/Users/demo/.dsh-trading/profiles/trading-web',
+    supported: true,
+  },
+  check: {
+    at: '2026-12-01T14:30:00.000Z',
+    status: 'ok',
+    error: undefined,
+    available: true,
+    latest: {
+      version: '0.10.2',
+      tagName: 'v0.10.2',
+      name: 'dsh-trading v0.10.2',
+      notes: MULTI_VERSION_NOTES_101,
+      url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.2',
+      publishedAt: '2026-12-01T14:00:00.000Z',
+      payloadAvailable: true,
+      hostUpgradeRequired: false,
+      requiredHostVersion: '0.2.3-alpha.3',
+      changelog: [
+        {
+          version: '0.10.2',
+          tagName: 'v0.10.2',
+          publishedAt: '2026-12-01T14:00:00.000Z',
+          notes: MULTI_VERSION_NOTES_101,
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.2',
+        },
+        {
+          version: '0.10.0',
+          tagName: 'v0.10.0',
+          publishedAt: '2026-12-01T09:40:00.000Z',
+          notes: MULTI_VERSION_NOTES_100,
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.0',
+        },
+      ],
+    },
+  },
+  apply: {
+    phase: 'idle',
+    step: undefined,
+    startedAt: undefined,
+    finishedAt: undefined,
+    targetVersion: undefined,
+    updated: [],
+    skippedCount: 0,
+    error: undefined,
+  },
+  progress: undefined,
+}
+
+window.fetch = (async (input: RequestInfo | URL) => {
+  const url = String(input instanceof Request ? input.url : input)
+  if (url.includes('/dshtrading/api/updater/')) {
+    return new Response(JSON.stringify(activeSnapshot), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  }
+  return new Response('{}', { status: 404 })
+}) as typeof fetch
+
+document.body.style.margin = '0'
+document.body.style.padding = '0'
+document.body.style.minHeight = '100vh'
+document.body.style.boxSizing = 'border-box'
+document.body.style.fontFamily = '-apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif'
+
+const mountRoot = document.getElementById('root') ?? document.body
+mountRoot.style.padding = '32px'
+mountRoot.style.height = 'auto'
+mountRoot.style.minHeight = '100%'
+mountRoot.style.boxSizing = 'border-box'
+
+const frameEl = document.createElement('div')
+frameEl.style.maxWidth = '560px'
+frameEl.style.margin = '0 auto'
+frameEl.style.borderRadius = '14px'
+frameEl.style.padding = '20px'
+frameEl.style.boxSizing = 'border-box'
+mountRoot.appendChild(frameEl)
+
+const applyTheme = (dark: boolean) => {
+  if (dark) {
+    document.documentElement.setAttribute('data-theme', 'dark')
+    document.body.style.background = '#0b1220'
+    mountRoot.style.background = '#0b1220'
+    frameEl.style.background = '#111827'
+    frameEl.style.border = '1px solid rgba(255, 255, 255, 0.1)'
+  } else {
+    document.documentElement.removeAttribute('data-theme')
+    document.body.style.background = '#f1f5f9'
+    mountRoot.style.background = '#f1f5f9'
+    frameEl.style.background = '#ffffff'
+    frameEl.style.border = '1px solid #e2e8f0'
+  }
+}
+
+applyTheme(false)
+const root = createRoot(frameEl)
+root.render(createElement(UpdaterPanel as never, { t }))
+
+const checkNoHorizontalOverflow = () =>
+  document.documentElement.scrollWidth <= window.innerWidth + 1
+
+const clickCheckNow = () => new Promise<void>((resolve) => {
+  const btn = [...document.querySelectorAll('button')].find((el) => el.textContent === zh.checkNow)
+  btn?.click()
+  setTimeout(resolve, 60)
+})
+
+;(window as unknown as Record<string, unknown>).__h = {
+  applyTheme,
+  checkNoHorizontalOverflow,
+  clickCheckNow,
+  setHostUpgradeScenario: () => {
+    activeSnapshot = {
+      ...activeSnapshot,
+      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.2.3-alpha.3' },
+      check: {
+        ...activeSnapshot.check,
+        available: true,
+        latest: {
+          version: '0.11.0',
+          tagName: 'v0.11.0',
+          name: 'dsh-trading v0.11.0',
+          notes: MULTI_VERSION_NOTES_100,
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.11.0',
+          publishedAt: '2026-12-01T14:15:00.000Z',
+          payloadAvailable: false,
+          hostUpgradeRequired: true,
+          requiredHostVersion: '0.2.4-alpha.1',
+          changelog: [
+            {
+              version: '0.11.0',
+              tagName: 'v0.11.0',
+              publishedAt: '2026-12-01T14:15:00.000Z',
+              notes: MULTI_VERSION_NOTES_100,
+              url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.11.0',
+            },
+          ],
+        },
+      },
+    }
+  },
+  setUpToDateScenario: () => {
+    activeSnapshot = {
+      ...activeSnapshot,
+      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.2.3-alpha.3' },
+      check: {
+        ...activeSnapshot.check,
+        available: false,
+        latest: {
+          version: '0.10.1',
+          tagName: 'v0.10.1',
+          name: 'dsh-trading v0.10.1',
+          notes: MULTI_VERSION_NOTES_101 + '\n\n' + MULTI_VERSION_NOTES_100,
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.1',
+          publishedAt: '2026-12-01T14:00:00.000Z',
+          payloadAvailable: false,
+          hostUpgradeRequired: false,
+          requiredHostVersion: '0.2.3-alpha.3',
+          changelog: [],
+        },
+      },
+    }
+  },
+}
+
+;(window as unknown as Record<string, unknown>).__uiHarness = {
+  ready: new Promise<boolean>((resolve) => {
+    setTimeout(() => resolve(true), 80)
+  }),
+  steps: [
+    {
+      name: '01-available-light',
+      expect: `(() => {
+        const text = document.body.innerText;
+        const hasTags = text.includes('v0.10.2') && text.includes('v0.10.0') && text.includes('DV-ZScore');
+        const noInstallNoise = !text.includes('xattr') && !text.includes('Full Changelog');
+        const hasList = document.querySelectorAll('ul li').length >= 4;
+        return {
+          ok: hasTags && noInstallNoise && hasList && __h.checkNoHorizontalOverflow(),
+          detail: 'hasTags=' + hasTags + ' noInstallNoise=' + noInstallNoise + ' listItems=' + document.querySelectorAll('ul li').length,
+        };
+      })()`,
+    },
+    {
+      name: '02-available-dark',
+      run: `(() => {
+        __h.applyTheme(true);
+        return new Promise((r) => setTimeout(r, 40));
+      })()`,
+      expect: `(() => ({
+        ok: __h.checkNoHorizontalOverflow() && document.documentElement.getAttribute('data-theme') === 'dark',
+        detail: 'dark overflow=' + !__h.checkNoHorizontalOverflow(),
+      }))()`,
+    },
+    {
+      name: '03-host-upgrade',
+      run: `(() => {
+        __h.applyTheme(false);
+        __h.setHostUpgradeScenario();
+        return __h.clickCheckNow();
+      })()`,
+      expect: `(() => {
+        const text = document.body.innerText;
+        const hasNotice = text.includes('0.2.4-alpha.1') && text.includes('无法增量更新');
+        const noApplyBtn = ![...document.querySelectorAll('button')].some((b) => b.textContent === '立即更新');
+        return {
+          ok: hasNotice && noApplyBtn && __h.checkNoHorizontalOverflow(),
+          detail: 'hasNotice=' + hasNotice + ' noApplyBtn=' + noApplyBtn,
+        };
+      })()`,
+    },
+    {
+      name: '04-uptodate-notes',
+      run: `(() => {
+        __h.setUpToDateScenario();
+        return __h.clickCheckNow();
+      })()`,
+      expect: `(() => {
+        const text = document.body.innerText;
+        const ok = text.includes('已是最新版本') && text.includes('当前版本更新说明（0.10.1）') && text.includes('DV-ZScore') && __h.checkNoHorizontalOverflow();
+        return {
+          ok,
+          detail: 'upToDate=' + text.includes('已是最新版本') + ' currentNotes=' + text.includes('当前版本更新说明（0.10.1）'),
+        };
+      })()`,
+    },
+  ],
+}

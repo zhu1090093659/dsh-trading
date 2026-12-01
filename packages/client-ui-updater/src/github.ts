@@ -57,6 +57,8 @@ export interface FetchReleaseOptions {
   timeoutMs?: number
   /** Fetch implementation (defaults to globalThis.fetch; injectable for tests). */
   fetchImpl?: typeof fetch
+  /** Optional max releases to fetch in `fetchRecentReleases` (default 10). */
+  perPage?: number
 }
 
 export const GITHUB_API_BASE = 'https://api.github.com'
@@ -115,18 +117,34 @@ function rateLimitResetAt(response: Response): number | undefined {
   return undefined
 }
 
-/**
- * Fetch the latest published release. Returns undefined when the repo has no
- * full releases yet (GitHub answers 404 for /releases/latest then).
- */
-export async function fetchLatestRelease(options: FetchReleaseOptions): Promise<ReleaseInfo | undefined> {
+function parseReleaseRecord(raw: unknown, repo: string): ReleaseInfo | undefined {
+  if (raw === null || typeof raw !== 'object') return undefined
+  const body = raw as Record<string, unknown>
+  if (body.draft === true || body.prerelease === true) return undefined
+  const tagName = typeof body.tag_name === 'string' ? body.tag_name : ''
+  if (tagName === '') return undefined
+  const assets = Array.isArray(body.assets)
+    ? body.assets.map(parseAsset).filter((asset): asset is ReleaseAsset => asset !== undefined)
+    : []
+  return {
+    tagName,
+    version: /^v/.test(tagName) ? tagName.slice(1) : tagName,
+    name: typeof body.name === 'string' ? body.name : '',
+    notes: typeof body.body === 'string' ? body.body : '',
+    url: typeof body.html_url === 'string' ? body.html_url : `https://github.com/${repo}/releases`,
+    publishedAt: typeof body.published_at === 'string' ? body.published_at : undefined,
+    assets,
+  }
+}
+
+async function fetchReleaseJson(endpoint: string, label: string, options: FetchReleaseOptions): Promise<unknown> {
   const apiBase = options.apiBase ?? GITHUB_API_BASE
   const fetchImpl = options.fetchImpl ?? fetch
   const timeoutMs = options.timeoutMs ?? 15_000
   const controller = new AbortController()
   const timer = setTimeout(() => { controller.abort() }, timeoutMs)
   try {
-    const response = await fetchImpl(`${apiBase}/repos/${options.repo}/releases/latest`, {
+    const response = await fetchImpl(`${apiBase}${endpoint}`, {
       headers: {
         accept: 'application/vnd.github+json',
         // GitHub API rejects requests without a User-Agent.
@@ -141,25 +159,35 @@ export async function fetchLatestRelease(options: FetchReleaseOptions): Promise<
       const overBudget = response.status === 429
         || (response.status === 403 && response.headers.get('x-ratelimit-remaining') === '0')
       if (overBudget) throw new GithubRateLimitError(options.repo, response.status, rateLimitResetAt(response))
-      throw new Error(`GitHub API ${response.status} for ${options.repo} releases/latest`)
+      throw new Error(`GitHub API ${response.status} for ${options.repo} ${label}`)
     }
-    const body = await response.json() as Record<string, unknown>
-    const tagName = typeof body.tag_name === 'string' ? body.tag_name : ''
-    const assets = Array.isArray(body.assets)
-      ? body.assets.map(parseAsset).filter((asset): asset is ReleaseAsset => asset !== undefined)
-      : []
-    return {
-      tagName,
-      version: /^v/.test(tagName) ? tagName.slice(1) : tagName,
-      name: typeof body.name === 'string' ? body.name : '',
-      notes: typeof body.body === 'string' ? body.body : '',
-      url: typeof body.html_url === 'string' ? body.html_url : `https://github.com/${options.repo}/releases`,
-      publishedAt: typeof body.published_at === 'string' ? body.published_at : undefined,
-      assets,
-    }
+    return await response.json()
   } finally {
     clearTimeout(timer)
   }
+}
+
+/**
+ * Fetch the latest published release. Returns undefined when the repo has no
+ * full releases yet (GitHub answers 404 for /releases/latest then).
+ */
+export async function fetchLatestRelease(options: FetchReleaseOptions): Promise<ReleaseInfo | undefined> {
+  const body = await fetchReleaseJson(`/repos/${options.repo}/releases/latest`, 'releases/latest', options)
+  return parseReleaseRecord(body, options.repo)
+}
+
+/**
+ * Fetch recent non-draft, non-prerelease releases in one API request so the
+ * updater can aggregate multi-version release notes when skipping releases.
+ */
+export async function fetchRecentReleases(options: FetchReleaseOptions): Promise<ReleaseInfo[]> {
+  const perPage = options.perPage ?? 10
+  const body = await fetchReleaseJson(`/repos/${options.repo}/releases?per_page=${perPage}`, 'releases', options)
+  if (body === undefined) return []
+  const records = Array.isArray(body) ? body : [body]
+  return records
+    .map((item) => parseReleaseRecord(item, options.repo))
+    .filter((release): release is ReleaseInfo => release !== undefined)
 }
 
 /** Machine-readable update manifest (the trust anchor for the payload zip). */

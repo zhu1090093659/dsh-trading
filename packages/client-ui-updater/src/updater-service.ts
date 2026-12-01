@@ -21,7 +21,7 @@ import path from 'node:path'
 import { unzipSync } from 'fflate'
 import type { UpdaterEnvironment } from './environment.ts'
 import {
-  fetchLatestRelease,
+  fetchRecentReleases,
   GithubRateLimitError,
   manifestAssetName,
   normalizeHostVersion,
@@ -31,6 +31,7 @@ import {
   type ReleaseInfo,
   type UpdateManifest,
 } from './github.ts'
+import { extractReleaseNotes } from './notes.ts'
 import { isNewerVersion } from './semver.ts'
 
 /** Business error with a stable code (routes map it onto HTTP payloads). */
@@ -46,6 +47,15 @@ export type UpdaterApplyPhase = 'idle' | 'running' | 'done' | 'error'
 /** Fine-grained step inside a running apply. */
 export type UpdaterApplyStep = 'prepare' | 'download' | 'verify' | 'install'
 
+/** Cleaned changelog entry for one newer release. */
+export interface UpdaterChangelogEntry {
+  version: string
+  tagName: string
+  publishedAt: string | undefined
+  notes: string
+  url: string
+}
+
 /** Latest-release view persisted into state and rendered by the UI. */
 export interface UpdaterLatest {
   version: string
@@ -60,6 +70,8 @@ export interface UpdaterLatest {
   hostUpgradeRequired?: boolean
   /** Normalized @deepseek-ai/dsh version required by the target manifest. */
   requiredHostVersion?: string | undefined
+  /** Cleaned notes across newer releases since the currently installed family version. */
+  changelog?: UpdaterChangelogEntry[]
 }
 
 /** Check result state (status ok keeps latest; error keeps the last good latest). */
@@ -259,11 +271,34 @@ export class UpdaterService {
    * 红点会一直声称「有新版本」，直到下一次检查。
    */
   private reconcileLatest(latest: UpdaterLatest | undefined): UpdaterLatest | undefined {
-    if (latest === undefined || latest.requiredHostVersion === undefined) return latest
-    const host = this.hostCompatibility(latest.requiredHostVersion)
-    if (host.compatible) return latest
-    if (latest.payloadAvailable === false && latest.hostUpgradeRequired === true) return latest
-    return { ...latest, payloadAvailable: false, hostUpgradeRequired: true }
+    if (latest === undefined) return undefined
+    let next = latest
+    const sanitizedNotes = extractReleaseNotes(latest.notes)
+    if (sanitizedNotes !== latest.notes) {
+      next = { ...next, notes: sanitizedNotes }
+    }
+    if (latest.changelog !== undefined) {
+      const currentVersion = this.installedFamilyVersion()
+      const filteredChangelog = latest.changelog
+        .filter((entry) => isNewerVersion(entry.version, currentVersion))
+        .map((entry) => {
+          const clean = extractReleaseNotes(entry.notes)
+          return clean === entry.notes ? entry : { ...entry, notes: clean }
+        })
+        .filter((entry) => entry.notes !== '')
+      const changed = filteredChangelog.length !== latest.changelog.length
+        || filteredChangelog.some((entry, idx) => entry !== latest.changelog?.[idx])
+      if (changed) {
+        next = { ...next, changelog: filteredChangelog }
+      }
+    }
+    if (latest.requiredHostVersion !== undefined) {
+      const host = this.hostCompatibility(latest.requiredHostVersion)
+      if (!host.compatible && (next.payloadAvailable !== false || next.hostUpgradeRequired !== true)) {
+        next = { ...next, payloadAvailable: false, hostUpgradeRequired: true }
+      }
+    }
+    return next
   }
 
   private hostCompatibility(requiredHost: string | undefined): { compatible: boolean; requiredVersion: string | undefined } {
@@ -302,13 +337,15 @@ export class UpdaterService {
     if (this.checkInFlight) return this.snapshot()
     this.checkInFlight = true
     try {
-      const release = await fetchLatestRelease({
+      const releases = await fetchRecentReleases({
         repo: this.options.repo,
+        perPage: 10,
         ...(this.options.github?.apiBase === undefined ? {} : { apiBase: this.options.github.apiBase }),
         ...(this.options.github?.fetchImpl === undefined ? {} : { fetchImpl: this.options.github.fetchImpl }),
         ...(this.options.github?.timeoutMs === undefined ? {} : { timeoutMs: this.options.github.timeoutMs }),
       })
-      const latest = release === undefined ? undefined : await this.inspectLatest(release)
+      const latestRelease = releases[0]
+      const latest = latestRelease === undefined ? undefined : await this.inspectLatest(latestRelease, releases)
       const available = this.availabilityOf(latest)
       // A 2xx means the budget is back: drop any cooldown so a later limit is
       // measured from its own reset, not from a stale one.
@@ -365,14 +402,34 @@ export class UpdaterService {
     return this.now() - at < this.checkTtlMs
   }
 
-  private async inspectLatest(release: ReleaseInfo): Promise<UpdaterLatest> {
+  private buildChangelog(releases: readonly ReleaseInfo[]): UpdaterChangelogEntry[] {
+    const installedVersion = this.installedFamilyVersion()
+    const entries: UpdaterChangelogEntry[] = []
+    for (const rel of releases) {
+      if (entries.length >= 5) break
+      if (rel.version === undefined || !isNewerVersion(rel.version, installedVersion)) continue
+      const notes = extractReleaseNotes(rel.notes)
+      if (notes === '') continue
+      entries.push({
+        version: rel.version,
+        tagName: rel.tagName,
+        publishedAt: rel.publishedAt,
+        notes,
+        url: rel.url,
+      })
+    }
+    return entries
+  }
+
+  private async inspectLatest(release: ReleaseInfo, releases: readonly ReleaseInfo[]): Promise<UpdaterLatest> {
     const base = {
       version: release.version ?? '',
       tagName: release.tagName,
       name: release.name,
-      notes: release.notes,
+      notes: extractReleaseNotes(release.notes),
       url: release.url,
       publishedAt: release.publishedAt,
+      changelog: this.buildChangelog(releases),
     }
     const manifestAsset = release.assets.find((asset) => asset.name === manifestAssetName(release.tagName))
     const hasPayload = release.assets.some((asset) => asset.name === payloadAssetName(release.tagName))
@@ -468,12 +525,14 @@ export class UpdaterService {
     // 1. Fresh release lookup: assets are never persisted, and this doubles as
     //    a "still the latest" guard before bytes move.
     this.applyState = { ...this.applyState, step: 'prepare' }
-    const release = await fetchLatestRelease({
+    const releases = await fetchRecentReleases({
       repo: this.options.repo,
+      perPage: 5,
       ...(this.options.github?.apiBase === undefined ? {} : { apiBase: this.options.github.apiBase }),
       ...(this.options.github?.fetchImpl === undefined ? {} : { fetchImpl: this.options.github.fetchImpl }),
       ...(this.options.github?.timeoutMs === undefined ? {} : { timeoutMs: this.options.github.timeoutMs }),
     })
+    const release = releases[0]
     if (release === undefined || release.tagName !== target.tagName) {
       throw new UpdaterError('UPDATER_STALE_TARGET', 'the target release changed; check again')
     }
