@@ -7,9 +7,30 @@
   height: 100%;
   min-height: 0;
   font-size: 12.5px;
+  --sidebar-update-ready: #15803d;
+  --sidebar-update-ready-bg: rgba(22, 163, 74, 0.1);
+  --sidebar-update-ready-border: rgba(22, 163, 74, 0.25);
+  --sidebar-update-cta-bg: #2563eb;
+  --sidebar-update-cta-hover: #1d4ed8;
+  --sidebar-update-cta-fg: #f8fafc;
+  --sidebar-updating-bg: rgba(37, 99, 235, 0.08);
   background: var(--dsw-futu-bg-base, #ffffff);
   color: var(--dsw-futu-text-primary, #1a1e24);
   box-sizing: border-box;
+}
+
+:global(body[data-ds-dark-theme]) .root,
+:global([data-theme='dark']) .root,
+:global(:root[data-theme='dark']) .root,
+:global(html.dark) .root,
+:global(body.dark) .root {
+  --sidebar-update-ready: #4ade80;
+  --sidebar-update-ready-bg: rgba(74, 222, 128, 0.14);
+  --sidebar-update-ready-border: rgba(74, 222, 128, 0.3);
+  --sidebar-update-cta-bg: #3b82f6;
+  --sidebar-update-cta-hover: #2563eb;
+  --sidebar-update-cta-fg: #f8fafc;
+  --sidebar-updating-bg: rgba(96, 165, 250, 0.14);
 }
 
 /* 顶部标题区：分组下拉（按钮化）+ 折叠按钮 */
@@ -795,6 +816,70 @@
   margin-top: 6px;
 }
 
+/* 已安装就绪待重启条：紧贴 footBar 上方，左看详情右一键重启。 */
+.updateReadyBar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px;
+  border-top: 1px solid var(--sidebar-update-ready-border);
+  background: var(--sidebar-update-ready-bg);
+}
+
+.updateReadyInfo {
+  appearance: none;
+  border: none;
+  background: transparent;
+  padding: 2px 0;
+  min-width: 0;
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--sidebar-update-ready);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.updateReadyInfo:hover {
+  text-decoration: underline;
+}
+
+.updateReadyInfo:focus-visible,
+.updateReadyBtn:focus-visible,
+.footBtn:focus-visible {
+  outline: 2px solid var(--dsw-futu-accent, #2563eb);
+  outline-offset: 2px;
+}
+
+.updateReadyText {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.updateReadyBtn {
+  appearance: none;
+  border: none;
+  border-radius: var(--dsw-futu-radius-sm, 4px);
+  background: var(--sidebar-update-cta-bg);
+  color: var(--sidebar-update-cta-fg);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 6px 10px;
+  flex: none;
+  cursor: pointer;
+  transition: background-color 150ms ease;
+}
+
+.updateReadyBtn:hover {
+  background: var(--sidebar-update-cta-hover);
+}
+
 /* 底部动作栏（3.0 自右缘竖条迁入）：软件更新 + 设置并排沉底，
    列表 flex:1 自然把它压到底。 */
 .footBar {
@@ -823,7 +908,7 @@
   padding: 6px 8px;
   border-radius: var(--dsw-futu-radius-md, 6px);
   cursor: pointer;
-  transition: background 0.15s, color 0.15s;
+  transition: background-color 150ms ease, color 150ms ease;
 }
 
 .footBtn:hover {
@@ -831,8 +916,14 @@
   color: var(--dsw-futu-text-primary, #1a1e24);
 }
 
-/* 软件更新入口：有新版本时转为红字 + 浅红底，文案「有新版」（
-   更新可用性由自动更新插件经 updateAvailable 传入）。 */
+/* 后台更新中：低饱和主色提示，点击可进面板看进度条。 */
+.updateBtn[data-status='updating'] {
+  color: var(--dsw-futu-accent-text, #2563eb);
+  font-weight: 600;
+  background: var(--sidebar-updating-bg);
+}
+
+/* 软件更新入口：需要手动处理时转为红字 + 浅红底，文案「有新版」。 */
 .updateBtn[data-available='true'] {
   color: #ef4444;
   font-weight: 600;

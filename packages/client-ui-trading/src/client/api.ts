@@ -1275,11 +1275,14 @@ export function subscribeTradingBridgeReady(handler: () => void): () => void {
 }
 
 /**
- * 更新提示点（自动更新插件 @dshtrading/client-ui-updater 的桥状态）：
- * GET /dshtrading/api/updater/state，仅取 available 布尔。桥缺席（老部署/
- * headless 404）→ null（点永不亮，不报错横幅）。
+ * 更新提示状态（自动更新插件 @dshtrading/client-ui-updater 的桥状态）：
+ * GET /dshtrading/api/updater/state，映射为空闲 / 待手动更新 / 后台更新中 /
+ * 已安装就绪待重启四态。桥缺席（老部署 / headless 404）→ null。
  */
+export type UpdateBadgeStatus = 'idle' | 'available' | 'updating' | 'ready'
+
 export interface UpdateBadgeState {
+  status: UpdateBadgeStatus
   available: boolean
   version?: string
 }
@@ -1288,12 +1291,34 @@ export async function fetchUpdateBadge(): Promise<UpdateBadgeState | null> {
   try {
     const wire = await getJson<{
       environment?: { supported?: boolean }
-      check?: { available?: boolean, latest?: { version?: string } }
+      check?: { available?: boolean; latest?: { version?: string } }
+      apply?: { phase?: string; targetVersion?: string }
+      restartRequired?: boolean
+      pendingVersion?: string
     }>('/dshtrading/api/updater/state')
-    if (wire.environment?.supported !== true) return { available: false }
+    if (wire.environment?.supported !== true) return { status: 'idle', available: false }
+    if (wire.restartRequired === true || wire.apply?.phase === 'done') {
+      const version = wire.pendingVersion ?? wire.apply?.targetVersion ?? wire.check?.latest?.version
+      return {
+        status: 'ready',
+        available: true,
+        ...(version === undefined ? {} : { version }),
+      }
+    }
+    if (wire.apply?.phase === 'running') {
+      const version = wire.apply.targetVersion ?? wire.check?.latest?.version
+      return {
+        status: 'updating',
+        available: false,
+        ...(version === undefined ? {} : { version }),
+      }
+    }
+    const available = wire.check?.available === true
+    const version = wire.check?.latest?.version
     return {
-      available: wire.check?.available === true,
-      ...(wire.check?.latest?.version === undefined ? {} : { version: wire.check.latest.version }),
+      status: available ? 'available' : 'idle',
+      available,
+      ...(version === undefined ? {} : { version }),
     }
   } catch {
     return null

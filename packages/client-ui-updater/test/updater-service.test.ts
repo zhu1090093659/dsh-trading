@@ -130,6 +130,9 @@ function makeHarness(options: {
   manifestAssetNameOverride?: string
   releaseBody?: string
   extraReleases?: Array<ReturnType<typeof releasePayload>>
+  autoInstall?: boolean | 'default'
+  now?: () => number
+  checkTtlMs?: number
 }): Harness {
   const profile = makeProfile(options.installed, options.familyVersion, options.stamp)
   const statePath = path.join(makeTempDir('dsh-updater-state-'), 'state.json')
@@ -163,6 +166,9 @@ function makeHarness(options: {
     repo: 'zhu1090093659/dsh-trading',
     statePath,
     github: { fetchImpl, apiBase: 'https://api.example' },
+    ...(options.now === undefined ? {} : { now: options.now }),
+    ...(options.checkTtlMs === undefined ? {} : { checkTtlMs: options.checkTtlMs }),
+    ...(options.autoInstall === 'default' ? {} : { autoInstall: options.autoInstall ?? false }),
   })
   return { service, statePath, profileRoot: profile.root, packagesDir: profile.packagesDir, release, releases, manifest, calls }
 }
@@ -645,5 +651,178 @@ describe('UpdaterService 的真实更新说明聚合与旧缓存清洗', () => {
     } finally {
       service.dispose()
     }
+  })
+})
+
+describe('UpdaterService 的后台自动下载安装与重启就绪（autoInstall）', () => {
+  it('用户默认开启 autoInstall 时，检测到同代新版本立即后台下载安装并置重启就绪且保留更新说明', async () => {
+    // Given an UpdaterService with default options (autoInstall omitted -> true) and skipped release v0.1.5
+    const harness = makeHarness({
+      installed: [{ name: 'base', version: CURRENT_VERSION }],
+      targetPackages: [
+        { name: 'base', version: TARGET_VERSION, extra: { 'lib/index.js': 'export const auto = true' } },
+        { name: 'client-ui-updater', version: TARGET_VERSION },
+      ],
+      releaseBody: '<!-- dsh-release-notes:start -->\n- 0.2.0 自动更新说明\n<!-- dsh-release-notes:end -->',
+      extraReleases: [
+        releasePayload('v0.1.5', [], '<!-- dsh-release-notes:start -->\n- 0.1.5 中间版本说明\n<!-- dsh-release-notes:end -->'),
+      ],
+      autoInstall: 'default',
+    })
+    cleanup.push(harness.profileRoot)
+
+    // When a background check finds the compatible newer release
+    const immediate = await harness.service.check(false)
+    expect(immediate.settings.autoInstall).toBe(true)
+    expect(immediate.apply.phase).toBe('running')
+
+    // Then the apply pipeline completes automatically, exposes restartRequired/pendingVersion, and retains changelog before relaunch
+    await vi.waitFor(() => {
+      expect(harness.service.snapshot().apply.phase).toBe('done')
+    }, { timeout: 8000 })
+
+    const doneSnap = harness.service.snapshot()
+    expect(doneSnap.restartRequired).toBe(true)
+    expect(doneSnap.pendingVersion).toBe(TARGET_VERSION)
+    expect(doneSnap.check.available).toBe(false)
+    expect(doneSnap.check.latest?.changelog?.map((entry) => entry.version)).toEqual([TARGET_VERSION, '0.1.5'])
+    expect(installedVersion(harness.packagesDir, 'base')).toBe(TARGET_VERSION)
+    const persisted = JSON.parse(readFileSync(harness.statePath, 'utf8')) as { lastCheck: { available: boolean }; autoInstall: boolean }
+    expect(persisted.lastCheck.available).toBe(false)
+    expect(persisted.autoInstall).toBe(true)
+  })
+
+  it('用户面对宿主世代不匹配的发布版时，即使开启 autoInstall 也不下载增量包', async () => {
+    // Given autoInstall=true and a release requiring host 0.2.4-alpha.1 while host is 0.2.3-alpha.3
+    const harness = makeHarness({
+      installed: [{ name: 'base', version: CURRENT_VERSION }],
+      targetPackages: [{ name: 'base', version: TARGET_VERSION }],
+      manifestHost: '@deepseek-ai/dsh@0.2.4-alpha.1',
+      autoInstall: true,
+    })
+    cleanup.push(harness.profileRoot)
+
+    // When check detects the incompatible host cohort
+    const snap = await harness.service.check(false)
+
+    // Then auto-apply does not trigger and zero payload zip requests go out
+    expect(snap.check.available).toBe(true)
+    expect(snap.check.latest?.hostUpgradeRequired).toBe(true)
+    expect(snap.apply.phase).toBe('idle')
+    expect(snap.restartRequired).toBe(false)
+    expect(harness.calls.filter((url) => url.includes('trading-update'))).toHaveLength(0)
+  })
+
+  it('用户在某版自动安装失败后不会在同一版本周期检查里死循环重试，手动触发仍可重试', async () => {
+    // Given autoInstall=true where runApply hits UPDATER_STALE_TARGET (tag shifts to v0.3.0 during runApply)
+    let clock = Date.parse('2026-12-01T00:00:00.000Z')
+    const harness = makeHarness({
+      installed: [{ name: 'base', version: CURRENT_VERSION }],
+      targetPackages: [{ name: 'base', version: TARGET_VERSION }],
+      autoInstall: true,
+      now: () => clock,
+      checkTtlMs: 60_000,
+    })
+    cleanup.push(harness.profileRoot)
+
+    // Make the first runApply /releases lookup see v0.3.0 so auto-apply fails fast without touching disk
+    const originalTag = harness.release.tag_name
+    const probeService = new UpdaterService({
+      env: envFor(harness.profileRoot),
+      repo: 'zhu1090093659/dsh-trading',
+      statePath: harness.statePath,
+      now: () => clock,
+      checkTtlMs: 60_000,
+      autoInstall: true,
+      github: {
+        apiBase: 'https://api.example',
+        fetchImpl: (async (input: RequestInfo | URL) => {
+          const url = String(input instanceof Request ? input.url : input)
+          harness.calls.push(url)
+          if (url.includes('/releases')) {
+            const seenCount = harness.calls.filter((entry) => entry.includes('/releases')).length
+            // Call 1 (check): v0.2.0; Call 2 (auto runApply): temporary tag shift v0.3.0 -> stale-target error; later calls: v0.2.0
+            const tag = seenCount === 2 ? 'v0.3.0' : originalTag
+            return stubResponse({ json: [{ ...harness.release, tag_name: tag }] })
+          }
+          if (url.includes('updates-manifest')) return stubResponse({ text: JSON.stringify(harness.manifest) })
+          if (url.includes('trading-update')) {
+            const zip = buildPayloadZip([{ name: 'base', version: TARGET_VERSION }])
+            return stubResponse({ bytes: zip })
+          }
+          throw new Error('unexpected fetch: ' + url)
+        }) as unknown as typeof fetch,
+      },
+    })
+
+    // When the first auto check triggers and fails on stale-target
+    await probeService.check(false)
+    await vi.waitFor(() => {
+      expect(probeService.snapshot().apply.phase).toBe('error')
+    }, { timeout: 8000 })
+    expect(probeService.snapshot().apply.error).toContain('UPDATER_STALE_TARGET')
+
+    // And a later periodic check after TTL still sees v0.2.0
+    clock += 120_000
+    const afterPeriodic = await probeService.check(false)
+    expect(afterPeriodic.apply.phase).toBe('error')
+    expect(harness.calls.filter((url) => url.includes('trading-update'))).toHaveLength(0)
+
+    // Then manual retry via apply() succeeds cleanly
+    await probeService.apply()
+    await vi.waitFor(() => {
+      expect(probeService.snapshot().apply.phase).toBe('done')
+    }, { timeout: 8000 })
+    expect(probeService.snapshot().restartRequired).toBe(true)
+    expect(probeService.snapshot().pendingVersion).toBe(TARGET_VERSION)
+  })
+
+  it('用户关闭与重新开启 autoInstall 会跨重启持久化，并在开启时立刻补装已检出的兼容新版', async () => {
+    // Given autoInstall=true initially; user toggles autoInstall to false via setAutoInstall
+    const harness = makeHarness({
+      installed: [{ name: 'base', version: CURRENT_VERSION }],
+      targetPackages: [{ name: 'base', version: TARGET_VERSION }],
+      autoInstall: true,
+    })
+    cleanup.push(harness.profileRoot)
+
+    const toggledOff = harness.service.setAutoInstall(false)
+    expect(toggledOff.settings.autoInstall).toBe(false)
+
+    // When checking for updates with autoInstall disabled, then rebooting into a fresh service reading the same state.json
+    const checkedOff = await harness.service.check(true)
+    expect(checkedOff.check.available).toBe(true)
+    expect(checkedOff.apply.phase).toBe('idle')
+
+    const rebooted = new UpdaterService({
+      env: envFor(harness.profileRoot),
+      repo: 'zhu1090093659/dsh-trading',
+      statePath: harness.statePath,
+      github: {
+        apiBase: 'https://api.example',
+        fetchImpl: (async (input: RequestInfo | URL) => {
+          const url = String(input instanceof Request ? input.url : input)
+          if (url.includes('/releases')) return stubResponse({ json: harness.releases })
+          if (url.includes('updates-manifest')) return stubResponse({ text: JSON.stringify(harness.manifest) })
+          if (url.includes('trading-update')) {
+            return stubResponse({ bytes: buildPayloadZip([{ name: 'base', version: TARGET_VERSION }]) })
+          }
+          throw new Error('unexpected fetch: ' + url)
+        }) as unknown as typeof fetch,
+      },
+    })
+    expect(rebooted.snapshot().settings.autoInstall).toBe(false)
+
+    // When the user turns autoInstall back on while a compatible update is cached
+    const toggledOn = rebooted.setAutoInstall(true)
+    expect(toggledOn.settings.autoInstall).toBe(true)
+    expect(toggledOn.apply.phase).toBe('running')
+
+    // Then the cached compatible update installs automatically
+    await vi.waitFor(() => {
+      expect(rebooted.snapshot().apply.phase).toBe('done')
+    }, { timeout: 8000 })
+    expect(rebooted.snapshot().restartRequired).toBe(true)
+    expect(rebooted.snapshot().pendingVersion).toBe(TARGET_VERSION)
   })
 })

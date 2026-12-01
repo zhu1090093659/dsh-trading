@@ -9,11 +9,14 @@
 import type {} from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 
+export type UpdateBadgeStatus = 'idle' | 'available' | 'updating' | 'ready'
+
 export type UpdaterLocaleKey =
   | 'nav'
   | 'lead'
   | 'currentVersion'
   | 'desktopApp'
+  | 'autoInstallLabel'
   | 'unsupported'
   | 'viewReleases'
   | 'checkNow'
@@ -35,6 +38,7 @@ export type UpdaterLocaleKey =
   | 'phase.install'
   | 'progress'
   | 'done'
+  | 'readyTitle'
   | 'restartHint'
   | 'restartNow'
   | 'restartManual'
@@ -56,7 +60,7 @@ declare module '@deepseek-ai/dsh-client-ui-slots' {
  * modules).
  *
  * - UPDATE_AVAILABLE_EVENT: fired by the dialog whenever the host snapshot
- *   changes. Detail: { available: boolean, version?: string }.
+ *   changes. Detail: { available: boolean, status?: UpdateBadgeStatus, version?: string }.
  * - UPDATER_OPEN_EVENT: fired by the sidebar update entry to ask this plugin
  *   to open its dialog. No detail.
  */

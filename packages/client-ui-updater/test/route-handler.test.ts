@@ -1,10 +1,11 @@
 /**
  * /dshtrading/api/updater 路由与 connection.admit 认证栅栏单测（零 mock、零 sleep）。
  */
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
+import { Readable } from 'node:stream'
 import { afterEach, describe, expect, it } from 'vitest'
 import { createUpdaterRouteHandler, UpdaterService } from '../src/index.js'
 
@@ -13,10 +14,11 @@ afterEach(() => {
   for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-function makeService(): UpdaterService {
+function makeService(): { service: UpdaterService; statePath: string } {
   const dir = mkdtempSync(path.join(tmpdir(), 'dsh-updater-route-'))
   tempDirs.push(dir)
-  return new UpdaterService({
+  const statePath = path.join(dir, 'state.json')
+  const service = new UpdaterService({
     env: {
       familyVersion: '0.9.1',
       hostVersion: undefined,
@@ -26,8 +28,9 @@ function makeService(): UpdaterService {
       supported: false,
     },
     repo: 'zhu1090093659/dsh-trading',
-    statePath: path.join(dir, 'state.json'),
+    statePath,
   })
+  return { service, statePath }
 }
 
 function fakeRes() {
@@ -43,7 +46,7 @@ function fakeRes() {
 describe('/dshtrading/api/updater 认证栅栏与路由', () => {
   it('访客：connection.admit 拒绝 401/403/503 且缺方法 fail-closed 401，{ peer } 放行 /state', async () => {
     // Given 真 UpdaterService 与五种 0.2.3-alpha.3 连接准入形态
-    const service = makeService()
+    const { service } = makeService()
     const cases = [
       { conn: { admit: () => ({ rejection: 401 as const }) }, status: 401, text: 'unauthorized' },
       { conn: { admit: () => ({ rejection: 403 as const }) }, status: 403, text: 'forbidden' },
@@ -69,7 +72,7 @@ describe('/dshtrading/api/updater 认证栅栏与路由', () => {
 
   it('访客：WebServer 第三参数 peer 优先准入（connection.admit 抛错仍放行），非 owner 403，已中止 401', async () => {
     // Given connection.admit 抛 Cordis 未 inject 错误的连接替身与真 UpdaterService
-    const service = makeService()
+    const { service } = makeService()
     const handler = createUpdaterRouteHandler(service, {
       admit: () => {
         throw new Error('cannot get property "connection.authentication" without inject')
@@ -94,6 +97,40 @@ describe('/dshtrading/api/updater 认证栅栏与路由', () => {
     expect(JSON.parse(okOut.body).environment.familyVersion).toBe('0.9.1')
     expect(guestOut).toEqual({ status: 403, body: 'forbidden' })
     expect(abortedOut).toEqual({ status: 401, body: 'unauthorized' })
+    service.dispose()
+  })
+
+  it('用户：POST /settings 持久化 autoInstall 开关并校验非法请求体与权限栅栏', async () => {
+    // Given 一个真 UpdaterService 与认证路由处理器
+    const { service, statePath } = makeService()
+    const handler = createUpdaterRouteHandler(service, {})
+    const ownerPeer = { id: 'p-owner', principal: { kind: 'owner' }, signal: new AbortController().signal }
+    const postSettings = async (raw: string, peer: unknown = ownerPeer) => {
+      const req = Readable.from([Buffer.from(raw)]) as unknown as IncomingMessage
+      req.method = 'POST'
+      req.url = '/dshtrading/api/updater/settings'
+      req.headers = {}
+      const r = fakeRes()
+      await handler(req, r.res, peer)
+      return r.read()
+    }
+
+    // When 先切换 autoInstall 为 false，再发送非布尔载荷与 guest 权限请求
+    const offRes = await postSettings(JSON.stringify({ autoInstall: false }))
+    const invalidRes = await postSettings(JSON.stringify({ autoInstall: 'yes' }))
+    const guestRes = await postSettings(JSON.stringify({ autoInstall: true }), {
+      id: 'p-guest',
+      principal: { kind: 'guest' },
+      signal: new AbortController().signal,
+    })
+
+    // Then 合法请求返回 200 并落盘 state.json，非法载荷返回 400，guest 返回 403
+    expect(offRes.status).toBe(200)
+    expect(JSON.parse(offRes.body).settings.autoInstall).toBe(false)
+    expect((JSON.parse(readFileSync(statePath, 'utf8')) as { autoInstall: boolean }).autoInstall).toBe(false)
+    expect(invalidRes.status).toBe(400)
+    expect(JSON.parse(invalidRes.body).code).toBe('UPDATER_INVALID_SETTINGS')
+    expect(guestRes.status).toBe(403)
     service.dispose()
   })
 })

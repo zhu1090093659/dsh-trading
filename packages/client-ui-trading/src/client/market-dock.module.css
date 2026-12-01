@@ -13,10 +13,21 @@
   pointer-events: auto;
   display: flex;
   flex-direction: column;
+  --dock-dot-available: #ef4444;
+  --dock-dot-updating: var(--dsw-futu-accent, #2563eb);
+  --dock-dot-ready: #16a34a;
   background: var(--dsw-futu-bg-base, #ffffff);
   border-right: 1px solid var(--dsw-futu-border-default, #e3e6ea);
   overflow: hidden;
   transition: width 0.18s cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+:global(body[data-ds-dark-theme]) .dock,
+:global([data-theme='dark']) .dock,
+:global(:root[data-theme='dark']) .dock,
+:global(html.dark) .dock,
+:global(body.dark) .dock {
+  --dock-dot-ready: #4ade80;
 }
 
 .dock[data-folded='true'] {
@@ -80,8 +91,7 @@
   flex: none;
 }
 
-/* 更新入口提示点（自动更新插件点亮）：装饰性 aria-hidden 小圆点，
-   ring 用背景色描边以贴合亮/暗两态；不参与命中测试。 */
+/* 更新入口状态点（自动更新插件驱动）：空闲隐藏，待更新红点 / 更新中蓝点 / 已就绪绿点。 */
 .badgeDot {
   position: absolute;
   top: 5px;
@@ -89,7 +99,15 @@
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #ef4444;
+  background: var(--dock-dot-available);
   box-shadow: 0 0 0 2px var(--dsw-futu-bg-surface, #fff);
   pointer-events: none;
+}
+
+.badgeDot[data-status='updating'] {
+  background: var(--dock-dot-updating);
+}
+
+.badgeDot[data-status='ready'] {
+  background: var(--dock-dot-ready);
 }

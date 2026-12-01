@@ -9,9 +9,10 @@ import type { UpdaterLocaleKey } from './contract.ts'
 
 export const zh: Record<UpdaterLocaleKey, string> = {
   nav: '软件更新',
-  lead: '检测 GitHub Releases 上的新版本，增量更新只下载变动的交易插件包，无需重装应用。',
+  lead: '自动检测 GitHub Releases 新版本并在后台下载安装变动的交易插件包，无需重装应用，重启即可完成升级。',
   currentVersion: '交易插件版本',
   desktopApp: '桌面应用版本',
+  autoInstallLabel: '检测到新版本后自动下载安装',
   unsupported: '当前环境不支持自动增量更新（仅 DSH Trading 桌面版支持）。可以前往发布页手动下载完整安装包。',
   viewReleases: '在 GitHub 查看发布',
   checkNow: '检查更新',
@@ -33,7 +34,8 @@ export const zh: Record<UpdaterLocaleKey, string> = {
   'phase.install': '正在安装更新…',
   progress: '{percent}%',
   done: '已更新到 {version}',
-  restartHint: '重启 DSH Trading 后生效。',
+  readyTitle: '新版本 {version} 已安装就绪',
+  restartHint: '点击重启 DSH Trading 即可生效。',
   restartNow: '重启应用',
   restartManual: '请手动重启 DSH Trading 以完成更新。',
   checkError: '检查失败：{message}',
@@ -43,9 +45,10 @@ export const zh: Record<UpdaterLocaleKey, string> = {
 
 export const en: Record<UpdaterLocaleKey, string> = {
   nav: 'Software updates',
-  lead: 'Detects new versions published on GitHub Releases and applies incremental updates — only the changed trading plugin packages are downloaded, no reinstall needed.',
+  lead: 'Detects new versions published on GitHub Releases and automatically downloads and installs compatible plugin updates in the background — restart to activate.',
   currentVersion: 'Trading plugins',
   desktopApp: 'Desktop app',
+  autoInstallLabel: 'Automatically download and install updates',
   unsupported: 'Incremental updates are only available inside the DSH Trading desktop app. You can download a full installer from the releases page.',
   viewReleases: 'View releases on GitHub',
   checkNow: 'Check for updates',
@@ -67,6 +70,7 @@ export const en: Record<UpdaterLocaleKey, string> = {
   'phase.install': 'Installing update…',
   progress: '{percent}%',
   done: 'Updated to {version}',
+  readyTitle: 'Version {version} is ready',
   restartHint: 'Restart DSH Trading to activate.',
   restartNow: 'Restart app',
   restartManual: 'Please restart DSH Trading manually to finish the update.',

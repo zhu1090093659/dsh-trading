@@ -69,6 +69,28 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
   res.end(JSON.stringify(payload))
 }
 
+const MAX_SETTINGS_BODY_BYTES = 4096
+
+async function readJsonBody(req: IncomingMessage): Promise<unknown> {
+  const chunks: Buffer[] = []
+  let total = 0
+  for await (const chunk of req) {
+    const buf = typeof chunk === 'string' ? Buffer.from(chunk) : Buffer.from(chunk as Uint8Array)
+    total += buf.length
+    if (total > MAX_SETTINGS_BODY_BYTES) {
+      throw new UpdaterError('UPDATER_INVALID_SETTINGS', 'settings request body too large')
+    }
+    chunks.push(buf)
+  }
+  const raw = Buffer.concat(chunks).toString('utf8').trim()
+  if (raw === '') return {}
+  try {
+    return JSON.parse(raw) as unknown
+  } catch {
+    throw new UpdaterError('UPDATER_INVALID_SETTINGS', 'invalid JSON settings payload')
+  }
+}
+
 /** Env override for the release channel (tests / mirrors); defaults to the repo. */
 function repoSlug(): string {
   const configured = process.env.DSH_TRADING_UPDATE_REPO
@@ -108,6 +130,17 @@ export function createUpdaterRouteHandler(
       }
       if (req.method === 'POST' && sub === '/apply') {
         sendJson(res, 200, await service.apply())
+        return
+      }
+      if (req.method === 'POST' && sub === '/settings') {
+        const body = await readJsonBody(req)
+        const autoInstall = typeof body === 'object' && body !== null
+          ? (body as { autoInstall?: unknown }).autoInstall
+          : undefined
+        if (typeof autoInstall !== 'boolean') {
+          throw new UpdaterError('UPDATER_INVALID_SETTINGS', 'autoInstall must be a boolean')
+        }
+        sendJson(res, 200, service.setAutoInstall(autoInstall))
         return
       }
       sendJson(res, 404, { ok: false, code: 'UPDATER_ROUTE_NOT_FOUND', message: 'unknown updater route: ' + sub })

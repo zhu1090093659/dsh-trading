@@ -47,6 +47,15 @@ export async function requestUpdaterApply(): Promise<UpdaterSnapshot> {
   })
 }
 
+/** Persist updater settings (such as autoInstall) and return the fresh snapshot. */
+export async function requestUpdaterSettings(settings: { autoInstall: boolean }): Promise<UpdaterSnapshot> {
+  return updaterJson<UpdaterSnapshot>('/dshtrading/api/updater/settings', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify(settings),
+  })
+}
+
 /** Electron shell bridge exposed by the desktop preload (absent in browsers). */
 interface DesktopBridge {
   relaunch?: () => void

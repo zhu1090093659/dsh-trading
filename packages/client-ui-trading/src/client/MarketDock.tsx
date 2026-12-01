@@ -13,7 +13,7 @@ import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-cli
 import { MarketSidebar } from './MarketSidebar.tsx'
 import type { FoldStore } from './fold-store.ts'
 import { IconFoldPanel, IconQuotes, IconSettings, IconUpdate, IconWatchlist } from './icons.tsx'
-import { fetchUpdateBadge } from './api.ts'
+import { fetchUpdateBadge, type UpdateBadgeState, type UpdateBadgeStatus } from './api.ts'
 import type { Observable, SelectionState, WatchlistGroupOpResult, WatchlistGroupsState, Watchlists } from './store.ts'
 import type { Instrument, MarketId } from './types.ts'
 import css from './market-dock.module.css'
@@ -54,11 +54,9 @@ export function MarketDock(props: MarketDockProps) {
   const openUpdater = (): void => {
     window.dispatchEvent(new CustomEvent('dshtrading-updater-open'))
   }
-  // 更新可用性（自动更新插件）：挂载 + 30 分钟轮询 host 快照；更新对话框
-  // 里的即时动作经 window 自定义事件 'dshtrading-update-available'
-  // （detail: { available: boolean }）同步翻转。桥缺席（老部署/404）→
-  // fetchUpdateBadge 返回 null，入口永不显示「有新版」。
-  const [updateAvailable, setUpdateAvailable] = useState(false)
+  // 更新状态（自动更新插件）：支持空闲 / 待手动更新 / 后台更新中 / 已安装就绪待重启四态。
+  // 桥缺席（老部署/404）→ fetchUpdateBadge 返回 null，入口保持空闲，绝不误报。
+  const [updateBadge, setUpdateBadge] = useState<UpdateBadgeState>({ status: 'idle', available: false })
 
   useEffect(() => {
     document.body.dataset.dshtradingMarketFolded = folded ? 'on' : 'off'
@@ -67,23 +65,53 @@ export function MarketDock(props: MarketDockProps) {
 
   useEffect(() => {
     let disposed = false
+    let lastReadAt = 0
     const read = async (): Promise<void> => {
+      lastReadAt = Date.now()
       const badge = await fetchUpdateBadge()
-      if (!disposed && badge !== null) setUpdateAvailable(badge.available)
+      if (!disposed && badge !== null) setUpdateBadge(badge)
     }
     void read()
-    const timer = setInterval(() => { void read() }, 30 * 60 * 1000)
-    const onUpdateEvent = (event: Event): void => {
-      const detail = (event as CustomEvent<{ available?: boolean }>).detail
-      if (detail !== undefined && typeof detail.available === 'boolean') setUpdateAvailable(detail.available)
+    // 宿主 start() 默认启动 15s 后做首轮自动检查，25s 处补查一次以接住首轮结果或启动中更新。
+    const initialFollowup = setTimeout(() => { void read() }, 25_000)
+    const onVisibility = (): void => {
+      if (document.visibilityState === 'visible' && Date.now() - lastReadAt >= 30_000) {
+        void read()
+      }
     }
+    const onUpdateEvent = (event: Event): void => {
+      const detail = (event as CustomEvent<{ available?: boolean; status?: UpdateBadgeStatus; version?: string }>).detail
+      if (detail === undefined) return
+      const nextStatus: UpdateBadgeStatus = detail.status ?? (detail.available === true ? 'available' : 'idle')
+      const available = detail.available ?? (nextStatus === 'available' || nextStatus === 'ready')
+      setUpdateBadge({
+        status: nextStatus,
+        available,
+        ...(detail.version === undefined ? {} : { version: detail.version }),
+      })
+    }
+    document.addEventListener('visibilitychange', onVisibility)
     window.addEventListener('dshtrading-update-available', onUpdateEvent)
     return () => {
       disposed = true
-      clearInterval(timer)
+      clearTimeout(initialFollowup)
+      document.removeEventListener('visibilitychange', onVisibility)
       window.removeEventListener('dshtrading-update-available', onUpdateEvent)
     }
   }, [])
+
+  useEffect(() => {
+    let disposed = false
+    const intervalMs = updateBadge.status === 'updating' ? 2_000 : 5 * 60 * 1000
+    const timer = setInterval(async () => {
+      const badge = await fetchUpdateBadge()
+      if (!disposed && badge !== null) setUpdateBadge(badge)
+    }, intervalMs)
+    return () => {
+      disposed = true
+      clearInterval(timer)
+    }
+  }, [updateBadge.status])
 
   // 工具详情列（rtl 后落在左侧轨道，frame 第 3 个子元素）打开时避让。
   useEffect(() => {
@@ -124,6 +152,20 @@ export function MarketDock(props: MarketDockProps) {
     }
   }, [])
 
+  const desktopApi = typeof window !== 'undefined' && 'desktop' in window
+    ? (window as { desktop?: { relaunch?: () => void } }).desktop
+    : undefined
+  const relaunchFn = typeof desktopApi?.relaunch === 'function'
+    ? () => { desktopApi.relaunch?.() }
+    : undefined
+  const railUpdateTitle = updateBadge.status === 'ready'
+    ? t('entry.updateReadyTitle')
+    : updateBadge.status === 'updating'
+      ? t('entry.updating')
+      : updateBadge.status === 'available'
+        ? t('entry.updateAvailable')
+        : t('entry.update')
+
   return (
     <div
       className={css.dock}
@@ -163,16 +205,18 @@ export function MarketDock(props: MarketDockProps) {
             <IconQuotes size={16} />
           </button>
           {/* 底部动作沉底（3.0）：软件更新 + 设置，与展开态底栏同序同位。
-              折叠态无文案空间，更新可用性退回红点。 */}
+              折叠态无文案空间，状态点随空闲 / 待确认 / 更新中 / 就绪待重启着色。 */}
           <button
             type="button"
             className={css.railButton + ' ' + css.railUpdate}
             aria-label={t('entry.update')}
-            title={updateAvailable ? t('entry.updateAvailable') : t('entry.update')}
+            title={railUpdateTitle}
             onClick={openUpdater}
           >
             <IconUpdate size={16} />
-            {updateAvailable && <span className={css.badgeDot} aria-hidden="true" />}
+            {updateBadge.status !== 'idle' && (
+              <span className={css.badgeDot} data-status={updateBadge.status} aria-hidden="true" />
+            )}
           </button>
           <button
             type="button"
@@ -188,8 +232,10 @@ export function MarketDock(props: MarketDockProps) {
         <MarketSidebar
           {...(props as unknown as import('./MarketSidebar.tsx').MarketSidebarProps)}
           onFold={toggleFold}
-          updateAvailable={updateAvailable}
+          updateAvailable={updateBadge.available}
+          updateBadge={updateBadge}
           onOpenUpdater={openUpdater}
+          {...(relaunchFn === undefined ? {} : { onRestartToUpdate: relaunchFn })}
         />
       )}
     </div>

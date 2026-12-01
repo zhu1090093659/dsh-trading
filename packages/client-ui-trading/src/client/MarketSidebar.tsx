@@ -9,7 +9,7 @@
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { InjectFace, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import { fetchKlines, fetchMarkets, fetchSymbols, fetchTickers, subscribeTradingEvents } from './api.ts'
+import { fetchKlines, fetchMarkets, fetchSymbols, fetchTickers, subscribeTradingEvents, type UpdateBadgeState } from './api.ts'
 import { searchAllMarkets, searchSymbols, setDynamicCatalog, updateDynamicCatalog } from './symbol-catalog.ts'
 import type { MarketLocaleKey } from './contract.ts'
 import type { Observable, SelectionState, WatchlistGroupOpResult, WatchlistGroupsState, WatchlistSortMode, WatchlistSortPrefs, WatchlistSortZone, Watchlists } from './store.ts'
@@ -68,7 +68,13 @@ export interface MarketSidebarInjected {
 export type MarketSidebarProps =
   PropsLocale<'dshtrading.market'>
   & InjectFace<MarketSidebarInjected>
-  & { onFold?: () => void; updateAvailable?: boolean; onOpenUpdater?: () => void }
+  & {
+    onFold?: () => void
+    updateAvailable?: boolean
+    updateBadge?: UpdateBadgeState
+    onOpenUpdater?: () => void
+    onRestartToUpdate?: (() => void) | undefined
+  }
 
 /** 日 K 降级序列的复用窗口：分钟内不重复打必失败的分钟线，TTL 过后重试。 */
 const SERIES_TTL_MS = 10 * 60 * 1000
@@ -136,8 +142,11 @@ interface RowGroupMenu {
 
 export function MarketSidebar({
   t, useSelection, useWatchlists, useGroups, useSortPrefs, addInstrument, removeInstrument, selectInstrument, onFold, openSettings,
-  createGroup, renameGroup, deleteGroup, assignGroupMember, setActiveGroup, cycleSort, setPinned, updateAvailable, onOpenUpdater,
+  createGroup, renameGroup, deleteGroup, assignGroupMember, setActiveGroup, cycleSort, setPinned,
+  updateAvailable, updateBadge, onOpenUpdater, onRestartToUpdate,
 }: MarketSidebarProps) {
+  const effectiveBadge: UpdateBadgeState = updateBadge
+    ?? (updateAvailable === true ? { status: 'available', available: true } : { status: 'idle', available: false })
   const selection = useSelection(value => value.instrument)
   const watchlists = useWatchlists(value => value)
   const groupState = useGroups(value => value)
@@ -869,19 +878,61 @@ export function MarketSidebar({
         />
       )}
 
-      {/* 底部动作栏（3.0 自右缘竖条迁入）：软件更新 + 设置并排沉底。
-          更新入口自身承载「有新版」文案（可用时红字高亮），不再挂设置按钮红点。 */}
+      {/* 后台自动安装完成后贴底提示条：左击看说明，右击「重启」一键生效。 */}
+      {effectiveBadge.status === 'ready' && (
+        <div className={css.updateReadyBar}>
+          <button
+            type="button"
+            className={css.updateReadyInfo}
+            title={t('entry.updateReadyTitle')}
+            onClick={() => { onOpenUpdater?.() }}
+          >
+            <IconUpdate size={14} />
+            <span className={css.updateReadyText}>
+              {effectiveBadge.version !== undefined
+                ? t('entry.updateReady', { version: effectiveBadge.version })
+                : t('entry.updateReadyGeneric')}
+            </span>
+          </button>
+          {onRestartToUpdate !== undefined && (
+            <button
+              type="button"
+              className={css.updateReadyBtn}
+              onClick={() => { onRestartToUpdate() }}
+            >
+              {t('entry.restartNow')}
+            </button>
+          )}
+        </div>
+      )}
+
+      {/* 底部动作栏（3.0 自右缘竖条迁入）：软件更新 + 设置并排沉底。 */}
       <div className={css.footBar}>
         <button
           type="button"
           className={css.footBtn + ' ' + css.updateBtn}
-          data-available={updateAvailable === true ? 'true' : undefined}
+          data-available={effectiveBadge.status === 'available' ? 'true' : undefined}
+          data-status={effectiveBadge.status}
           aria-label={t('entry.update')}
-          title={updateAvailable === true ? t('entry.updateAvailable') : t('entry.update')}
+          title={
+            effectiveBadge.status === 'updating'
+              ? t('entry.updating')
+              : effectiveBadge.status === 'available'
+                ? t('entry.updateAvailable')
+                : effectiveBadge.status === 'ready'
+                  ? t('entry.updateReadyTitle')
+                  : t('entry.update')
+          }
           onClick={() => { onOpenUpdater?.() }}
         >
           <IconUpdate size={15} />
-          <span>{updateAvailable === true ? t('entry.updateAvailable') : t('entry.update')}</span>
+          <span>
+            {effectiveBadge.status === 'updating'
+              ? t('entry.updating')
+              : effectiveBadge.status === 'available'
+                ? t('entry.updateAvailable')
+                : t('entry.update')}
+          </span>
         </button>
         <button
           type="button"

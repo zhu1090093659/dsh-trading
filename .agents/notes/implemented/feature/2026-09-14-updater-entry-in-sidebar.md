@@ -8,10 +8,10 @@ Status: implemented
 
 ## Decision
 
-1. **入口落位**：client-ui-trading 的 MarketDock 底栏（展开态 = MarketSidebar.footBar，折叠态 = 44px 竖条底部）改为两个并排按钮：软件更新 + 设置。更新可用（updateAvailable，沿用 host /dshtrading/api/updater/state 的挂载 + 30 分钟轮询）时更新按钮文案切换为「有新版」并红字高亮；折叠态无文案空间，回退为按钮上的装饰红点（本轮同时给竖条按钮补 position: relative，此前红点实际相对 fixed 的 dock 定位）。
-2. **对话框承载**：client-ui-updater 不再注册 settings.section，改注册宿主 shell.overlay 浮层条目 dshtrading-updater-dialog（order 90）。原 UpdaterSection 拆为 UpdaterPanel（纯内容，保留 30s / 运行中 1.2s 轮询与 update-available 事件同步）+ UpdaterDialog（遮罩、面板、Escape 与遮罩点击关闭，pointer-events: auto 重新接管浮层指针事件）。
-3. **跨插件对接**：沿用既有 DOM 自定义事件契约（不 import 彼此模块）——左栏更新按钮 dispatch dshtrading-updater-open（UPDATER_OPEN_EVENT），对话框监听并打开；dshtrading-update-available（UPDATE_AVAILABLE_EVENT）继续由面板在快照变化时同步可用性。设置面板里不再有更新页。
-4. **i18n**：dshtrading.market 新增 entry.update / entry.updateAvailable，dshtrading.updater 新增 close；zh/en 同步，contract.ts union 同步，dsh-i18n 中心包经静态 import 自动跟随。
+1. **入口落位与四态演化（2026-12-01 扩展）**：client-ui-trading 的 MarketDock 底栏（展开态 = MarketSidebar.footBar，折叠态 = 44px 竖条底部）并排承载「软件更新」与「设置」。`fetchUpdateBadge` 解析 `/dshtrading/api/updater/state` 为四态（`idle | available | updating | ready`）：后台自动下载安装进行中底栏入口提示「更新中…」，需要手动确认或跨宿主升级时显示红字「有新版」，自动安装完成后在 `footBar` 上方贴底渲染就绪动作条 `.updateReadyBar`（左侧「新版本 X.Y.Z 已就绪」点击打开更新说明对话框，右侧「重启」按钮在存在 `desktop.relaunch` 时一键重启生效）；折叠竖条态沿用位置点 `.badgeDot` 按 `data-status` 着色（更新中主蓝、待操作红、已就绪绿）。
+2. **对话框承载**：client-ui-updater 不再注册 settings.section，改注册宿主 shell.overlay 浮层条目 dshtrading-updater-dialog（order 90）。原 UpdaterSection 拆为 UpdaterPanel（纯内容，保留 30s / 运行中 1.2s 轮询与 update-available 事件同步，并新增自动下载安装开关与就绪说明展示）+ UpdaterDialog（遮罩、面板、Escape 与遮罩点击关闭，pointer-events: auto 重新接管浮层指针事件）。
+3. **跨插件对接**：沿用既有 DOM 自定义事件契约（不 import 彼此模块）——左栏更新按钮 dispatch dshtrading-updater-open（UPDATER_OPEN_EVENT），对话框监听并打开；dshtrading-update-available（UPDATE_AVAILABLE_EVENT）携带 `{ available, status, version }` 由面板在快照变化时同步四态。MarketDock 在挂载首查之外增加启动后 25s 补查、更新中 2s 高频、空闲 5min 轮询与可见性恢复刷新。设置面板里不再有更新页。
+4. **i18n**：dshtrading.market 含 `entry.update` / `entry.updateAvailable` / `entry.updating` / `entry.updateReady` / `entry.updateReadyGeneric` / `entry.restartNow` / `entry.updateReadyTitle`，dshtrading.updater 含 `autoInstallLabel` / `readyTitle` / `close`；zh/en 同步，contract.ts union 同步，dsh-i18n 中心包经静态 import 自动跟随。
 
 ## Alternatives considered
 

@@ -7,9 +7,15 @@
  */
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
-import type { UpdaterSnapshot } from '../updater-service.ts'
-import { desktopBridge, fetchUpdaterState, requestUpdaterApply, requestUpdaterCheck } from './api.ts'
-import { UPDATE_AVAILABLE_EVENT } from './contract.ts'
+import type { UpdaterChangelogEntry, UpdaterLatest, UpdaterSnapshot } from '../updater-service.ts'
+import {
+  desktopBridge,
+  fetchUpdaterState,
+  requestUpdaterApply,
+  requestUpdaterCheck,
+  requestUpdaterSettings,
+} from './api.ts'
+import { UPDATE_AVAILABLE_EVENT, type UpdateBadgeStatus, type UpdaterLocaleKey } from './contract.ts'
 import { ReleaseNotesView } from './ReleaseNotesView.tsx'
 import css from './updater-panel.module.css'
 
@@ -27,13 +33,56 @@ function formatDay(iso: string | undefined): string {
   return parsed.toISOString().slice(0, 10)
 }
 
+function renderReleaseNotesSection(
+  latest: UpdaterLatest,
+  changelogEntries: readonly UpdaterChangelogEntry[],
+  t: (key: UpdaterLocaleKey, params?: Record<string, unknown>) => string,
+  showEmptyFallback: boolean,
+) {
+  if (changelogEntries.length > 1) {
+    return (
+      <>
+        <span className={css.notesTitle}>{t('notesTitle')}</span>
+        <div className={css.notesBox}>
+          {changelogEntries.map((entry) => {
+            const entryDay = formatDay(entry.publishedAt)
+            return (
+              <section key={entry.tagName} className={css.notesVersionGroup}>
+                <div className={css.notesVersionHead}>
+                  <span className={css.notesVersionTag}>{entry.tagName}</span>
+                  {entryDay !== '' && <span className={css.notesVersionDate}>{entryDay}</span>}
+                </div>
+                <ReleaseNotesView markdown={entry.notes} />
+              </section>
+            )
+          })}
+        </div>
+      </>
+    )
+  }
+  if (latest.notes.trim() !== '') {
+    return (
+      <>
+        <span className={css.notesTitle}>{t('notesTitle')}</span>
+        <div className={css.notesBox}>
+          <ReleaseNotesView markdown={latest.notes} />
+        </div>
+      </>
+    )
+  }
+  return showEmptyFallback ? <p className={css.notesEmpty}>{t('notesEmpty')}</p> : null
+}
+
 export function UpdaterPanel({ t }: UpdaterPanelProps) {
   const [state, setState] = useState<UpdaterSnapshot | undefined>(undefined)
   const [actionError, setActionError] = useState<string | undefined>(undefined)
   const [checkBusy, setCheckBusy] = useState(false)
+  const [settingsBusy, setSettingsBusy] = useState(false)
   const applyBusyRef = useRef(false)
 
   const running = state?.apply.phase === 'running'
+  const readyVersion = state?.pendingVersion ?? (state?.apply.phase === 'done' ? state.apply.targetVersion : undefined)
+  const restartRequired = state?.restartRequired === true || state?.apply.phase === 'done'
 
   const refresh = useCallback(async () => {
     try {
@@ -50,15 +99,23 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
     return () => { clearInterval(interval) }
   }, [refresh, running])
 
-  // Sidebar badge sync: mirror availability onto the window event the trading
-  // shell sidebar listens to (see UPDATE_AVAILABLE_EVENT in contract.ts).
+  // Sidebar badge sync: mirror full lifecycle status onto the window event
+  // the trading shell sidebar listens to (see UPDATE_AVAILABLE_EVENT in contract.ts).
   useEffect(() => {
     if (state === undefined) return
-    const available = state.check.available === true && state.apply.phase !== 'done'
+    const badgeStatus: UpdateBadgeStatus = restartRequired
+      ? 'ready'
+      : running
+        ? 'updating'
+        : state.check.available === true
+          ? 'available'
+          : 'idle'
+    const available = badgeStatus === 'available' || badgeStatus === 'ready'
+    const version = readyVersion ?? state.apply.targetVersion ?? state.check.latest?.version
     window.dispatchEvent(new CustomEvent(UPDATE_AVAILABLE_EVENT, {
-      detail: { available, version: state.check.latest?.version },
+      detail: { available, status: badgeStatus, version },
     }))
-  }, [state])
+  }, [state, running, restartRequired, readyVersion])
 
   const handleCheck = async (): Promise<void> => {
     setCheckBusy(true)
@@ -87,6 +144,18 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
     }
   }
 
+  const handleToggleAutoInstall = async (next: boolean): Promise<void> => {
+    setSettingsBusy(true)
+    setActionError(undefined)
+    try {
+      setState(await requestUpdaterSettings({ autoInstall: next }))
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setSettingsBusy(false)
+    }
+  }
+
   const handleRestart = (): void => {
     desktopBridge()?.relaunch?.()
   }
@@ -98,8 +167,9 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
   const latest = check?.latest
   const releasesUrl = latest?.url ?? 'https://github.com/zhu1090093659/dsh-trading/releases'
   const publishedDay = formatDay(latest?.publishedAt)
-  const hasUpdate = check?.available === true && apply?.phase !== 'done'
+  const hasUpdate = check?.available === true && !restartRequired
   const changelogEntries = latest?.changelog ?? []
+  const autoInstall = state?.settings.autoInstall ?? true
 
   return (
     <div className={css.root}>
@@ -124,13 +194,25 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
 
       {environment?.supported === true && (
         <>
+          <label className={css.settingRow}>
+            <span className={css.settingLabel}>{t('autoInstallLabel')}</span>
+            <input
+              type="checkbox"
+              role="switch"
+              className={css.switchInput}
+              checked={autoInstall}
+              disabled={settingsBusy}
+              onChange={(event) => { void handleToggleAutoInstall(event.target.checked) }}
+            />
+          </label>
+
           <div className={css.statusRow}>
             {check?.status === 'error' && (
               <span className={`${css.statusText} ${css.statusTextError}`}>
                 {t('checkError', { message: check.error ?? '' })}
               </span>
             )}
-            {check?.status === 'ok' && !hasUpdate && apply?.phase !== 'done' && (
+            {check?.status === 'ok' && !hasUpdate && !restartRequired && !running && (
               <span className={`${css.statusText} ${css.statusTextOk}`}>{t('upToDate')}</span>
             )}
             {check?.at !== undefined && (
@@ -160,34 +242,37 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
           </div>
 
           {running && (
-            <div className={css.progressWrap}>
-              <span className={css.progressLabel}>
-                <span>
-                  {progress?.step === 'download'
-                    ? t('phase.download')
-                    : progress?.step === 'verify'
-                      ? t('phase.verify')
-                      : progress?.step === 'install'
-                        ? t('phase.install')
-                        : t('phase.prepare')}
+            <>
+              <div className={css.progressWrap}>
+                <span className={css.progressLabel}>
+                  <span>
+                    {progress?.step === 'download'
+                      ? t('phase.download')
+                      : progress?.step === 'verify'
+                        ? t('phase.verify')
+                        : progress?.step === 'install'
+                          ? t('phase.install')
+                          : t('phase.prepare')}
+                  </span>
+                  {progress?.percent !== undefined && (
+                    <span>{t('progress', { percent: progress.percent })}</span>
+                  )}
                 </span>
-                {progress?.percent !== undefined && (
-                  <span>{t('progress', { percent: progress.percent })}</span>
-                )}
-              </span>
-              <div
-                className={css.progressTrack}
-                role="progressbar"
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-valuenow={progress?.percent ?? undefined}
-              >
                 <div
-                  className={`${css.progressFill} ${progress?.percent === undefined ? css.progressIndeterminate : ''}`}
-                  style={progress?.percent === undefined ? undefined : { transform: `scaleX(${Math.max(0, Math.min(100, progress.percent)) / 100})` }}
-                />
+                  className={css.progressTrack}
+                  role="progressbar"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={progress?.percent ?? undefined}
+                >
+                  <div
+                    className={`${css.progressFill} ${progress?.percent === undefined ? css.progressIndeterminate : ''}`}
+                    style={progress?.percent === undefined ? undefined : { transform: `scaleX(${Math.max(0, Math.min(100, progress.percent)) / 100})` }}
+                  />
+                </div>
               </div>
-            </div>
+              {latest !== undefined && renderReleaseNotesSection(latest, changelogEntries, t, false)}
+            </>
           )}
 
           {hasUpdate && latest !== undefined && !running && (
@@ -196,34 +281,7 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
               {publishedDay !== '' && (
                 <p className={css.availableMeta}>{t('publishedAt', { date: publishedDay })}</p>
               )}
-              {changelogEntries.length > 1 ? (
-                <>
-                  <span className={css.notesTitle}>{t('notesTitle')}</span>
-                  <div className={css.notesBox}>
-                    {changelogEntries.map((entry) => {
-                      const entryDay = formatDay(entry.publishedAt)
-                      return (
-                        <section key={entry.tagName} className={css.notesVersionGroup}>
-                          <div className={css.notesVersionHead}>
-                            <span className={css.notesVersionTag}>{entry.tagName}</span>
-                            {entryDay !== '' && <span className={css.notesVersionDate}>{entryDay}</span>}
-                          </div>
-                          <ReleaseNotesView markdown={entry.notes} />
-                        </section>
-                      )
-                    })}
-                  </div>
-                </>
-              ) : latest.notes.trim() !== '' ? (
-                <>
-                  <span className={css.notesTitle}>{t('notesTitle')}</span>
-                  <div className={css.notesBox}>
-                    <ReleaseNotesView markdown={latest.notes} />
-                  </div>
-                </>
-              ) : (
-                <p className={css.notesEmpty}>{t('notesEmpty')}</p>
-              )}
+              {renderReleaseNotesSection(latest, changelogEntries, t, true)}
               <div className={css.actions}>
                 {latest.payloadAvailable && (
                   <button
@@ -248,7 +306,7 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
             </div>
           )}
 
-          {check?.status === 'ok' && !hasUpdate && apply?.phase !== 'done' && latest !== undefined && latest.notes.trim() !== '' && (
+          {check?.status === 'ok' && !hasUpdate && !restartRequired && !running && latest !== undefined && latest.notes.trim() !== '' && (
             <div className={css.currentNotesCard}>
               <div className={css.currentNotesHead}>
                 <span className={css.notesTitle}>{t('currentNotesTitle', { version: latest.version })}</span>
@@ -262,10 +320,11 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
             </div>
           )}
 
-          {apply?.phase === 'done' && apply.targetVersion !== undefined && (
+          {restartRequired && readyVersion !== undefined && !running && (
             <div className={css.doneCard}>
-              <p className={css.doneTitle}>{t('done', { version: apply.targetVersion })}</p>
+              <p className={css.doneTitle}>{t('readyTitle', { version: readyVersion })}</p>
               <p className={css.doneMeta}>{t('restartHint')}</p>
+              {latest !== undefined && renderReleaseNotesSection(latest, changelogEntries, t, false)}
               <div className={css.actions}>
                 {desktopBridge()?.relaunch !== undefined && (
                   <button type="button" className={css.primaryButton} onClick={handleRestart}>

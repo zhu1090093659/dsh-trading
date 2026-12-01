@@ -112,9 +112,16 @@ export interface UpdaterSnapshot {
     profileRoot: string | undefined
     supported: boolean
   }
+  settings: {
+    autoInstall: boolean
+  }
   check: UpdaterCheckState
   apply: UpdaterApplyState
   progress: UpdaterProgress | undefined
+  /** True once a newer plugin family is already installed on disk awaiting restart. */
+  restartRequired: boolean
+  /** Installed target version waiting for app restart, if any. */
+  pendingVersion: string | undefined
 }
 
 /** Persisted mirror (state.json) — apply runtime state never survives restarts. */
@@ -127,6 +134,8 @@ interface PersistedState {
    * has to survive a relaunch — otherwise every app start probes once more.
    */
   rateLimitedUntil?: number
+  /** User preference: auto-download & install compatible updates after check. */
+  autoInstall?: boolean
 }
 
 export interface UpdaterServiceOptions {
@@ -145,6 +154,8 @@ export interface UpdaterServiceOptions {
   initialDelayMs?: number
   /** Freshness window for non-forced checks (default 30min). */
   checkTtlMs?: number
+  /** Automatically download & install compatible updates when detected (default true). */
+  autoInstall?: boolean
   logger?: (line: string) => void
 }
 
@@ -232,6 +243,9 @@ export class UpdaterService {
   private checkState: UpdaterCheckState
   /** Epoch ms before which a non-forced check must not ask GitHub again. */
   private rateLimitedUntil = 0
+  private autoInstall: boolean
+  /** Guards against auto-retrying a failing target release on periodic checks. */
+  private autoApplyAttemptedVersion: string | undefined = undefined
   private applyState: UpdaterApplyState = applyIdle()
   private progress: UpdaterProgress | undefined = undefined
   private timers: Array<ReturnType<typeof setTimeout>> = []
@@ -247,7 +261,9 @@ export class UpdaterService {
     this.initialDelayMs = options.initialDelayMs ?? INITIAL_DELAY_MS_DEFAULT
     this.checkTtlMs = options.checkTtlMs ?? CHECK_TTL_MS_DEFAULT
     this.log = options.logger ?? ((line) => { console.log('[dshtrading-updater]', line) })
-    this.checkState = this.loadPersistedCheck()
+    const persisted = this.loadPersistedState()
+    this.autoInstall = persisted.autoInstall ?? options.autoInstall ?? true
+    this.checkState = persisted.lastCheck
   }
 
   // ── lifecycle ───────────────────────────────────────────────────────────
@@ -265,6 +281,17 @@ export class UpdaterService {
     }
   }
 
+  /** Persist auto-install preference and trigger install immediately when enabled. */
+  setAutoInstall(enabled: boolean): UpdaterSnapshot {
+    this.autoInstall = enabled
+    this.persistCheck()
+    if (enabled) {
+      this.autoApplyAttemptedVersion = undefined
+      this.maybeAutoApply()
+    }
+    return this.snapshot()
+  }
+
   /**
    * 启动对账：state.json 里的 available 是上次检查那一刻的结论，装着的版本一变就不再
    * 成立（增量更新、手动换包、完整安装包 reseed 都会）。不写回去，state.json 与右缘
@@ -278,9 +305,13 @@ export class UpdaterService {
       next = { ...next, notes: sanitizedNotes }
     }
     if (latest.changelog !== undefined) {
-      const currentVersion = this.installedFamilyVersion()
+      // Retain changelog entries newer than the running host version while a restart is pending
+      // so the ready-to-restart view keeps showing what was just installed.
+      const baseline = this.pendingRestartVersion() !== undefined
+        ? this.env.familyVersion
+        : this.installedFamilyVersion()
       const filteredChangelog = latest.changelog
-        .filter((entry) => isNewerVersion(entry.version, currentVersion))
+        .filter((entry) => isNewerVersion(entry.version, baseline))
         .map((entry) => {
           const clean = extractReleaseNotes(entry.notes)
           return clean === entry.notes ? entry : { ...entry, notes: clean }
@@ -333,7 +364,10 @@ export class UpdaterService {
    * and double as the periodic tick; force=true bypasses the cache (UI button).
    */
   async check(force: boolean): Promise<UpdaterSnapshot> {
-    if (!force && this.checkFresh()) return this.snapshot()
+    if (!force && this.checkFresh()) {
+      this.maybeAutoApply()
+      return this.snapshot()
+    }
     if (this.checkInFlight) return this.snapshot()
     this.checkInFlight = true
     try {
@@ -358,6 +392,7 @@ export class UpdaterService {
         latest,
       }
       this.persistCheck()
+      this.maybeAutoApply()
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
       // Over budget is a budget outcome, not a broken channel: record when GitHub
@@ -457,6 +492,49 @@ export class UpdaterService {
 
   // ── apply ───────────────────────────────────────────────────────────────
 
+  /** Kick off automatic incremental apply when autoInstall is enabled and target is compatible. */
+  private maybeAutoApply(): void {
+    if (this.disposed || !this.autoInstall) return
+    if (!this.env.supported || this.env.profileRoot === undefined || this.env.packagesRoot === undefined) return
+    if (this.applyInFlight || this.applyState.phase === 'running') return
+    if (this.checkState.status !== 'ok') return
+    const latest = this.reconcileLatest(this.checkState.latest)
+    if (latest === undefined || !this.availabilityOf(latest)) return
+    if (latest.hostUpgradeRequired === true || latest.payloadAvailable !== true) return
+    if (this.autoApplyAttemptedVersion === latest.version) return
+    this.log(`auto-update starting for ${latest.tagName}`)
+    this.beginApply(latest)
+  }
+
+  private beginApply(target: UpdaterLatest): void {
+    this.applyInFlight = true
+    this.autoApplyAttemptedVersion = target.version
+    this.applyState = {
+      phase: 'running',
+      step: 'prepare',
+      startedAt: new Date(this.now()).toISOString(),
+      finishedAt: undefined,
+      targetVersion: target.version,
+      updated: [],
+      skippedCount: 0,
+      error: undefined,
+    }
+    this.progress = undefined
+    // Fire-and-forget: the route answers immediately, the UI polls state.
+    void this.runApply(target)
+      .catch((error) => {
+        const message = error instanceof UpdaterError
+          ? `${error.code}: ${error.message}`
+          : (error instanceof Error ? error.message : String(error))
+        this.log('apply failed: ' + message)
+        this.applyState = { ...this.applyState, phase: 'error', step: undefined, finishedAt: new Date(this.now()).toISOString(), error: message }
+      })
+      .finally(() => {
+        this.applyInFlight = false
+        this.progress = undefined
+      })
+  }
+
   /**
    * Kick off the incremental apply pipeline. Returns immediately with the
    * running snapshot; the UI polls state. Single-flight: a second call while
@@ -485,32 +563,7 @@ export class UpdaterService {
     if (latest.payloadAvailable !== true) {
       throw new UpdaterError('UPDATER_PAYLOAD_UNAVAILABLE', 'this release does not carry the incremental payload')
     }
-    this.applyInFlight = true
-    const target = latest
-    this.applyState = {
-      phase: 'running',
-      step: 'prepare',
-      startedAt: new Date(this.now()).toISOString(),
-      finishedAt: undefined,
-      targetVersion: target.version,
-      updated: [],
-      skippedCount: 0,
-      error: undefined,
-    }
-    this.progress = undefined
-    // Fire-and-forget: the route answers immediately, the UI polls state.
-    void this.runApply(target)
-      .catch((error) => {
-        const message = error instanceof UpdaterError
-          ? `${error.code}: ${error.message}`
-          : (error instanceof Error ? error.message : String(error))
-        this.log('apply failed: ' + message)
-        this.applyState = { ...this.applyState, phase: 'error', step: undefined, finishedAt: new Date(this.now()).toISOString(), error: message }
-      })
-      .finally(() => {
-        this.applyInFlight = false
-        this.progress = undefined
-      })
+    this.beginApply(latest)
     return this.snapshot()
   }
 
@@ -628,6 +681,7 @@ export class UpdaterService {
       skippedCount,
       error: undefined,
     }
+    this.reconcilePersistedAvailability()
     this.log(`update applied: ${updated.length} package(s) -> ${target.version} (restart to activate)`)
   }
 
@@ -784,8 +838,21 @@ export class UpdaterService {
 
   // ── state I/O ───────────────────────────────────────────────────────────
 
+  private pendingRestartVersion(): string | undefined {
+    if (
+      this.applyState.phase === 'done'
+      && this.applyState.targetVersion !== undefined
+      && isNewerVersion(this.applyState.targetVersion, this.env.familyVersion)
+    ) {
+      return this.applyState.targetVersion
+    }
+    const onDisk = this.installedFamilyVersion()
+    return isNewerVersion(onDisk, this.env.familyVersion) ? onDisk : undefined
+  }
+
   snapshot(): UpdaterSnapshot {
     const latest = this.reconcileLatest(this.checkState.latest)
+    const pendingVersion = this.pendingRestartVersion()
     return {
       environment: {
         familyVersion: this.env.familyVersion,
@@ -794,6 +861,9 @@ export class UpdaterService {
         profileRoot: this.env.profileRoot,
         supported: this.env.supported,
       },
+      settings: {
+        autoInstall: this.autoInstall,
+      },
       // available 是**推导值**，不是上一次检查的结论：它只回答「发布版比磁盘上装着的
       // 家族版本新吗」。env.familyVersion 是宿主启动那一刻的快照，增量更新（或任何
       // 原地换包）之后已经过期——照抄持久化的 true，面板就会一直挂着「发现新版本」，
@@ -801,6 +871,8 @@ export class UpdaterService {
       check: { ...this.checkState, latest, available: this.availabilityOf(latest) },
       apply: this.applyState,
       progress: this.applyState.phase === 'running' ? this.progress : undefined,
+      restartRequired: pendingVersion !== undefined,
+      pendingVersion,
     }
   }
 
@@ -809,29 +881,40 @@ export class UpdaterService {
     return { dir: path.dirname(file), file }
   }
 
-  private loadPersistedCheck(): UpdaterCheckState {
+  private loadPersistedState(): { lastCheck: UpdaterCheckState; autoInstall: boolean | undefined } {
+    let autoInstall: boolean | undefined = undefined
     try {
       const raw = JSON.parse(fs.readFileSync(this.stateFile().file, 'utf8')) as {
         lastCheck?: UpdaterCheckState
         rateLimitedUntil?: unknown
+        autoInstall?: unknown
       }
       if (typeof raw.rateLimitedUntil === 'number' && Number.isFinite(raw.rateLimitedUntil) && raw.rateLimitedUntil > 0) {
         this.rateLimitedUntil = raw.rateLimitedUntil
       }
+      if (typeof raw.autoInstall === 'boolean') {
+        autoInstall = raw.autoInstall
+      }
       const lastCheck = raw.lastCheck
       if (lastCheck !== undefined && typeof lastCheck === 'object' && 'status' in lastCheck) {
         return {
-          at: lastCheck.at,
-          status: lastCheck.status,
-          error: lastCheck.error,
-          available: lastCheck.available === true,
-          latest: lastCheck.latest,
+          autoInstall,
+          lastCheck: {
+            at: lastCheck.at,
+            status: lastCheck.status,
+            error: lastCheck.error,
+            available: lastCheck.available === true,
+            latest: lastCheck.latest,
+          },
         }
       }
     } catch {
       // First run or unreadable state — idle.
     }
-    return { at: undefined, status: 'idle', error: undefined, available: false, latest: undefined }
+    return {
+      autoInstall,
+      lastCheck: { at: undefined, status: 'idle', error: undefined, available: false, latest: undefined },
+    }
   }
 
   private persistCheck(): void {
@@ -841,6 +924,7 @@ export class UpdaterService {
       const state: PersistedState = {
         version: 1,
         lastCheck: this.checkState,
+        autoInstall: this.autoInstall,
         ...(this.rateLimitedUntil > 0 ? { rateLimitedUntil: this.rateLimitedUntil } : {}),
       }
       // Atomic-ish write: temp file + rename (partial writes never win).

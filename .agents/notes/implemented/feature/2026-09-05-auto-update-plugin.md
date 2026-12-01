@@ -130,6 +130,18 @@ arm64+x64、win nsis/zip x64）→ GitHub Release 附全部安装包 + SHA256SUM
   3. **前端结构化渲染与 KFL 合规（`packages/client-ui-updater/src/client/{ReleaseNotesView.tsx,UpdaterPanel.tsx,updater-panel.module.css}`）**：`ReleaseNotesView` 为零依赖安全 Markdown 渲染器，支持标题、两级无序列表、段落、行内加粗（含嵌套行内代码 pill）、`code` 与 `http(s)` 外链，全程不使用 `dangerouslySetInnerHTML`。`UpdaterPanel` 在发现新版本时按多版本分段或单版本展示清晰说明（空正文降级提示前往发布页），在已是最新版本且存在当前版本说明时显示「当前版本更新说明」。同步修复客户端 CSS 的全部 5 项 KFL `fail`（`--upd-on-primary`、`--upd-primary-hover`、进度条 `scaleX` + `@keyframes upd-slide` 水平位移与 `prefers-reduced-motion` 兜底）。
 - **验证**：`scripts/build-release-notes.test.mjs`（4 例，含 `v0.10.1` CHANGELOG 提取与 commit 回退）、`packages/client-ui-updater/test/notes.test.ts`（3 例）与 `updater-service.test.ts`（19 例含多版本 `changelog`、旧版无标记正文、遗留 `state.json` 清洗）、`kfl scan`（0 `fail`）以及 `harness/updater-panel-notes.harness.tsx`（4 态 CDP 渲染与截图审查：`01-01-available-light`、`02-02-available-dark`、`03-03-host-upgrade`、`04-04-uptodate-notes`）全部通过。
 
+### D11：后台静默自动下载安装与一键重启就绪（2026-12-01）
+
+- **目标与交互升级**：桌面 seeded 环境下检测通过且兼容当前宿主世代的新版时，后端自动下载、校验并安装增量更新包到 live profile，面板与左侧栏直接进入「新版本已就绪，点一下重启即可生效」态；用户无需经历「点更新 → 等下载 → 再点重启」两步打断，同时保留更新面板内的开关与手动通道（禁用自动安装或宿主跨世代需完整安装包时自动退回显式引导）。
+- **状态机与持久化契约（`packages/client-ui-updater`）**：
+  1. **开关默认值与持久化（`autoInstall`）**：`UpdaterService` 默认 `autoInstall: true`，允许持久化读取/覆盖与构造注入（`UpdaterServiceOptions.autoInstall`）；新增 `POST /dshtrading/api/updater/settings`（JSON `{ autoInstall: boolean }`，越界/非布尔回 `400 UPDATER_INVALID_SETTINGS`）与 `setAutoInstall`，写入 `state.json` 跨重启生效，关闭后立即停用后台触发，重新开启时清零失败记忆并立刻补装当前已检出的兼容新版。
+  2. **自动触发与防御边界**：`maybeAutoApply()` 在 `check(false)` / `check(true)` 命中且 `env.supported && autoInstall && !hostUpgradeRequired && payloadAvailable` 时通过共享入口 `beginApply()` 自动拉起 `runApply()`；通过 `autoApplyAttemptedVersion` 守卫防止同一失败版本在周期检查中反复重试死循环（手动 `apply()` 与后续更高版本仍可触发），且跨宿主世代门控（D9）保持一票否决（绝不下载 zip）。
+  3. **重启待激活判定与说明保留**：`snapshot()` 导出 `settings.autoInstall`、`restartRequired`（`apply.phase === 'done'` 或磁盘 `installedFamilyVersion()` 新于启动快照 `env.familyVersion`）与 `pendingVersion`；`runApply()` 完成后立即调用 `reconcilePersistedAvailability()` 把 `state.json` 的 `available` 落盘清为 `false`；`reconcileLatest()` 在待重启期改用进程启动版本 `env.familyVersion` 过滤 `changelog`，使重装就绪面板与侧栏打开对话框时依然保留刚刚安装版本的更新说明直到重启完成。
+- **双面板联动与侧栏一键重启（`UpdaterPanel` + `packages/client-ui-trading`）**：
+  1. `UpdaterPanel` 在版本卡下方提供原生无障碍 `<input role="switch">` 控制 `autoInstall`；在 `running` 态同步保留更新说明；在 `restartRequired` 态渲染绿色 `.doneCard`（「新版本 X.Y.Z 已安装就绪」、更新说明与主按钮「重启应用」）；经 `UPDATE_AVAILABLE_EVENT` 向侧栏广播完整四态（`idle | available | updating | ready`）。
+  2. `MarketDock` 将更新角标轮询升级为四态 `UpdateBadgeState`（挂载即查 + 25s 启动首轮补查 + 更新中 2s 高频 + 空闲 5min + `visibilitychange` 节流刷新）；`MarketSidebar` 在就绪态贴底渲染 `.updateReadyBar`（「新版本 X.Y.Z 已就绪」+ 一键「重启」按钮），更新中显示「更新中…」，仅需手动/跨宿主升级时保持红色「有新版」。
+- **验证**：`packages/client-ui-updater/test/{updater-service,route-handler}.test.ts` 新增 5 例 BDD 测试（默认自动安装、宿主不匹配阻断、失败防重试死循环、开关持久化与开启补装、`POST /settings` 权限与参数校验）、`packages/client-ui-trading/test/updater-badge-api.test.ts` 4 例、KFL `scan` 与双套件 CDP 10 态实渲（updater 6 态 + sidebar 4 态）全部通过。
+
 ### D7：i18n 与门禁
 
 - 新命名空间 dshtrading.updater：本包 locales.ts zh/en 单一来源（typed register）；

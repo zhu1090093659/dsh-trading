@@ -31,6 +31,9 @@ let activeSnapshot: UpdaterSnapshot = {
     profileRoot: '/Users/demo/.dsh-trading/profiles/trading-web',
     supported: true,
   },
+  settings: {
+    autoInstall: false,
+  },
   check: {
     at: '2026-12-01T14:30:00.000Z',
     status: 'ok',
@@ -75,10 +78,27 @@ let activeSnapshot: UpdaterSnapshot = {
     error: undefined,
   },
   progress: undefined,
+  restartRequired: false,
+  pendingVersion: undefined,
 }
 
-window.fetch = (async (input: RequestInfo | URL) => {
+let relaunchClicks = 0
+;(window as unknown as { desktop?: { relaunch?: () => void } }).desktop = {
+  relaunch: () => { relaunchClicks += 1 },
+}
+
+window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input)
+  if (url.includes('/dshtrading/api/updater/settings') && typeof init?.body === 'string') {
+    const body = JSON.parse(init.body) as { autoInstall?: boolean }
+    if (typeof body.autoInstall === 'boolean') {
+      activeSnapshot = { ...activeSnapshot, settings: { autoInstall: body.autoInstall } }
+    }
+    return new Response(JSON.stringify(activeSnapshot), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })
+  }
   if (url.includes('/dshtrading/api/updater/')) {
     return new Response(JSON.stringify(activeSnapshot), {
       status: 200,
@@ -141,10 +161,12 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   applyTheme,
   checkNoHorizontalOverflow,
   clickCheckNow,
+  getRelaunchClicks: () => relaunchClicks,
   setHostUpgradeScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
       environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.2.3-alpha.3' },
+      settings: { autoInstall: true },
       check: {
         ...activeSnapshot.check,
         available: true,
@@ -169,12 +191,68 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
           ],
         },
       },
+      apply: {
+        phase: 'idle',
+        step: undefined,
+        startedAt: undefined,
+        finishedAt: undefined,
+        targetVersion: undefined,
+        updated: [],
+        skippedCount: 0,
+        error: undefined,
+      },
+      restartRequired: false,
+      pendingVersion: undefined,
+    }
+  },
+  setReadyRestartScenario: () => {
+    activeSnapshot = {
+      ...activeSnapshot,
+      environment: { ...activeSnapshot.environment, familyVersion: '0.10.2', hostVersion: '0.2.3-alpha.3', appVersion: '0.10.2' },
+      settings: { autoInstall: true },
+      check: {
+        ...activeSnapshot.check,
+        available: false,
+        latest: {
+          version: '0.10.3',
+          tagName: 'v0.10.3',
+          name: 'dsh-trading v0.10.3',
+          notes: '- 新增自动下载安装与侧栏一键重启。\n- 保留更新说明直到重启完成。',
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.3',
+          publishedAt: '2026-12-01T17:10:00.000Z',
+          payloadAvailable: true,
+          hostUpgradeRequired: false,
+          requiredHostVersion: '0.2.3-alpha.3',
+          changelog: [
+            {
+              version: '0.10.3',
+              tagName: 'v0.10.3',
+              publishedAt: '2026-12-01T17:10:00.000Z',
+              notes: '- 新增自动下载安装与侧栏一键重启。\n- 保留更新说明直到重启完成。',
+              url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.3',
+            },
+          ],
+        },
+      },
+      apply: {
+        phase: 'done',
+        step: undefined,
+        startedAt: '2026-12-01T17:09:50.000Z',
+        finishedAt: '2026-12-01T17:09:55.000Z',
+        targetVersion: '0.10.3',
+        updated: ['@dshtrading/client-ui-updater', '@dshtrading/client-ui-trading'],
+        skippedCount: 59,
+        error: undefined,
+      },
+      restartRequired: true,
+      pendingVersion: '0.10.3',
     }
   },
   setUpToDateScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.2.3-alpha.3' },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.2.3-alpha.3', appVersion: '0.10.1' },
+      settings: { autoInstall: true },
       check: {
         ...activeSnapshot.check,
         available: false,
@@ -191,6 +269,18 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
           changelog: [],
         },
       },
+      apply: {
+        phase: 'idle',
+        step: undefined,
+        startedAt: undefined,
+        finishedAt: undefined,
+        targetVersion: undefined,
+        updated: [],
+        skippedCount: 0,
+        error: undefined,
+      },
+      restartRequired: false,
+      pendingVersion: undefined,
     }
   },
 }
@@ -207,9 +297,10 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
         const hasTags = text.includes('v0.10.2') && text.includes('v0.10.0') && text.includes('DV-ZScore');
         const noInstallNoise = !text.includes('xattr') && !text.includes('Full Changelog');
         const hasList = document.querySelectorAll('ul li').length >= 4;
+        const sw = document.querySelector('input[role="switch"]');
         return {
-          ok: hasTags && noInstallNoise && hasList && __h.checkNoHorizontalOverflow(),
-          detail: 'hasTags=' + hasTags + ' noInstallNoise=' + noInstallNoise + ' listItems=' + document.querySelectorAll('ul li').length,
+          ok: hasTags && noInstallNoise && hasList && sw !== null && sw.checked === false && __h.checkNoHorizontalOverflow(),
+          detail: 'hasTags=' + hasTags + ' switchOff=' + (sw !== null && sw.checked === false) + ' listItems=' + document.querySelectorAll('ul li').length,
         };
       })()`,
     },
@@ -242,8 +333,38 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
       })()`,
     },
     {
-      name: '04-uptodate-notes',
+      name: '04-ready-restart-light',
       run: `(() => {
+        __h.applyTheme(false);
+        __h.setReadyRestartScenario();
+        return __h.clickCheckNow();
+      })()`,
+      expect: `(() => {
+        const text = document.body.innerText;
+        const hasReady = text.includes('新版本 0.10.3 已安装就绪') && text.includes('点击重启 DSH Trading 即可生效') && text.includes('侧栏一键重启');
+        const sw = document.querySelector('input[role="switch"]');
+        const restartBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === '重启应用');
+        return {
+          ok: hasReady && sw !== null && sw.checked === true && restartBtn !== undefined && __h.checkNoHorizontalOverflow(),
+          detail: 'hasReady=' + hasReady + ' restartBtn=' + (restartBtn !== undefined),
+        };
+      })()`,
+    },
+    {
+      name: '05-ready-restart-dark',
+      run: `(() => {
+        __h.applyTheme(true);
+        return new Promise((r) => setTimeout(r, 40));
+      })()`,
+      expect: `(() => ({
+        ok: __h.checkNoHorizontalOverflow() && document.documentElement.getAttribute('data-theme') === 'dark' && document.body.innerText.includes('新版本 0.10.3 已安装就绪'),
+        detail: 'darkReady overflow=' + !__h.checkNoHorizontalOverflow(),
+      }))()`,
+    },
+    {
+      name: '06-uptodate-notes',
+      run: `(() => {
+        __h.applyTheme(false);
         __h.setUpToDateScenario();
         return __h.clickCheckNow();
       })()`,

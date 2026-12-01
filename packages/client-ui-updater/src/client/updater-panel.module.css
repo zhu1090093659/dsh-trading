@@ -20,6 +20,9 @@
   --upd-on-primary: #f8fafc;
   --upd-ok: #16a34a;
   --upd-danger: #dc2626;
+  --upd-switch-off: #cbd5e1;
+  --upd-switch-thumb: #ffffff;
+  --upd-switch-shadow: 0 1px 2px rgba(15, 23, 42, 0.2);
 
   color: var(--upd-text-primary);
 }
@@ -42,6 +45,9 @@
   --upd-on-primary: #f8fafc;
   --upd-ok: #4ade80;
   --upd-danger: #f87171;
+  --upd-switch-off: rgba(148, 163, 184, 0.32);
+  --upd-switch-thumb: #f8fafc;
+  --upd-switch-shadow: 0 1px 2px rgba(15, 23, 42, 0.45);
 }
 
 .lead {
@@ -76,6 +82,69 @@
   font-size: 13px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
+}
+
+.settingRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--upd-border);
+  border-radius: 8px;
+  background: var(--upd-bg-hover);
+  cursor: pointer;
+}
+
+.settingLabel {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--upd-text-primary);
+}
+
+.switchInput {
+  appearance: none;
+  position: relative;
+  width: 36px;
+  height: 20px;
+  margin: 0;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 10px;
+  background: var(--upd-switch-off);
+  cursor: pointer;
+  transition: background-color 160ms ease;
+}
+
+.switchInput::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  background: var(--upd-switch-thumb);
+  box-shadow: var(--upd-switch-shadow);
+  transition: transform 160ms ease;
+}
+
+.switchInput:checked {
+  background: var(--upd-primary);
+}
+
+.switchInput:checked::after {
+  transform: translateX(16px);
+}
+
+.switchInput:focus-visible {
+  outline: 2px solid var(--upd-primary);
+  outline-offset: 2px;
+}
+
+.switchInput:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 .statusRow {
@@ -360,7 +429,16 @@
   }
 }
 
+.secondaryButton:focus-visible,
+.primaryButton:focus-visible,
+.link:focus-visible {
+  outline: 2px solid var(--upd-primary);
+  outline-offset: 2px;
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .switchInput,
+  .switchInput::after,
   .progressFill {
     transition: none;
   }
