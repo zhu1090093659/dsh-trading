@@ -301,13 +301,14 @@ function collectPackages(base, into, depth = 0) {
   }
 }
 
-/** Every *.map file under a tree, without following symlinks. */
-function collectSourceMaps(base, into) {
+/** Every *.map file under a tree, without following symlinks or descending into skipped directories. */
+function collectSourceMaps(base, into, skippedDirs = new Set()) {
   for (const entry of fs.readdirSync(base, { withFileTypes: true })) {
     const file = path.join(base, entry.name);
     if (entry.isSymbolicLink()) continue;
     if (entry.isDirectory()) {
-      collectSourceMaps(file, into);
+      if (skippedDirs.has(path.resolve(file))) continue;
+      collectSourceMaps(file, into, skippedDirs);
       continue;
     }
     if (entry.isFile() && entry.name.endsWith('.map')) into.push({ file, bytes: fs.lstatSync(file).size });
@@ -432,8 +433,13 @@ export function plan(options) {
   }
 
   if (rules.includes('source-maps')) {
+    const removedDirs = new Set(
+      report.removed
+        .filter((item) => item.rule === 'platform-packages')
+        .map((item) => path.resolve(root, item.path)),
+    );
     const maps = [];
-    for (const tree of PRUNED_TREES) collectSourceMaps(path.join(root, tree), maps);
+    for (const tree of PRUNED_TREES) collectSourceMaps(path.join(root, tree), maps, removedDirs);
     report.sourceMaps.count = maps.length;
     report.sourceMaps.bytes = maps.reduce((sum, map) => sum + map.bytes, 0);
     for (const map of maps) {

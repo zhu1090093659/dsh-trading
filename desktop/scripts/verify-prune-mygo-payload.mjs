@@ -274,18 +274,38 @@ console.log('prune-mygo-payload: fixture cases');
 {
   const { root } = makeFixture();
   try {
-    packageFixture(root, 'host', '@deepseek-ai/dsh-cua-macos', { os: ['darwin'] }, { 'lib/cua.js': 120 });
-    packageFixture(root, 'host', '@deepseek-ai/dsh-cua-windows', { os: ['win32', 'linux'] }, { 'lib/cua.js': 120 });
+    packageFixture(root, 'host', '@deepseek-ai/dsh-cua-macos', { os: ['darwin'] }, { 'lib/cua.js': 120, 'lib/types/guidance.d.ts.map': 80 });
+    packageFixture(root, 'host', '@deepseek-ai/dsh-cua-windows', { os: ['win32', 'linux'] }, { 'lib/cua.js': 120, 'lib/types/guidance.d.ts.map': 150 });
     const darwinPlan = plan({ root, platform: 'darwin-arm64' });
     check('OS-only CUA fixture on darwin raises no problem', darwinPlan.problems.length === 0, JSON.stringify(darwinPlan.problems));
     check('darwin keeps cua-macos and removes cua-windows',
       darwinPlan.kept.some((item) => item.name === '@deepseek-ai/dsh-cua-macos')
       && darwinPlan.removed.some((item) => item.name === '@deepseek-ai/dsh-cua-windows'));
+    check('darwin plan skips source maps inside removed cua-windows and keeps kept cua-macos map',
+      !darwinPlan.removed.some((item) => item.path === 'host/node_modules/@deepseek-ai/dsh-cua-windows/lib/types/guidance.d.ts.map')
+      && darwinPlan.removed.some((item) => item.path === 'host/node_modules/@deepseek-ai/dsh-cua-macos/lib/types/guidance.d.ts.map')
+      && darwinPlan.sourceMaps.count === 2
+      && darwinPlan.sourceMaps.bytes === 280,
+      JSON.stringify(darwinPlan.sourceMaps));
     const winPlan = plan({ root, platform: 'win32-x64' });
     check('OS-only CUA fixture on win32 raises no problem', winPlan.problems.length === 0, JSON.stringify(winPlan.problems));
     check('win32 keeps cua-windows and removes cua-macos',
       winPlan.kept.some((item) => item.name === '@deepseek-ai/dsh-cua-windows')
       && winPlan.removed.some((item) => item.name === '@deepseek-ai/dsh-cua-macos'));
+    check('win32 plan skips source maps inside removed cua-macos and keeps kept cua-windows map',
+      !winPlan.removed.some((item) => item.path === 'host/node_modules/@deepseek-ai/dsh-cua-macos/lib/types/guidance.d.ts.map')
+      && winPlan.removed.some((item) => item.path === 'host/node_modules/@deepseek-ai/dsh-cua-windows/lib/types/guidance.d.ts.map')
+      && winPlan.sourceMaps.count === 2
+      && winPlan.sourceMaps.bytes === 350,
+      JSON.stringify(winPlan.sourceMaps));
+    const mapsOnlyPlan = plan({ root, platform: 'darwin-arm64', rules: ['source-maps'] });
+    check('source-maps-only plan still finds maps inside all packages', mapsOnlyPlan.sourceMaps.count === 3, String(mapsOnlyPlan.sourceMaps.count));
+    prune({ root, platform: 'darwin-arm64' });
+    check('real prune removes cua-windows without ENOENT', fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/dsh-cua-windows')) === false);
+    check('real prune deletes kept cua-macos map and retains code',
+      fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/dsh-cua-macos/lib/types/guidance.d.ts.map')) === false
+      && fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/dsh-cua-macos/lib/cua.js')));
+    check('real prune leaves zero remaining entries for darwin-arm64', plan({ root, platform: 'darwin-arm64' }).totals.entries === 0);
   } finally {
     dropFixture(root);
   }
