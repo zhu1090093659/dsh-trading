@@ -11,13 +11,16 @@ import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { discoverEnvironmentFrom } from '../src/environment.js'
+import { discoverEnvironmentFrom, parseHostFromStamp } from '../src/environment.js'
 import { manifestAssetName, payloadAssetName } from '../src/github.js'
 import { UpdaterService } from '../src/updater-service.js'
 
 const CURRENT_VERSION = '0.1.1'
 const TARGET_TAG = 'v0.2.0'
 const TARGET_VERSION = '0.2.0'
+const CURRENT_HOST_VERSION = '0.2.3-alpha.3'
+const CURRENT_HOST_SPEC = `@deepseek-ai/dsh@${CURRENT_HOST_VERSION}`
+const DEFAULT_STAMP = `see .node-version markers under node-<os>-<cpu> / ${CURRENT_HOST_SPEC} / test-hash`
 
 interface InstalledPackage { name: string; version: string }
 
@@ -30,10 +33,14 @@ function makeTempDir(prefix: string): string {
 }
 
 /** Fake desktop-seeded profile: marker + a couple of installed packages. */
-function makeProfile(installed: InstalledPackage[], familyVersion: string = CURRENT_VERSION): { root: string; packagesDir: string } {
+function makeProfile(
+  installed: InstalledPackage[],
+  familyVersion: string = CURRENT_VERSION,
+  stamp: string = DEFAULT_STAMP,
+): { root: string; packagesDir: string } {
   const root = makeTempDir('dsh-updater-profile-')
   writeFileSync(path.join(root, '.dsh-desktop-seed.json'), JSON.stringify({
-    stamp: 'test-stamp',
+    stamp,
     appVersion: CURRENT_VERSION,
     seededAt: '2026-09-04T00:00:00.000Z',
   }))
@@ -101,6 +108,15 @@ interface Harness {
   profileRoot: string
   packagesDir: string
   release: ReturnType<typeof releasePayload>
+  manifest: {
+    schema: 2
+    version: string
+    tag: string
+    host: string
+    generatedAt: string
+    payload: { file: string; sha256: string; bytes: number }
+    packages: Array<{ name: string; version: string }>
+  }
   calls: string[]
 }
 
@@ -108,20 +124,24 @@ function makeHarness(options: {
   installed: InstalledPackage[]
   targetPackages: Array<{ name: string; version: string; extra?: Record<string, string> }>
   familyVersion?: string
+  stamp?: string
+  manifestHost?: string
+  manifestAssetNameOverride?: string
 }): Harness {
-  const profile = makeProfile(options.installed, options.familyVersion)
+  const profile = makeProfile(options.installed, options.familyVersion, options.stamp)
   const statePath = path.join(makeTempDir('dsh-updater-state-'), 'state.json')
   const zip = buildPayloadZip(options.targetPackages)
   const manifest = {
-    schema: 1,
+    schema: 2 as const,
     version: TARGET_VERSION,
     tag: TARGET_TAG,
+    host: options.manifestHost ?? CURRENT_HOST_SPEC,
     generatedAt: '2026-09-04T00:00:00.000Z',
     payload: { file: payloadAssetName(TARGET_TAG), sha256: sha256Hex(zip), bytes: zip.length },
     packages: options.targetPackages.map((pkg) => ({ name: '@dshtrading/' + pkg.name, version: pkg.version })),
   }
   const release = releasePayload(TARGET_TAG, [
-    { name: manifestAssetName(TARGET_TAG) },
+    { name: options.manifestAssetNameOverride ?? manifestAssetName(TARGET_TAG) },
     { name: payloadAssetName(TARGET_TAG) },
   ])
   const calls: string[] = []
@@ -139,7 +159,7 @@ function makeHarness(options: {
     statePath,
     github: { fetchImpl, apiBase: 'https://api.example' },
   })
-  return { service, statePath, profileRoot: profile.root, packagesDir: profile.packagesDir, release, calls }
+  return { service, statePath, profileRoot: profile.root, packagesDir: profile.packagesDir, release, manifest, calls }
 }
 
 function installedVersion(packagesDir: string, name: string): string {
@@ -420,5 +440,105 @@ describe('UpdaterService 的 available 推导（升级之后不再报同一个�
     } finally {
       service.dispose()
     }
+  })
+})
+
+describe('UpdaterService 的宿主世代兼容门控（防止跨宿主增量更新把界面退回原生）', () => {
+  it('用户从桌面 seed stamp 解析出内置宿主版本，无法识别时 fail-closed 返回 undefined', () => {
+    // Given real Electron/Mygo seed stamps and a malformed stamp
+    const realStamp = 'see .node-version markers under node-<os>-<cpu> / @deepseek-ai/dsh@0.2.3-alpha.3 / 77a1068d'
+    const badStamp = 'legacy-unknown'
+
+    // When extracting the bundled host version
+    const realHost = parseHostFromStamp(realStamp)
+    const missingHost = parseHostFromStamp(badStamp)
+
+    // Then the exact host version is extracted or undefined on malformed stamps
+    expect(realHost).toBe('0.2.3-alpha.3')
+    expect(missingHost).toBeUndefined()
+  })
+
+  it('用户遇到宿主世代升级时，check 标记需要完整安装包并拒绝增量 apply', async () => {
+    // Given a profile running dsh 0.2.3-alpha.3 while the latest release requires 0.2.4-alpha.1
+    const harness = makeHarness({
+      installed: [{ name: 'base', version: CURRENT_VERSION }],
+      targetPackages: [{ name: 'base', version: TARGET_VERSION }],
+      manifestHost: '@deepseek-ai/dsh@0.2.4-alpha.1',
+    })
+    cleanup.push(harness.profileRoot)
+
+    // When checking for updates and attempting incremental apply
+    const snapshot = await harness.service.check(true)
+
+    // Then check stays available for release notes, hides incremental apply, and apply fails closed without downloading zip
+    expect(snapshot.check.available).toBe(true)
+    expect(snapshot.check.latest?.payloadAvailable).toBe(false)
+    expect(snapshot.check.latest?.hostUpgradeRequired).toBe(true)
+    expect(snapshot.check.latest?.requiredHostVersion).toBe('0.2.4-alpha.1')
+    expect(snapshot.environment.hostVersion).toBe(CURRENT_HOST_VERSION)
+    await expect(harness.service.apply()).rejects.toMatchObject({ code: 'UPDATER_HOST_UPGRADE_REQUIRED' })
+    expect(harness.calls.filter((url) => url.includes('trading-update'))).toHaveLength(0)
+    expect(installedVersion(harness.packagesDir, 'base')).toBe(CURRENT_VERSION)
+  })
+
+  it('用户本地 seed stamp 缺失宿主版本时 fail-closed 拦截增量更新', async () => {
+    // Given a seeded profile whose stamp carries no recognizable host version
+    const harness = makeHarness({
+      installed: [{ name: 'base', version: CURRENT_VERSION }],
+      targetPackages: [{ name: 'base', version: TARGET_VERSION }],
+      stamp: 'legacy-unknown',
+    })
+    cleanup.push(harness.profileRoot)
+
+    // When checking for updates and attempting apply
+    const snapshot = await harness.service.check(true)
+
+    // Then host compatibility fails closed and apply rejects with UPDATER_HOST_UPGRADE_REQUIRED
+    expect(snapshot.check.latest?.payloadAvailable).toBe(false)
+    expect(snapshot.check.latest?.hostUpgradeRequired).toBe(true)
+    await expect(harness.service.apply()).rejects.toMatchObject({ code: 'UPDATER_HOST_UPGRADE_REQUIRED' })
+    expect(harness.calls.filter((url) => url.includes('trading-update'))).toHaveLength(0)
+  })
+
+  it('用户检查时兼容但 apply 重拉 manifest 发现宿主已升级时，在下载 zip 前中止并报错', async () => {
+    // Given check initially saw a compatible host cohort
+    const harness = makeHarness({
+      installed: [{ name: 'base', version: CURRENT_VERSION }],
+      targetPackages: [{ name: 'base', version: TARGET_VERSION }],
+    })
+    cleanup.push(harness.profileRoot)
+    const checked = await harness.service.check(true)
+    expect(checked.check.latest?.payloadAvailable).toBe(true)
+
+    // When the manifest fetched during apply points to a newer host cohort
+    harness.manifest.host = '@deepseek-ai/dsh@0.2.4-alpha.1'
+    await harness.service.apply()
+    await vi.waitFor(() => {
+      expect(harness.service.snapshot().apply.phase).toBe('error')
+    }, { timeout: 8000 })
+
+    // Then runApply fails with UPDATER_HOST_UPGRADE_REQUIRED before downloading zip or touching node_modules
+    expect(harness.service.snapshot().apply.error).toContain('UPDATER_HOST_UPGRADE_REQUIRED')
+    expect(harness.calls.filter((url) => url.includes('trading-update'))).toHaveLength(0)
+    expect(installedVersion(harness.packagesDir, 'base')).toBe(CURRENT_VERSION)
+  })
+
+  it('用户面对仅含旧版 schema-v1 资产名（updates-manifest-v<tag>.json）的 Release 时安全降级', async () => {
+    // Given a release carrying only legacy updates-manifest-v0.2.0.json (no v2 manifest)
+    const harness = makeHarness({
+      installed: [{ name: 'base', version: CURRENT_VERSION }],
+      targetPackages: [{ name: 'base', version: TARGET_VERSION }],
+      manifestAssetNameOverride: `updates-manifest-${TARGET_TAG}.json`,
+    })
+    cleanup.push(harness.profileRoot)
+
+    // When checking for updates
+    const snapshot = await harness.service.check(true)
+
+    // Then incremental payload is treated as unavailable without throwing
+    expect(snapshot.check.status).toBe('ok')
+    expect(snapshot.check.available).toBe(true)
+    expect(snapshot.check.latest?.payloadAvailable).toBe(false)
+    expect(snapshot.check.latest?.hostUpgradeRequired).toBe(false)
   })
 })

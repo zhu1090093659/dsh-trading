@@ -24,6 +24,7 @@ import {
   fetchLatestRelease,
   GithubRateLimitError,
   manifestAssetName,
+  normalizeHostVersion,
   parseUpdateManifest,
   payloadAssetName,
   type FetchReleaseOptions,
@@ -53,8 +54,12 @@ export interface UpdaterLatest {
   notes: string
   url: string
   publishedAt: string | undefined
-  /** Both manifest + payload assets present for this release (incremental lane). */
+  /** Both manifest + payload assets present AND host cohort matches (incremental lane). */
   payloadAvailable: boolean
+  /** Target manifest requires a different bundled @deepseek-ai/dsh host version (needs full installer). */
+  hostUpgradeRequired?: boolean
+  /** Normalized @deepseek-ai/dsh version required by the target manifest. */
+  requiredHostVersion?: string | undefined
 }
 
 /** Check result state (status ok keeps latest; error keeps the last good latest). */
@@ -90,6 +95,7 @@ export interface UpdaterProgress {
 export interface UpdaterSnapshot {
   environment: {
     familyVersion: string
+    hostVersion: string | undefined
     appVersion: string | undefined
     profileRoot: string | undefined
     supported: boolean
@@ -252,11 +258,28 @@ export class UpdaterService {
    * 成立（增量更新、手动换包、完整安装包 reseed 都会）。不写回去，state.json 与右缘
    * 红点会一直声称「有新版本」，直到下一次检查。
    */
+  private reconcileLatest(latest: UpdaterLatest | undefined): UpdaterLatest | undefined {
+    if (latest === undefined || latest.requiredHostVersion === undefined) return latest
+    const host = this.hostCompatibility(latest.requiredHostVersion)
+    if (host.compatible) return latest
+    if (latest.payloadAvailable === false && latest.hostUpgradeRequired === true) return latest
+    return { ...latest, payloadAvailable: false, hostUpgradeRequired: true }
+  }
+
+  private hostCompatibility(requiredHost: string | undefined): { compatible: boolean; requiredVersion: string | undefined } {
+    const requiredVersion = normalizeHostVersion(requiredHost)
+    const compatible = requiredVersion !== undefined
+      && this.env.hostVersion !== undefined
+      && requiredVersion === this.env.hostVersion
+    return { compatible, requiredVersion }
+  }
+
   private reconcilePersistedAvailability(): void {
     if (this.checkState.latest === undefined) return
-    const derived = this.availabilityOf(this.checkState.latest)
-    if (derived === this.checkState.available) return
-    this.checkState = { ...this.checkState, available: derived }
+    const latest = this.reconcileLatest(this.checkState.latest)
+    const derived = this.availabilityOf(latest)
+    if (derived === this.checkState.available && latest === this.checkState.latest) return
+    this.checkState = { ...this.checkState, available: derived, latest }
     this.persistCheck()
   }
 
@@ -285,7 +308,7 @@ export class UpdaterService {
         ...(this.options.github?.fetchImpl === undefined ? {} : { fetchImpl: this.options.github.fetchImpl }),
         ...(this.options.github?.timeoutMs === undefined ? {} : { timeoutMs: this.options.github.timeoutMs }),
       })
-      const latest = release === undefined ? undefined : this.latestOf(release)
+      const latest = release === undefined ? undefined : await this.inspectLatest(release)
       const available = this.availabilityOf(latest)
       // A 2xx means the budget is back: drop any cooldown so a later limit is
       // measured from its own reset, not from a stale one.
@@ -342,17 +365,36 @@ export class UpdaterService {
     return this.now() - at < this.checkTtlMs
   }
 
-  private latestOf(release: ReleaseInfo): UpdaterLatest {
-    const hasManifest = release.assets.some((asset) => asset.name === manifestAssetName(release.tagName))
-    const hasPayload = release.assets.some((asset) => asset.name === payloadAssetName(release.tagName))
-    return {
+  private async inspectLatest(release: ReleaseInfo): Promise<UpdaterLatest> {
+    const base = {
       version: release.version ?? '',
       tagName: release.tagName,
       name: release.name,
       notes: release.notes,
       url: release.url,
       publishedAt: release.publishedAt,
-      payloadAvailable: hasManifest && hasPayload,
+    }
+    const manifestAsset = release.assets.find((asset) => asset.name === manifestAssetName(release.tagName))
+    const hasPayload = release.assets.some((asset) => asset.name === payloadAssetName(release.tagName))
+    if (manifestAsset === undefined || !hasPayload) {
+      return { ...base, payloadAvailable: false, hostUpgradeRequired: false, requiredHostVersion: undefined }
+    }
+    const fetchImpl = this.options.github?.fetchImpl ?? fetch
+    try {
+      const manifest = parseUpdateManifest(await this.downloadText(fetchImpl, manifestAsset.url))
+      if (manifest.version !== base.version || manifest.tag !== release.tagName) {
+        return { ...base, payloadAvailable: false, hostUpgradeRequired: false, requiredHostVersion: undefined }
+      }
+      const host = this.hostCompatibility(manifest.host)
+      return {
+        ...base,
+        payloadAvailable: host.compatible,
+        hostUpgradeRequired: !host.compatible,
+        requiredHostVersion: host.requiredVersion,
+      }
+    } catch (error) {
+      this.log('manifest inspect failed: ' + (error instanceof Error ? error.message : String(error)))
+      return { ...base, payloadAvailable: false, hostUpgradeRequired: false, requiredHostVersion: undefined }
     }
   }
 
@@ -373,14 +415,21 @@ export class UpdaterService {
     // available 现算而不是读上一次检查的结论：升级完成、另一路（手动换包 / 完整安装包
     // reseed）装过之后，内存与 state.json 里的 true 都已过期，照旧放行只会白下载一次
     // 同一个版本的 payload 再把 61 个包逐个体检一遍全跳过。
-    if (this.checkState.status !== 'ok' || this.checkState.latest === undefined || !this.availabilityOf(this.checkState.latest)) {
+    const latest = this.reconcileLatest(this.checkState.latest)
+    if (this.checkState.status !== 'ok' || latest === undefined || !this.availabilityOf(latest)) {
       throw new UpdaterError('UPDATER_NO_UPDATE', 'no newer release is available')
     }
-    if (this.checkState.latest.payloadAvailable !== true) {
+    if (latest.hostUpgradeRequired === true) {
+      throw new UpdaterError(
+        'UPDATER_HOST_UPGRADE_REQUIRED',
+        `release ${latest.tagName} requires host ${latest.requiredHostVersion ?? 'unknown'}, current host is ${this.env.hostVersion ?? 'unknown'}; download the full installer`,
+      )
+    }
+    if (latest.payloadAvailable !== true) {
       throw new UpdaterError('UPDATER_PAYLOAD_UNAVAILABLE', 'this release does not carry the incremental payload')
     }
     this.applyInFlight = true
-    const target = this.checkState.latest
+    const target = latest
     this.applyState = {
       phase: 'running',
       step: 'prepare',
@@ -436,6 +485,13 @@ export class UpdaterService {
     const manifest = parseUpdateManifest(await this.downloadText(fetchImpl, manifestAsset.url))
     if (manifest.version !== target.version || manifest.tag !== target.tagName) {
       throw new UpdaterError('UPDATER_MANIFEST_MISMATCH', 'manifest does not match the target release')
+    }
+    const host = this.hostCompatibility(manifest.host)
+    if (!host.compatible) {
+      throw new UpdaterError(
+        'UPDATER_HOST_UPGRADE_REQUIRED',
+        `release ${manifest.tag} requires host ${host.requiredVersion ?? manifest.host}, current host is ${this.env.hostVersion ?? 'unknown'}; download the full installer`,
+      )
     }
     const payloadAsset = release.assets.find((asset) => asset.name === manifest.payload.file)
     if (payloadAsset === undefined) throw new UpdaterError('UPDATER_PAYLOAD_UNAVAILABLE', 'payload zip asset missing')
@@ -670,9 +726,11 @@ export class UpdaterService {
   // ── state I/O ───────────────────────────────────────────────────────────
 
   snapshot(): UpdaterSnapshot {
+    const latest = this.reconcileLatest(this.checkState.latest)
     return {
       environment: {
         familyVersion: this.env.familyVersion,
+        hostVersion: this.env.hostVersion,
         appVersion: this.env.desktopMarker?.appVersion,
         profileRoot: this.env.profileRoot,
         supported: this.env.supported,
@@ -681,7 +739,7 @@ export class UpdaterService {
       // 家族版本新吗」。env.familyVersion 是宿主启动那一刻的快照，增量更新（或任何
       // 原地换包）之后已经过期——照抄持久化的 true，面板就会一直挂着「发现新版本」，
       // 直到 TTL 到期重查（30min）甚至自动检查（6h）。
-      check: { ...this.checkState, available: this.availabilityOf(this.checkState.latest) },
+      check: { ...this.checkState, latest, available: this.availabilityOf(latest) },
       apply: this.applyState,
       progress: this.applyState.phase === 'running' ? this.progress : undefined,
     }

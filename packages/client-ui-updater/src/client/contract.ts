@@ -26,6 +26,7 @@ export type UpdaterLocaleKey =
   | 'notesTitle'
   | 'applyNow'
   | 'payloadMissing'
+  | 'hostUpgradeRequired'
   | 'phase.prepare'
   | 'phase.download'
   | 'phase.verify'

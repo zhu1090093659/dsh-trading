@@ -113,6 +113,14 @@ arm64+x64、win nsis/zip x64）→ GitHub Release 附全部安装包 + SHA256SUM
   `UPDATER_NO_UPDATE` 拒绝且一次 payload 请求都不发、启动对账把 state.json 改写为 false；
   改动前 4 例全红、改动后绿。
 
+### D9：宿主世代兼容门控与 schema v2 清单隔离（2026-12-01）
+
+- **问题根因**：增量更新只替换 live profile 内 `node_modules/@dshtrading/*`，不更新桌面壳自带 `@deepseek-ai/dsh` 宿主与 Node 运行时。当 `v0.10.1` 将插件依赖升到 `@deepseek-ai/dsh@0.2.3-alpha.3` 时，`<=0.9.1` 桌面壳内置 `0.2.2-rc.5` 在点击增量更新后把全部 `@dshtrading/*` 插件换到 `0.10.1` 并重启，宿主启动时因 peer 不满足而跳过全部交易插件，界面退回原生 DSH。
+- **双层防御契约**：
+  1. **旧版隔离（资产命名 + schema 2）**：`scripts/pack-update-payload.mjs` 从 `desktop/runtime/host/package.json` 读取精确 `@deepseek-ai/dsh` 版本（并与 `desktop/resources/runtime/VERSION.json` 一致性校验），输出 `updates-manifest-v2-<tag>.json`（`schema: 2` + `host: "@deepseek-ai/dsh@<version>"`）。所有 `<=0.9.1` 旧客户端只认 `updates-manifest-<tag>.json`（`schema: 1`），不会跨宿主世代误拉后续增量包。
+  2. **宿主世代校验（`check()` + `snapshot()` + `apply()`/`runApply()`）**：`discoverEnvironmentFrom` 从 `.dsh-desktop-seed.json` 的 `stamp` 解析当前桌面内置宿主版本 `hostVersion`；`UpdaterService` 在 `check()` 抓到 v2 manifest 后即比对 `manifest.host` 与 `env.hostVersion`（任一缺失或不一致即 fail-closed 置 `payloadAvailable: false`、`hostUpgradeRequired: true`、`requiredHostVersion`），UI 提示下载完整安装包而非增量更新；`apply()` 与 `runApply()` 在下载 payload zip 前再次强校验，不匹配即抛 `UPDATER_HOST_UPGRADE_REQUIRED`。
+- **验证**：`packages/client-ui-updater/test/{github,updater-service}.test.ts` 与 `scripts/pack-update-payload.test.mjs` 覆盖 manifest schema 2 校验、`stamp` 解析、跨宿主世代阻断、缺失 stamp 降级、apply 二次漂移拦截及打包漂移拒收。
+
 ### D7：i18n 与门禁
 
 - 新命名空间 dshtrading.updater：本包 locales.ts zh/en 单一来源（typed register）；

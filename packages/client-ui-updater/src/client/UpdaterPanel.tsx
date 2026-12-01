@@ -216,7 +216,11 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
                 </a>
               </div>
               {!latest.payloadAvailable && (
-                <p className={css.doneMeta}>{t('payloadMissing')}</p>
+                <p className={css.doneMeta}>
+                  {latest.hostUpgradeRequired === true && latest.requiredHostVersion !== undefined
+                    ? t('hostUpgradeRequired', { host: latest.requiredHostVersion })
+                    : t('payloadMissing')}
+                </p>
               )}
             </div>
           )}

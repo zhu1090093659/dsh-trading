@@ -32,6 +32,8 @@ export interface DesktopSeedMarker {
 export interface UpdaterEnvironment {
   /** @dshtrading/* family version = this package's own manifest version. */
   familyVersion: string
+  /** Bundled @deepseek-ai/dsh host version recorded in the desktop seed marker. */
+  hostVersion: string | undefined
   /** Live profile root when running inside a desktop-seeded profile. */
   profileRoot: string | undefined
   /** Seed marker content when profileRoot is desktop-owned. */
@@ -40,6 +42,14 @@ export interface UpdaterEnvironment {
   packagesRoot: string | undefined
   /** Incremental lane available: desktop-seeded AND packages root writable. */
   supported: boolean
+}
+
+const STAMP_HOST_PATTERN = /@deepseek-ai\/dsh@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/
+
+/** Extract the bundled `@deepseek-ai/dsh` version from a desktop seed stamp string. */
+export function parseHostFromStamp(stamp: string | undefined): string | undefined {
+  if (typeof stamp !== 'string') return undefined
+  return STAMP_HOST_PATTERN.exec(stamp)?.[1]
 }
 
 export interface DiscoverOptions {
@@ -103,12 +113,13 @@ export function discoverEnvironmentFrom(startFile: string): UpdaterEnvironment {
   const familyVersion = readOwnPackageVersion(startFile)
   const profileRoot = findDesktopProfileRoot(startFile)
   const desktopMarker = profileRoot === undefined ? undefined : readSeedMarker(profileRoot)
+  const hostVersion = parseHostFromStamp(desktopMarker?.stamp)
   const packagesRoot = profileRoot === undefined ? undefined : path.join(profileRoot, 'node_modules', '@dshtrading')
   const supported = profileRoot !== undefined
     && packagesRoot !== undefined
     && fs.existsSync(packagesRoot)
     && isWritable(packagesRoot)
-  return { familyVersion, profileRoot, desktopMarker, packagesRoot, supported }
+  return { familyVersion, hostVersion, profileRoot, desktopMarker, packagesRoot, supported }
 }
 
 /** Discover from this package's own build output location. */

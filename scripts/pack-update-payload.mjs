@@ -12,8 +12,9 @@
  *                                   package content, NOT tarballs — the
  *                                   updater unzips with fflate and never
  *                                   parses tar on the host)
- *   updates-manifest-<tag>.json     trust anchor: payload sha256/bytes +
- *                                   per-package versions
+ *   updates-manifest-v2-<tag>.json  trust anchor (schema 2): bundled host cohort
+ *                                   (@deepseek-ai/dsh@<version>) + payload
+ *                                   sha256/bytes + per-package versions
  *
  * Usage (desktop-release workflow): UPDATE_TAG=v0.2.0 node scripts/pack-update-payload.mjs
  */
@@ -26,9 +27,13 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
-const VENDOR_DIR = path.join(ROOT, 'desktop', 'runtime', 'profile-trading', 'vendor')
-const DIST_DIR = path.join(ROOT, 'desktop', 'dist')
+const DEFAULT_VENDOR_DIR = path.join(ROOT, 'desktop', 'runtime', 'profile-trading', 'vendor')
+const DEFAULT_DIST_DIR = path.join(ROOT, 'desktop', 'dist')
+const DEFAULT_HOST_MANIFEST = path.join(ROOT, 'desktop', 'runtime', 'host', 'package.json')
+const DEFAULT_RUNTIME_VERSION_FILE = path.join(ROOT, 'desktop', 'resources', 'runtime', 'VERSION.json')
 const SCOPE = '@dshtrading'
+const HOST_PACKAGE = '@deepseek-ai/dsh'
+const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 // fflate resolves inside the updater package (its runtime dependency), not at
 // the repo root (pnpm strict layout).
 const requireFromUpdater = createRequire(path.join(ROOT, 'packages', 'client-ui-updater', 'package.json'))
@@ -36,11 +41,6 @@ const { zipSync } = requireFromUpdater('fflate')
 
 /** Windows resolves tar through System32; args are fixed constants — shell only on win32. */
 const spawnOptions = { env: { ...process.env }, shell: process.platform === 'win32' }
-
-function fail(message) {
-  console.error('[pack-update-payload] ' + message)
-  process.exit(1)
-}
 
 function tarballPackageJson(tgzPath) {
   const text = execFileSync('tar', ['-xOzf', tgzPath, 'package/package.json'], {
@@ -62,27 +62,55 @@ function readDirFiles(rootDir, base = rootDir, into = {}) {
   return into
 }
 
-function main() {
-  const tag = (process.env.UPDATE_TAG ?? '').trim()
-  if (!/^v\d+\.\d+\.\d+$/.test(tag)) fail(`UPDATE_TAG must be vX.Y.Z, got: "${tag}"`)
-  const version = tag.slice(1)
+/** Resolve and validate the pinned `@deepseek-ai/dsh@<version>` string for this build. */
+export function resolveBundledHost(hostManifestPath = DEFAULT_HOST_MANIFEST, runtimeVersionFile = DEFAULT_RUNTIME_VERSION_FILE) {
+  if (!fs.existsSync(hostManifestPath)) {
+    throw new Error(`host manifest missing: ${hostManifestPath}`)
+  }
+  const hostManifest = JSON.parse(fs.readFileSync(hostManifestPath, 'utf8'))
+  const rawVersion = hostManifest?.dependencies?.[HOST_PACKAGE]
+  if (typeof rawVersion !== 'string' || !SEMVER_RE.test(rawVersion.trim())) {
+    throw new Error(`desktop host pin ${HOST_PACKAGE} must be an exact semver, got: ${JSON.stringify(rawVersion)}`)
+  }
+  const host = `${HOST_PACKAGE}@${rawVersion.trim()}`
+  if (runtimeVersionFile !== undefined && fs.existsSync(runtimeVersionFile)) {
+    const stamp = JSON.parse(fs.readFileSync(runtimeVersionFile, 'utf8'))
+    if (typeof stamp?.host === 'string' && stamp.host.trim() !== '' && stamp.host.trim() !== host) {
+      throw new Error(`runtime VERSION.json host drift: ${stamp.host} != ${host}`)
+    }
+  }
+  return host
+}
 
-  if (!fs.existsSync(VENDOR_DIR)) fail(`vendor dir missing: ${VENDOR_DIR} (run desktop prepare-runtime first)`)
-  const tarballs = fs.readdirSync(VENDOR_DIR).filter((name) => name.endsWith('.tgz')).sort()
-  if (tarballs.length === 0) fail('no vendor tarballs found')
+/** Build the zip payload + schema-2 manifest in distDir. */
+export function packUpdatePayload(options = {}) {
+  const tag = String(options.tag ?? '').trim()
+  if (!/^v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(tag)) {
+    throw new Error(`UPDATE_TAG must be vX.Y.Z, got: "${tag}"`)
+  }
+  const version = tag.slice(1)
+  const vendorDir = options.vendorDir ?? DEFAULT_VENDOR_DIR
+  const distDir = options.distDir ?? DEFAULT_DIST_DIR
+  const host = resolveBundledHost(options.hostManifest ?? DEFAULT_HOST_MANIFEST, options.runtimeVersionFile ?? DEFAULT_RUNTIME_VERSION_FILE)
+
+  if (!fs.existsSync(vendorDir)) {
+    throw new Error(`vendor dir missing: ${vendorDir} (run desktop prepare-runtime first)`)
+  }
+  const tarballs = fs.readdirSync(vendorDir).filter((name) => name.endsWith('.tgz')).sort()
+  if (tarballs.length === 0) throw new Error('no vendor tarballs found')
 
   const staging = fs.mkdtempSync(path.join(os.tmpdir(), 'update-payload-'))
   const zipEntries = {}
   const packages = []
   try {
     for (const file of tarballs) {
-      const tgzPath = path.join(VENDOR_DIR, file)
+      const tgzPath = path.join(vendorDir, file)
       const manifest = tarballPackageJson(tgzPath)
       if (typeof manifest.name !== 'string' || !manifest.name.startsWith(SCOPE + '/')) {
-        fail(`unexpected package name in ${file}: ${manifest.name}`)
+        throw new Error(`unexpected package name in ${file}: ${manifest.name}`)
       }
       if (manifest.version !== version) {
-        fail(`version mismatch: ${manifest.name}@${manifest.version} != release ${version} (rerun the version bump)`)
+        throw new Error(`version mismatch: ${manifest.name}@${manifest.version} != release ${version} (rerun the version bump)`)
       }
       const bare = manifest.name.slice(SCOPE.length + 1)
       const dest = path.join(staging, 'packages', SCOPE, bare)
@@ -94,28 +122,48 @@ function main() {
     // Deterministic zip: walk the staged tree, '/'-separated entry names.
     Object.assign(zipEntries, readDirFiles(staging))
 
-    fs.mkdirSync(DIST_DIR, { recursive: true })
+    fs.mkdirSync(distDir, { recursive: true })
     const payloadName = `trading-update-${tag}.zip`
-    const payloadPath = path.join(DIST_DIR, payloadName)
+    const payloadPath = path.join(distDir, payloadName)
     const zipped = zipSync(zipEntries)
     fs.writeFileSync(payloadPath, zipped)
     const sha256 = createHash('sha256').update(zipped).digest('hex')
 
-    const manifestName = `updates-manifest-${tag}.json`
+    const manifestName = `updates-manifest-v2-${tag}.json`
     const manifest = {
-      schema: 1,
+      schema: 2,
       version,
       tag,
+      host,
       generatedAt: new Date().toISOString(),
       payload: { file: payloadName, sha256, bytes: zipped.length },
       packages: packages.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
     }
-    fs.writeFileSync(path.join(DIST_DIR, manifestName), JSON.stringify(manifest, null, 2) + '\n')
+    const manifestPath = path.join(distDir, manifestName)
+    fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
 
-    console.log(`[pack-update-payload] ${manifestName}: ${packages.length} packages, payload ${payloadName} ${zipped.length} bytes (sha256 ${sha256.slice(0, 12)}…)`)
+    console.log(`[pack-update-payload] ${manifestName}: ${packages.length} packages, host ${host}, payload ${payloadName} ${zipped.length} bytes (sha256 ${sha256.slice(0, 12)}…)`)
+    return { manifest, manifestPath, payloadPath }
   } finally {
     fs.rmSync(staging, { recursive: true, force: true })
   }
 }
 
-main()
+function isEntryPoint() {
+  const entry = process.argv[1]
+  if (entry === undefined) return false
+  try {
+    return fs.realpathSync(entry) === fs.realpathSync(fileURLToPath(import.meta.url))
+  } catch {
+    return false
+  }
+}
+
+if (isEntryPoint()) {
+  try {
+    packUpdatePayload({ tag: process.env.UPDATE_TAG ?? '' })
+  } catch (error) {
+    console.error('[pack-update-payload] ' + (error instanceof Error ? error.message : String(error)))
+    process.exit(1)
+  }
+}

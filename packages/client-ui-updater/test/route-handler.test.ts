@@ -19,6 +19,7 @@ function makeService(): UpdaterService {
   return new UpdaterService({
     env: {
       familyVersion: '0.9.1',
+      hostVersion: undefined,
       profileRoot: undefined,
       desktopMarker: undefined,
       packagesRoot: undefined,

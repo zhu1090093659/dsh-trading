@@ -61,14 +61,28 @@ export interface FetchReleaseOptions {
 
 export const GITHUB_API_BASE = 'https://api.github.com'
 
-/** Update payload manifest asset name for a tag, e.g. updates-manifest-v0.2.0.json. */
+/** Update payload manifest asset name for a tag, e.g. updates-manifest-v2-v0.2.0.json. */
 export function manifestAssetName(tagName: string): string {
-  return `updates-manifest-${tagName}.json`
+  return `updates-manifest-v2-${tagName}.json`
 }
 
 /** Update payload zip asset name for a tag, e.g. trading-update-v0.2.0.zip. */
 export function payloadAssetName(tagName: string): string {
   return `trading-update-${tagName}.zip`
+}
+
+const HOST_SEMVER_PATTERN = /^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/
+
+/** Normalize a bundled host string (`@deepseek-ai/dsh@X.Y.Z` or bare `X.Y.Z`) into a semver string. */
+export function normalizeHostVersion(raw: string | undefined): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  if (trimmed === '') return undefined
+  const version = trimmed.startsWith('@deepseek-ai/dsh@')
+    ? trimmed.slice('@deepseek-ai/dsh@'.length)
+    : trimmed
+  const match = HOST_SEMVER_PATTERN.exec(version)
+  return match?.[1]
 }
 
 function parseAsset(raw: unknown): ReleaseAsset | undefined {
@@ -150,9 +164,10 @@ export async function fetchLatestRelease(options: FetchReleaseOptions): Promise<
 
 /** Machine-readable update manifest (the trust anchor for the payload zip). */
 export interface UpdateManifest {
-  schema: 1
+  schema: 2
   version: string
   tag: string
+  host: string
   generatedAt: string
   payload: { file: string; sha256: string; bytes: number }
   packages: Array<{ name: string; version: string }>
@@ -161,7 +176,10 @@ export interface UpdateManifest {
 /** Parse + structurally validate a fetched manifest body. */
 export function parseUpdateManifest(text: string): UpdateManifest {
   const raw = JSON.parse(text) as Record<string, unknown>
-  if (raw.schema !== 1) throw new Error('unsupported updates-manifest schema')
+  if (raw.schema !== 2) throw new Error('unsupported updates-manifest schema')
+  if (typeof raw.host !== 'string' || normalizeHostVersion(raw.host) === undefined) {
+    throw new Error('updates-manifest host missing or malformed')
+  }
   const payload = raw.payload as UpdateManifest['payload'] | undefined
   if (payload === undefined || typeof payload.file !== 'string'
     || typeof payload.sha256 !== 'string' || typeof payload.bytes !== 'number') {
@@ -179,9 +197,10 @@ export function parseUpdateManifest(text: string): UpdateManifest {
     throw new Error('updates-manifest version/tag missing')
   }
   return {
-    schema: 1,
+    schema: 2,
     version: raw.version,
     tag: raw.tag,
+    host: raw.host.trim(),
     generatedAt: typeof raw.generatedAt === 'string' ? raw.generatedAt : '',
     payload,
     packages,
