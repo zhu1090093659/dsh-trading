@@ -5,6 +5,7 @@
  * - 转发控制命令：POST /dshtrading/api/bot-gui/:bot/commands
  * - ACTION_CONFIRM 强确认闸门：control / biometric 动作弹 window.confirm 确认
  */
+import type React from 'react'
 import { useCallback, useEffect, useState } from 'react'
 import type { ActionKind, Card, CardAction } from './contract.ts'
 import { confirmLevelFor } from './contract.ts'
@@ -48,7 +49,7 @@ export interface BotGuiViewProps {
 const STORAGE_KEY_SELECTED_BOT = 'dshtrading.bot-gui.selected-bot.v1'
 export const CONTROL_ACTIONS = ['pause', 'resume', 'kill', 'flatten'] as const
 
-export function BotGuiView({ t }: BotGuiViewProps): JSX.Element {
+export function BotGuiView({ t }: BotGuiViewProps): React.JSX.Element {
   const [bots, setBots] = useState<readonly BotInfo[]>([])
   const [selectedBot, setSelectedBot] = useState<string>(() => {
     try {

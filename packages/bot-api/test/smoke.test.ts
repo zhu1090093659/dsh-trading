@@ -13,7 +13,11 @@ interface Route {
   handler: (req: Partial<IncomingMessage>, res: Partial<ServerResponse>) => Promise<void>
 }
 
-function makeCtx(options: { rejection?: number } = {}): {
+function makeCtx(options: {
+  rejection?: number
+  admit?: () => { readonly peer: unknown } | { readonly rejection: 401 | 403 | 503 }
+  noFence?: boolean
+} = {}): {
   ctx: never
   registered: Route[]
 } {
@@ -21,9 +25,11 @@ function makeCtx(options: { rejection?: number } = {}): {
   const webServer = {
     register: (route: Route) => { registered.push(route) },
   }
-  const connection = {
-    requestRejection: () => options.rejection,
-  }
+  const connection = options.noFence
+    ? {}
+    : options.admit !== undefined
+      ? { admit: options.admit }
+      : { requestRejection: () => options.rejection }
   const webCtx = {
     get: (name: string) => {
       if (name === 'webServer') return webServer
@@ -110,5 +116,36 @@ describe('@dshtrading/client-ui-trading node half', () => {
     await route.handler({ url: '/dshtrading/api/unknown-path', method: 'GET' } as IncomingMessage, res as unknown as ServerResponse)
     expect(head).toBe(404)
     expect(JSON.parse(body)).toMatchObject({ ok: false, code: 'TRADING_PROTOCOL' })
+  })
+
+  it('访客：connection.admit 返回 401/403/503 时拒收，{ peer } 放行，缺方法 fail-closed 401', async () => {
+    // Given 四种 0.2.3-alpha.3 连接准入形态：admit 拒绝 401/403/503、admit 返回 peer、无准入方法
+    const cases: Array<{
+      opt: Parameters<typeof makeCtx>[0]
+      status: number
+      expectedBody?: string
+    }> = [
+      { opt: { admit: () => ({ rejection: 401 }) }, status: 401, expectedBody: 'unauthorized' },
+      { opt: { admit: () => ({ rejection: 403 }) }, status: 403, expectedBody: 'forbidden' },
+      { opt: { admit: () => ({ rejection: 503 }) }, status: 503, expectedBody: 'authentication unavailable' },
+      { opt: { noFence: true }, status: 401, expectedBody: 'unauthorized' },
+      { opt: { admit: () => ({ peer: {} }) }, status: 200 },
+    ]
+    // When 逐一通过 /dshtrading/api/markets 路由处理器
+    for (const c of cases) {
+      const { ctx, registered } = makeCtx(c.opt)
+      apply(ctx)
+      const route = registered[0] as Route
+      let head: number | undefined
+      let body = ''
+      const res = {
+        writeHead: (status: number) => { head = status },
+        end: (text?: string) => { body = text ?? '' },
+      }
+      await route.handler({ url: '/dshtrading/api/markets', method: 'GET' } as IncomingMessage, res as unknown as ServerResponse)
+      // Then 拒绝返回精确状态与正文，peer 返回 200
+      expect(head).toBe(c.status)
+      if (c.expectedBody !== undefined) expect(body).toBe(c.expectedBody)
+    }
   })
 })

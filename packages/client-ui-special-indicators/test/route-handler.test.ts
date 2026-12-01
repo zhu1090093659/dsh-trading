@@ -73,6 +73,37 @@ describe('特殊指标桥路由栅栏', () => {
     expect(calls.length).toBe(0)
   })
 
+  it('访客：connection.admit 拒绝 401/403/503 且缺方法 fail-closed 401，{ peer } 放行', async () => {
+    // Given 真 FinanceClient（注入 fetch）与 0.2.3-alpha.3 connection.admit 形态
+    const calls: string[] = []
+    const client = new FinanceClient({
+      baseUrl: BASE_CONFIG.baseUrl,
+      username: () => 'api',
+      password: () => 'secret',
+      fetchImpl: (async (input: string | URL | Request) => {
+        calls.push(String(input))
+        return new Response(JSON.stringify({ ready: true }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }) as typeof globalThis.fetch,
+    })
+    // When 依次校验 reject 403 / 503 / 缺失 fail-closed / admit peer
+    for (const [conn, expectedStatus] of [
+      [{ admit: () => ({ rejection: 403 }) }, 403],
+      [{ admit: () => ({ rejection: 503 }) }, 503],
+      [{}, 401],
+    ] as const) {
+      const handler = createRouteHandler(client, BASE_CONFIG, conn as never)
+      const { res, state } = fakeRes()
+      await handler(fakeReq('GET', '/basis/snapshot'), res)
+      expect(state.status).toBe(expectedStatus)
+    }
+    expect(calls.length).toBe(0)
+    const allowHandler = createRouteHandler(client, BASE_CONFIG, { admit: () => ({ peer: {} }) })
+    const { res, state } = fakeRes()
+    await allowHandler(fakeReq('GET', '/status'), res)
+    // Then 拒绝时不触网，{ peer } 正常放行
+    expect(state.status).toBe(200)
+  })
+
   it('用户访问白名单外路径得到 404 业务码', async () => {
     // Given: 已通过栅栏
     const { handler } = makeHandler({ rejection: undefined })

@@ -142,7 +142,7 @@ export function buildToolIndex(schemas: readonly ToolSchemaLike[], query?: strin
 
 export function apply(ctx: Context, _config: unknown): void {
   const tools = ctx.tools as unknown as {
-    schemas(scope?: unknown): ToolSchemaLike[]
+    getAll(scope?: unknown): readonly ToolSchemaLike[]
     register(definition: unknown): void
   }
   tools.register(defineTool({
@@ -164,7 +164,7 @@ export function apply(ctx: Context, _config: unknown): void {
     },
     async execute(args: unknown) {
       const a = (args ?? {}) as { query?: string; family?: string }
-      return JSON.stringify(buildToolIndex(tools.schemas(), a.query, a.family))
+      return JSON.stringify(buildToolIndex(tools.getAll(), a.query, a.family))
     },
   }))
 }

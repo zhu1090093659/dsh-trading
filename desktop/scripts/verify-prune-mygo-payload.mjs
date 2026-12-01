@@ -258,22 +258,55 @@ console.log('prune-mygo-payload: fixture cases');
 // 10. the table itself: exact names, known tags, one row per package.
 {
   const names = Object.keys(PLATFORM_PACKAGES);
+  const tagsOf = (spec) => (Array.isArray(spec) ? spec : [spec]);
   check('the table names packages only', names.every((name) => /^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)), names.filter((name) => !/^(@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)).join(','));
   check('the table holds no wildcard', names.every((name) => !/[*?[\]]/.test(name)));
-  check('every table row names a known tag', names.every((name) => PLATFORM_TAGS.includes(PLATFORM_PACKAGES[name])));
+  check('every table row names known tags', names.every((name) => {
+    const tags = tagsOf(PLATFORM_PACKAGES[name]);
+    return tags.length > 0 && tags.every((tag) => PLATFORM_TAGS.includes(tag));
+  }));
   check('every tag keeps itself', PLATFORM_TAGS.every((tag) => keepTags(tag).join(',') === tag));
-  check('the table covers all four tags', PLATFORM_TAGS.every((tag) => names.some((name) => PLATFORM_PACKAGES[name] === tag)));
+  check('the table covers all four tags', PLATFORM_TAGS.every((tag) => names.some((name) => tagsOf(PLATFORM_PACKAGES[name]).includes(tag))));
   check('the win32-process package stays out of the table', PLATFORM_PACKAGES['@deepseek-ai/dsh-win32-process'] === undefined);
 }
 
-// 11. the command line: --dry-run succeeds, an unknown target fails.
+// 11. OS-only CUA packages (cpu-unconstrained multi-arch mappings).
+{
+  const { root } = makeFixture();
+  try {
+    packageFixture(root, 'host', '@deepseek-ai/dsh-cua-macos', { os: ['darwin'] }, { 'lib/cua.js': 120 });
+    packageFixture(root, 'host', '@deepseek-ai/dsh-cua-windows', { os: ['win32', 'linux'] }, { 'lib/cua.js': 120 });
+    const darwinPlan = plan({ root, platform: 'darwin-arm64' });
+    check('OS-only CUA fixture on darwin raises no problem', darwinPlan.problems.length === 0, JSON.stringify(darwinPlan.problems));
+    check('darwin keeps cua-macos and removes cua-windows',
+      darwinPlan.kept.some((item) => item.name === '@deepseek-ai/dsh-cua-macos')
+      && darwinPlan.removed.some((item) => item.name === '@deepseek-ai/dsh-cua-windows'));
+    const winPlan = plan({ root, platform: 'win32-x64' });
+    check('OS-only CUA fixture on win32 raises no problem', winPlan.problems.length === 0, JSON.stringify(winPlan.problems));
+    check('win32 keeps cua-windows and removes cua-macos',
+      winPlan.kept.some((item) => item.name === '@deepseek-ai/dsh-cua-windows')
+      && winPlan.removed.some((item) => item.name === '@deepseek-ai/dsh-cua-macos'));
+  } finally {
+    dropFixture(root);
+  }
+  const mismatch = makeFixture();
+  try {
+    packageFixture(mismatch.root, 'host', '@deepseek-ai/dsh-cua-macos', { os: ['win32'] }, { 'lib/cua.js': 10 });
+    const report = plan({ root: mismatch.root, platform: 'darwin-arm64' });
+    check('OS-only mismatch fails as table problem', report.problems.some((problem) => problem.kind === 'table'), JSON.stringify(report.problems));
+  } finally {
+    dropFixture(mismatch.root);
+  }
+}
+
+// 12. the command line: --dry-run succeeds, an unknown target fails.
 {
   const { root } = makeFixture();
   try {
     const reportFile = path.join(root, 'prune-report.json');
     const dry = spawnSync(process.execPath, [modulePath, '--platform', 'darwin-arm64', '--root', root, '--dry-run', '--report', reportFile], { encoding: 'utf8' });
     check('--dry-run exits 0', dry.status === 0, dry.stderr);
-    check('--dry-run says what it would remove', /platform packages: 39 mapped, 7 removed/.test(dry.stdout), dry.stdout);
+    check('--dry-run says what it would remove', /platform packages: 41 mapped, 7 removed/.test(dry.stdout), dry.stdout);
     check('--dry-run announces it removed nothing', /dry run: nothing was removed/.test(dry.stdout));
     check('--dry-run writes the report', JSON.parse(fs.readFileSync(reportFile, 'utf8')).totals.entries === 8);
     check('--dry-run leaves the payload alone', fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/libreoffice-kit-win32-x64')));
@@ -282,7 +315,7 @@ console.log('prune-mygo-payload: fixture cases');
     const linked = path.join(root, 'linked-scripts');
     fs.symlinkSync(here, linked);
     const throughLink = spawnSync(process.execPath, [path.join(linked, 'prune-mygo-payload.mjs'), '--platform', 'darwin-arm64', '--root', root, '--dry-run'], { encoding: 'utf8' });
-    check('a script reached through a symlinked directory runs', throughLink.status === 0 && /platform packages: 39 mapped/.test(throughLink.stdout), throughLink.stdout + throughLink.stderr);
+    check('a script reached through a symlinked directory runs', throughLink.status === 0 && /platform packages: 41 mapped/.test(throughLink.stdout), throughLink.stdout + throughLink.stderr);
     const bad = spawnSync(process.execPath, [modulePath, '--platform', 'linux-x64', '--root', root, '--dry-run'], { encoding: 'utf8' });
     check('an unknown target exits 1', bad.status === 1, String(bad.status));
     check('an unknown target says why', /no prune rule for platform "linux-x64"/.test(bad.stderr), bad.stderr);

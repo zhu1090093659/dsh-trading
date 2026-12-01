@@ -30,7 +30,19 @@ interface WebServerLike {
 }
 
 interface ConnectionLike {
-  requestRejection(req: IncomingMessage): number | undefined
+  admit?(req: IncomingMessage): { readonly peer: unknown } | { readonly rejection: 401 | 403 | 503 }
+  requestRejection?(req: IncomingMessage): number | undefined
+}
+
+function connectionRejection(connection: ConnectionLike, req: IncomingMessage): number | undefined {
+  if (typeof connection.admit === 'function') {
+    const admission = connection.admit(req)
+    return 'rejection' in admission ? admission.rejection : undefined
+  }
+  if (typeof connection.requestRejection === 'function') {
+    return connection.requestRejection(req)
+  }
+  return 401
 }
 
 class ProxyHttpError extends Error {
@@ -95,10 +107,10 @@ export function createProxyRouteHandler(options: {
   getProxyService: () => NetworkProxyService | undefined
 }): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
   return async (req: IncomingMessage, res: ServerResponse) => {
-    const rejection = options.connection.requestRejection(req)
+    const rejection = connectionRejection(options.connection, req)
     if (rejection !== undefined) {
       res.writeHead(rejection)
-      res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
+      res.end(rejection === 401 ? 'unauthorized' : rejection === 503 ? 'authentication unavailable' : 'forbidden')
       return
     }
     const service = options.getProxyService()

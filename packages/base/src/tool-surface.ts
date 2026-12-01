@@ -66,10 +66,32 @@ export function resolveDeny(
 export function apply(ctx: Context, rawConfig: unknown): void {
   const config = defineConfig(rawConfig)
   const tools = ctx.tools as unknown as {
-    schemas(scope?: unknown): ToolSchemaLike[]
+    getAll(scope?: unknown): readonly ToolSchemaLike[]
     restrict(filter: { allow?: readonly string[]; deny?: readonly string[] }): () => void
   }
-  const deny = resolveDeny(tools.schemas(), config)
-  // 空裁剪必须跳过：restrict 明确拒绝空 filter。
-  if (deny.length > 0) tools.restrict({ deny })
+  const applySurface = (): boolean => {
+    try {
+      const deny = resolveDeny(tools.getAll(), config)
+      // 空裁剪必须跳过：restrict 明确拒绝空 filter。
+      if (deny.length > 0) tools.restrict({ deny })
+      return true
+    } catch (error) {
+      if ((error as { code?: string } | null | undefined)?.code === 'TOOL_REGISTRY_UNAVAILABLE') return false
+      throw error
+    }
+  }
+  if (!applySurface()) {
+    let settling = false
+    const disposeListener = ctx.on('tools/change', () => {
+      if (settling) return
+      settling = true
+      try {
+        if (applySurface()) disposeListener()
+        else settling = false
+      } catch (error) {
+        settling = false
+        throw error
+      }
+    })
+  }
 }

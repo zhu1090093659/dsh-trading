@@ -21,7 +21,7 @@
     "test": "vitest run"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "^4.1.0",
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
     "tsdown": "^0.22.0",
     "vitest": "^3.0.0"
   }

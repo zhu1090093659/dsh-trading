@@ -65,7 +65,7 @@ pnpm i18n:check   # i18n 审计
 pnpm ui:check     # UI 功能验收
 ```
 
-Node 版本跟随根 `package.json` 的 `engines`（`^22.19.0 || >=24.0.0`），包管理器为 `pnpm@11`。
+Node 版本跟随根 `package.json` 的 `engines`（`^24.22.3 || >=26.13.1`），包管理器为 `pnpm@11`。
 
 ### 刷新 profile 的包副本
 

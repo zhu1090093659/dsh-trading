@@ -16,6 +16,7 @@ import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import path from 'node:path'
 import { dshHomeDir } from '@dshtrading/dsh-home'
+import { registerToolIfAbsent } from '@dshtrading/api'
 import { countGraphSummary } from './graph.ts'
 import type { KnowledgeCardStore } from './types.ts'
 import { createFileKnowledgeCardStore } from './knowledge-fs.ts'
@@ -110,7 +111,7 @@ export function registerKnowledgeTools(ctx: Context, deps: KnowledgePluginDeps):
       (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingEvents', false) as TradingEventsPublisher | undefined
 
     const register = (tool: ReturnType<typeof defineTool>) => {
-      if (tools.get(tool.name) === undefined) tools.register(tool)
+      registerToolIfAbsent(tools, tool)
     }
     register(createKnowledgeIngestTool(deps.store, {
       onWritten: () => events()?.emit('knowledge'),

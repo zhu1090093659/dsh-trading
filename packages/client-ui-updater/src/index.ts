@@ -5,7 +5,7 @@
  *   release notes）、POST /apply（增量更新管线，立即返回运行中快照，UI 轮询）。
  * - 路由挂独立前缀 /dshtrading/api/updater（webserver 最长前缀匹配，天然盖过
  *   行情桥的 /dshtrading/api，互不改对方的 handler）；与官方 RPC 通道同款栅栏
- *   （connection.requestRejection：Host/Origin fence + browser auth cookie）。
+ *   （connection.admit：Host/Origin fence + browser auth cookie，兼容旧 requestRejection）。
  * - headless 宿主无 webServer/connection：ctx.inject 子插件挂起，服务定时器
  *   照常（supported=false 时 auto-check 自关闭），profile 零副作用。
  *
@@ -29,7 +29,19 @@ interface WebServerLike {
 }
 
 interface ConnectionLike {
-  requestRejection(req: IncomingMessage): number | undefined
+  admit?(req: IncomingMessage): { readonly peer: unknown } | { readonly rejection: 401 | 403 | 503 }
+  requestRejection?(req: IncomingMessage): number | undefined
+}
+
+function connectionRejection(connection: ConnectionLike, req: IncomingMessage): number | undefined {
+  if (typeof connection.admit === 'function') {
+    const admission = connection.admit(req)
+    return 'rejection' in admission ? admission.rejection : undefined
+  }
+  if (typeof connection.requestRejection === 'function') {
+    return connection.requestRejection(req)
+  }
+  return 401
 }
 
 function sendJson(res: ServerResponse, status: number, payload: unknown): void {
@@ -44,6 +56,51 @@ function sendJson(res: ServerResponse, status: number, payload: unknown): void {
 function repoSlug(): string {
   const configured = process.env.DSH_TRADING_UPDATE_REPO
   return configured !== undefined && configured.trim() !== '' ? configured.trim() : UPDATE_REPO
+}
+
+/**
+ * Create the HTTP handler for `/dshtrading/api/updater/*`, gated by the host connection fence.
+ */
+export function createUpdaterRouteHandler(
+  service: UpdaterService,
+  connection: ConnectionLike,
+): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
+  return async (req: IncomingMessage, res: ServerResponse) => {
+    // 同官方 RPC 通道栅栏（行情桥同构）：未认证或能力缺失一律 401/403/503。
+    const rejection = connectionRejection(connection, req)
+    if (rejection !== undefined) {
+      res.writeHead(rejection)
+      res.end(rejection === 401 ? 'unauthorized' : rejection === 503 ? 'authentication unavailable' : 'forbidden')
+      return
+    }
+    const url = new URL(req.url ?? '/', 'http://dsh.local')
+    const mount = '/dshtrading/api/updater'
+    const raw = url.pathname
+    const sub = raw === mount || raw.startsWith(`${mount}/`) ? raw.slice(mount.length) || '/' : raw
+    try {
+      if (req.method === 'GET' && sub === '/state') {
+        sendJson(res, 200, service.snapshot())
+        return
+      }
+      if (req.method === 'GET' && sub === '/check') {
+        const force = url.searchParams.get('force') === '1'
+        sendJson(res, 200, await service.check(force))
+        return
+      }
+      if (req.method === 'POST' && sub === '/apply') {
+        sendJson(res, 200, await service.apply())
+        return
+      }
+      sendJson(res, 404, { ok: false, code: 'UPDATER_ROUTE_NOT_FOUND', message: 'unknown updater route: ' + sub })
+    } catch (error) {
+      if (error instanceof UpdaterError) {
+        const status = error.code === 'UPDATER_BUSY' ? 409 : 400
+        sendJson(res, status, { ok: false, code: error.code, message: error.message })
+        return
+      }
+      sendJson(res, 200, { ok: false, code: 'UPDATER_UNKNOWN', message: error instanceof Error ? error.message : String(error) })
+    }
+  }
 }
 
 /**
@@ -79,42 +136,7 @@ export function apply(ctx: Context): void {
     const route = {
       kind: 'prefix' as const,
       path: '/dshtrading/api/updater',
-      handler: async (req: IncomingMessage, res: ServerResponse) => {
-        // 同官方 RPC 通道栅栏（行情桥同构）：未认证一律 401/403。
-        const rejection = connection.requestRejection(req)
-        if (rejection !== undefined) {
-          res.writeHead(rejection)
-          res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
-          return
-        }
-        const url = new URL(req.url ?? '/', 'http://dsh.local')
-        const mount = '/dshtrading/api/updater'
-        const raw = url.pathname
-        const sub = raw === mount || raw.startsWith(`${mount}/`) ? raw.slice(mount.length) || '/' : raw
-        try {
-          if (req.method === 'GET' && sub === '/state') {
-            sendJson(res, 200, service.snapshot())
-            return
-          }
-          if (req.method === 'GET' && sub === '/check') {
-            const force = url.searchParams.get('force') === '1'
-            sendJson(res, 200, await service.check(force))
-            return
-          }
-          if (req.method === 'POST' && sub === '/apply') {
-            sendJson(res, 200, await service.apply())
-            return
-          }
-          sendJson(res, 404, { ok: false, code: 'UPDATER_ROUTE_NOT_FOUND', message: 'unknown updater route: ' + sub })
-        } catch (error) {
-          if (error instanceof UpdaterError) {
-            const status = error.code === 'UPDATER_BUSY' ? 409 : 400
-            sendJson(res, status, { ok: false, code: error.code, message: error.message })
-            return
-          }
-          sendJson(res, 200, { ok: false, code: 'UPDATER_UNKNOWN', message: error instanceof Error ? error.message : String(error) })
-        }
-      },
+      handler: createUpdaterRouteHandler(service, connection),
     }
     ctx.effect(() => webServer.register(route), 'dsh-trading-client-ui-updater: /dshtrading/api/updater route')
   })

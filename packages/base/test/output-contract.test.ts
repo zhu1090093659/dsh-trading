@@ -9,13 +9,13 @@ async function createRuntime() {
   const require = createRequire(import.meta.url)
   const sdkRequire = createRequire(require.resolve('@deepseek-ai/dsh-tools'))
   const { SystemPrompt } = await import(sdkRequire.resolve('@deepseek-ai/dsh-system-prompt'))
-  // 0.2.2 起工具执行拆成按 Agent 作用域选择的插件：只注册工具而没有加载执行器时
-  // execute 抛 ToolExecutorUnavailableError，用官方原生执行器补齐组合。
-  const { NativeToolExecutor } = await import(sdkRequire.resolve('@deepseek-ai/dsh-tool-executor-native'))
+  // 0.2.3 起工具执行拆成按作用域选择根注册表：只注册工具而没有挂载根注册表时
+  // execute 抛 ToolRegistryUnavailableError，用官方原生根注册表补齐组合。
+  const { NativeToolRegistry } = await import(sdkRequire.resolve('@deepseek-ai/dsh-tools/pipeline'))
   const ctx = new Context()
   new SystemPrompt(ctx, SystemPrompt.Config({}))
   const runtime = new ToolRuntime(ctx)
-  runtime.setExecutor(new NativeToolExecutor(ctx))
+  runtime.setRoot(new NativeToolRegistry())
   return runtime
 }
 

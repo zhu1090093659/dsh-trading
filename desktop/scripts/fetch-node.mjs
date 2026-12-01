@@ -6,7 +6,7 @@
  * directory per shipped target under desktop/resources/runtime/node-<os>-<cpu>.
  * Every download is verified against the release's SHASUMS256.txt.
  *
- * Usage: node scripts/fetch-node.mjs [v24.20.0]
+ * Usage: node scripts/fetch-node.mjs [v24.22.3]
  */
 
 import { createHash } from 'node:crypto';
@@ -20,7 +20,7 @@ import { createRequire } from 'node:module';
 const require = createRequire(import.meta.url);
 const { parseShasums } = require('../src/runtime.cjs');
 
-const DEFAULT_NODE_VERSION = 'v24.20.0';
+const DEFAULT_NODE_VERSION = 'v24.22.3';
 // distOs is Node's own archive naming (win, not win32); the staged
 // directory keeps the Electron ${os}-${arch} naming for extraResources.
 const TARGETS = [

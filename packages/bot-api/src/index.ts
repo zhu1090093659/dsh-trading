@@ -62,10 +62,23 @@ interface WebServerLike {
 }
 
 interface ConnectionLike {
-  /** 返回拒绝状态码（401/403），undefined = 已认证放行（alpha.2 官方栅栏，同 /api）。 */
-  requestRejection(req: IncomingMessage): number | undefined
+  /** 0.2.3-alpha.3 官方连接准入：{ peer } 放行，{ rejection: 401|403|503 } 拒绝。 */
+  admit?(req: IncomingMessage): { readonly peer: unknown } | { readonly rejection: 401 | 403 | 503 }
+  /** 旧版及 botFence 兼容栅栏：返回拒绝状态码，undefined = 放行。 */
+  requestRejection?(req: IncomingMessage): number | undefined
   /** 铸造 in-process Peer（Peer 归读取该服务的 ctx 所有）；老宿主与 botFence 没有这个面。 */
   createPeer?(options: { principal: { kind: 'owner' } }): PeerLike
+}
+
+function connectionRejection(connection: ConnectionLike, req: IncomingMessage): number | undefined {
+  if (typeof connection.admit === 'function') {
+    const admission = connection.admit(req)
+    return 'rejection' in admission ? admission.rejection : undefined
+  }
+  if (typeof connection.requestRejection === 'function') {
+    return connection.requestRejection(req)
+  }
+  return 401
 }
 
 /** 本插件不硬依赖任何服务（headless 宿主零要求）；web 面依赖在 apply 内声明。 */
@@ -305,12 +318,12 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
       kind: 'prefix' as const,
       path: '/dshtrading/api',
       handler: async (req: IncomingMessage, res: ServerResponse) => {
-        // 与官方 RPC 通道同款栅栏（alpha.2 dsh-client-connection register 同构）：
-        // Host/Origin fence + browser auth cookie，未认证一律 401/403。
-        const rejection = connection.requestRejection(req)
+        // 与官方 RPC 通道同款栅栏（0.2.3 connection.admit；兼容 botFence requestRejection）：
+        // Host/Origin fence + browser auth cookie，未认证或能力缺失一律 fail-closed 401/403/503。
+        const rejection = connectionRejection(connection, req)
         if (rejection !== undefined) {
           res.writeHead(rejection)
-          res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
+          res.end(rejection === 401 ? 'unauthorized' : rejection === 503 ? 'authentication unavailable' : 'forbidden')
           return
         }
         try {

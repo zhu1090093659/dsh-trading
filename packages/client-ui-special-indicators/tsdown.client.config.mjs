@@ -7,9 +7,14 @@ const ID = '@dshtrading/client-ui-special-indicators'
 
 const PLATFORM_EXTERNALS = [
   'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis',
+  'zod', '@tanstack/react-virtual',
   '@deepseek-ai/dsh-client-store',
   '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-ui-slots/client',
   '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
+  '@deepseek-ai/dsh-client-ui-dockkit',
+  '@deepseek-ai/dsh-client-ui-dockkit/client',
 ]
 
 const PACKAGE_EXTERNALS = [
@@ -19,6 +24,7 @@ const PACKAGE_EXTERNALS = [
   '@deepseek-ai/dsh-client-ui-renderer',
   '@deepseek-ai/dsh-api-remotes',
   '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-ui-slots/client',
   '@deepseek-ai/dsh-client-store',
   '@deepseek-ai/cordis',
   'react', 'react/jsx-runtime',

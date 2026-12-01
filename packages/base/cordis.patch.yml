@@ -147,7 +147,7 @@
     # 用户 profile 再挂同一行是覆盖而非双挂；另起 dsh-trading- 前缀会让两个 provider 同时
     # 注册同样三个技能，同名优先级与卸载清理直接回归。
     # 不写 assetRoot/node/cli —— 官方默认值在 CLI 与桌面两种形态都成立（2026-10-03 实测）：
-    #   assetRoot = 包内 assets/（含 office-docx/pptx/xlsx + scripts/check_office.py）
+    #   assetRoot = 包内 assets/（含 office + scripts/check_office.py）
     #   node      = process.execPath（桌面 host 是 spawn 出来的真 Node 子进程，非 Electron 进程）
     #   cli       = import.meta.resolve('@deepseek-ai/libreoffice-kit/package.json') 同级 lib/cli.js
     # 三者都落在宿主安装树（全局 dsh 的 node_modules，或 desktop resources/runtime/host）；

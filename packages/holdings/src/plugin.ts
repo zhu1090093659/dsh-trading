@@ -18,6 +18,7 @@ import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import path from 'node:path'
 import { dshHomeDir } from '@dshtrading/dsh-home'
+import { registerToolIfAbsent } from '@dshtrading/api'
 import type { HoldingsStore } from './types.ts'
 import type { FxService } from './fx.ts'
 import { createFxService } from './fx.ts'
@@ -75,7 +76,7 @@ export function registerHoldingsTools(ctx: Context, deps: HoldingsPluginDeps): v
       (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingEvents', false) as TradingEventsPublisher | undefined
 
     const register = (tool: ReturnType<typeof defineTool>) => {
-      if (tools.get(tool.name) === undefined) tools.register(tool)
+      registerToolIfAbsent(tools, tool)
     }
     const onWritten = () => events()?.emit('holdings')
     register(createHoldingsStageTool(deps.store, { onWritten }))

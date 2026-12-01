@@ -24,7 +24,7 @@ jobs:
       - uses: pnpm/action-setup@v4   # 版本读 package.json 的 packageManager 字段
       - uses: actions/setup-node@v4
         with:
-          node-version: '22'
+          node-version: '24'
           cache: pnpm
 
       # SDK（@deepseek-ai/*）由 npm 官方源解析，cohort 版本由 lockfile + pnpm-workspace.yaml 的
@@ -101,15 +101,13 @@ jobs:
       matrix:
         include:
           - os: ubuntu-latest
-            node: '22'
-          - os: ubuntu-latest
             node: '24'
           # Windows 信号前移（2026-09-06）：此前 Windows 只在 desktop-release
           # tag 管线被测，v0.1.2/v0.1.4 两次都在发版当天才暴露 Windows 专属
           # 故障（chmod 语义、CRLF 检出等）。本 entry 与发版管线同源
           # （install+build+test）。静态门禁已在 static-gates 单点覆盖，不在此重复。
           - os: windows-latest
-            node: '22'   # 与 desktop-release 管线一致
+            node: '24'   # 与 desktop-release 管线一致
 
     steps:
       - uses: actions/checkout@v4

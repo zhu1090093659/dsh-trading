@@ -127,6 +127,28 @@ describe('/dshtrading/api/proxy 宿主路由', () => {
     expect(JSON.parse(res2.body)).toMatchObject({ ok: false, code: 'PROXY_UNAVAILABLE' })
   })
 
+  it('用户：connection.admit 返回 rejection 403/503 与空连接 fail-closed 401，{ peer } 放行', async () => {
+    // Given 四种 0.2.3-alpha.3 连接准入形态
+    const cases: Array<{ conn: unknown; status: number }> = [
+      { conn: { admit: () => ({ rejection: 403 }) }, status: 403 },
+      { conn: { admit: () => ({ rejection: 503 }) }, status: 503 },
+      { conn: {}, status: 401 },
+      { conn: { admit: () => ({ peer: {} }) }, status: 503 },
+    ]
+    // When 请求 /dshtrading/api/proxy/status（无代理服务）
+    for (const c of cases) {
+      const handler = createProxyRouteHandler({
+        connection: c.conn as never,
+        getProxyService: () => undefined,
+      })
+      const r = makeFakeRes()
+      await handler(makeFakeReq('GET', '/dshtrading/api/proxy/status'), r.res)
+      const out = await r.done
+      // Then 拒绝请求止于 auth fence，{ peer } 进入 handler（无服务返回 503 PROXY_UNAVAILABLE）
+      expect(out.status).toBe(c.status)
+    }
+  })
+
   it('用户：GET /status 与 ?refresh=1 返回脱敏代理状态，POST /test 探测白名单目标并拦非法 target', async () => {
     // Given: 挂载了真实 NetworkProxyService（注入可控系统探测与 fetch）的路由处理器
     let probeCalls = 0

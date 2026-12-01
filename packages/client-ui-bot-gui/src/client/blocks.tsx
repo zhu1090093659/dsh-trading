@@ -4,6 +4,7 @@
  * 零第三方依赖。
  */
 // Pure React block components
+import type React from 'react'
 import { useMemo, useState } from 'react'
 import { CARD_TYPES, type Card, type CardAction, type CardField } from './contract.ts'
 import styles from './cockpit.module.css'
@@ -83,7 +84,7 @@ export function freshnessText(fetchedAtMs: number | undefined, nowMs: number, t:
   return t('bot.dataStale', { min: Math.round(seconds / 60) })
 }
 
-export function CardView({ card, onAction, disabled = false, t }: { readonly card: CockpitCard } & BlockRenderProps): JSX.Element {
+export function CardView({ card, onAction, disabled = false, t }: { readonly card: CockpitCard } & BlockRenderProps): React.JSX.Element {
   const operable = card.operable !== false
   return (
     <li
@@ -134,7 +135,7 @@ export function CardView({ card, onAction, disabled = false, t }: { readonly car
   )
 }
 
-export function DeskHome({ cards, onAction, disabled, t }: { readonly cards: readonly CockpitCard[] } & BlockRenderProps): JSX.Element {
+export function DeskHome({ cards, onAction, disabled, t }: { readonly cards: readonly CockpitCard[] } & BlockRenderProps): React.JSX.Element {
   const home = cards.filter((c) => c.cardType === 'desk-summary' || c.cardType === 'risk-state' || c.cardType === 'freshness')
   return (
     <section className={styles.section} aria-label="desk-home">
@@ -144,7 +145,7 @@ export function DeskHome({ cards, onAction, disabled, t }: { readonly cards: rea
   )
 }
 
-export function DecisionFeed({ cards, onAction, disabled, t }: { readonly cards: readonly CockpitCard[] } & BlockRenderProps): JSX.Element {
+export function DecisionFeed({ cards, onAction, disabled, t }: { readonly cards: readonly CockpitCard[] } & BlockRenderProps): React.JSX.Element {
   const feed = cards.filter((c) => c.cardType === 'decision' || c.cardType === 'trigger-trace')
   // 最新在前：服务端按 journal 顺序（旧→新）下发，反转成新→旧再切页，第 1 页即最新记录。
   const newestFirst = useMemo(() => [...feed].reverse(), [cards, feed.length])
@@ -193,7 +194,7 @@ export function DecisionFeed({ cards, onAction, disabled, t }: { readonly cards:
   )
 }
 
-export function PositionsAndOrders({ cards, onAction, disabled, t }: { readonly cards: readonly CockpitCard[] } & BlockRenderProps): JSX.Element {
+export function PositionsAndOrders({ cards, onAction, disabled, t }: { readonly cards: readonly CockpitCard[] } & BlockRenderProps): React.JSX.Element {
   const rows = cards.filter((c) => c.cardType === 'position' || c.cardType === 'order')
   return (
     <section className={styles.section} aria-label="positions-and-orders">
@@ -203,7 +204,7 @@ export function PositionsAndOrders({ cards, onAction, disabled, t }: { readonly 
   )
 }
 
-export function EscalationInbox({ cards, onAction, disabled, t }: { readonly cards: readonly CockpitCard[] } & BlockRenderProps): JSX.Element {
+export function EscalationInbox({ cards, onAction, disabled, t }: { readonly cards: readonly CockpitCard[] } & BlockRenderProps): React.JSX.Element {
   const inbox = cards.filter((c) => c.cardType === 'escalation')
   return (
     <section className={styles.section} aria-label="escalation-inbox">
@@ -213,7 +214,7 @@ export function EscalationInbox({ cards, onAction, disabled, t }: { readonly car
   )
 }
 
-export function MandateAndLedger({ cards, onAction, disabled, t }: { readonly cards: readonly CockpitCard[] } & BlockRenderProps): JSX.Element {
+export function MandateAndLedger({ cards, onAction, disabled, t }: { readonly cards: readonly CockpitCard[] } & BlockRenderProps): React.JSX.Element {
   const rows = cards.filter((c) => c.cardType === 'mandate-status' || c.cardType === 'journal-gap')
   return (
     <section className={styles.section} aria-label="mandate-and-ledger">
@@ -223,7 +224,7 @@ export function MandateAndLedger({ cards, onAction, disabled, t }: { readonly ca
   )
 }
 
-export function SystemNotices({ cards, onAction, disabled, t }: { readonly cards: readonly CockpitCard[] } & BlockRenderProps): JSX.Element {
+export function SystemNotices({ cards, onAction, disabled, t }: { readonly cards: readonly CockpitCard[] } & BlockRenderProps): React.JSX.Element {
   const notices = cards.filter((c) => c.cardType === 'system-notice' || c.cardType === 'control-panel')
   return (
     <section className={styles.section} aria-label="system-notices">
@@ -233,7 +234,7 @@ export function SystemNotices({ cards, onAction, disabled, t }: { readonly cards
   )
 }
 
-export function UnknownCards({ cards, t }: { readonly cards: readonly CockpitCard[]; readonly t: (key: string) => string }): JSX.Element | null {
+export function UnknownCards({ cards, t }: { readonly cards: readonly CockpitCard[]; readonly t: (key: string) => string }): React.JSX.Element | null {
   const known = new Set<string>(CARD_TYPES)
   const unknown = cards.filter((c) => !known.has(c.cardType))
   if (unknown.length === 0) return null

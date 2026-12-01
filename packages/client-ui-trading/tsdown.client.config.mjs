@@ -5,17 +5,23 @@ import { transform } from 'lightningcss'
 
 const ID = '@dshtrading/client-ui-trading'
 
-// 平台种子词（packages/client/web/src/seed.ts）：浏览器 require 只解析这 8 个 +
+// 平台种子词与共享 UI 运行时：浏览器 require 解析宿主预置模块 +
 // 各插件自身 factory。本包运行时 import 的 SDK 值只有 ui-slots（resolveSlotLabel）。
 const PLATFORM_EXTERNALS = [
   'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis',
+  'zod', '@tanstack/react-virtual',
   '@deepseek-ai/dsh-client-store',
   '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-ui-slots/client',
   '@deepseek-ai/dsh-client-ui-primitives',
+  '@deepseek-ai/dsh-client-ui-primitives/client',
+  '@deepseek-ai/dsh-client-ui-dockkit',
+  '@deepseek-ai/dsh-client-ui-dockkit/client',
 ]
 
 const PACKAGE_EXTERNALS = [
   '@deepseek-ai/dsh-client-ui-slots',
+  '@deepseek-ai/dsh-client-ui-slots/client',
   'react', 'react/jsx-runtime',
 ]
 

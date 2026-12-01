@@ -25,7 +25,12 @@ import {
   type SkillProvider,
 } from '@deepseek-ai/dsh-skill'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { DerivativesData, DerivativesHistory, MarketDataService } from '@dshtrading/api'
+import {
+  registerToolIfAbsent,
+  type DerivativesData,
+  type DerivativesHistory,
+  type MarketDataService,
+} from '@dshtrading/api'
 import { aggregateNews, deriveSymbolTokens, type AggregateNewsOptions } from './news.js'
 import { derivativesFailure, fetchCryptoDerivatives, normalizeBinanceFuturesSymbol, renderDerivativesData } from './derivatives.js'
 import { fetchCryptoFundamentals, renderCryptoFundamentals } from './fundamentals.js'
@@ -278,14 +283,12 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const registerOnce = (tool: ReturnType<typeof defineTool>): void => {
-    if (tools.get(tool.name) !== undefined) {
+    registerToolIfAbsent(tools, tool, () => {
       ctx.logger('dsh-trading-crypto-kit').info(
         '[dsh-trading-crypto-kit] tool %s already registered by another provider — skipped (mutual exclusion)',
         tool.name,
       )
-      return
-    }
-    tools.register(tool)
+    })
   }
 
   registerOnce(createFundingRateTool())

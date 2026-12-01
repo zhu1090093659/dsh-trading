@@ -7,6 +7,7 @@ import { liveTradingEnabled } from '@dshtrading/authority'
 import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
+import { registerToolIfAbsent } from '@dshtrading/api'
 import Schema from '@deepseek-ai/schemastery'
 import type {
   AccountBalance,
@@ -212,7 +213,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.inject(['tools'], (ctx) => {
     const tools = ctx.tools as unknown as { register(d: unknown): void; get(n: string): unknown }
     const register = (t: ReturnType<typeof defineTool>) => {
-      if (tools.get(t.name) === undefined) tools.register(t)
+      registerToolIfAbsent(tools, t)
     }
 
     register(defineTool({

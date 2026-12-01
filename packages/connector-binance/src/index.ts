@@ -19,7 +19,7 @@ import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { createGetIndicatorsTool } from '@dshtrading/indicators/tool'
 import type { DerivativesData, DerivativesHistory, Disposable, InstrumentRef, Interval, Kline, MarketDataService, Orderbook, Ticker, TradeTick } from '@dshtrading/api'
-import { instrumentFormOf } from '@dshtrading/api'
+import { instrumentFormOf, registerToolIfAbsent } from '@dshtrading/api'
 import { BinanceRestClient, INTERVAL_VOCABULARY, TradingServiceError, normalizeBinanceFuturesSymbol } from './rest.js'
 import type { BinanceRestOptions } from './rest.js'
 
@@ -36,14 +36,12 @@ interface ToolsServiceLike {
  */
 function registerTool(ctx: Context, tool: ReturnType<typeof defineTool>, log: LogLike): void {
   const tools = ctx.tools as unknown as ToolsServiceLike
-  if (tools.get(tool.name) !== undefined) {
+  registerToolIfAbsent(tools, tool, () => {
     log.warn(
       '[dsh-trading-crypto-connector-binance] tool %s already registered by another provider — skipped (mutual exclusion: at most one crypto connector/toolset may be active)',
       tool.name,
     )
-    return
-  }
-  tools.register(tool)
+  })
 }
 
 export * from './rest.js'

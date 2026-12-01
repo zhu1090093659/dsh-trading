@@ -2,9 +2,10 @@
  * 外部工具调用网关 MCP（Streamable HTTP）、OpenAPI 3.1 与高级安全策略 BDD 测试（零 mock、零 sleep）。
  */
 import { Context } from '@deepseek-ai/cordis'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { request as httpRequest } from 'node:http'
@@ -35,15 +36,16 @@ const TEST_TOKEN = 'c'.repeat(64)
 
 async function bootMcpHarness() {
   const ctx = new Context()
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  ctx.tools.setExecutor(new NativeToolExecutor(ctx))
 
   let toolsCtx: Context = ctx
   ctx.inject(['tools'], (c) => {
     toolsCtx = c
   })
   await new Promise(resolve => setImmediate(resolve))
+  toolsCtx.tools.setRoot(new NativeToolRegistry())
 
   toolsCtx.tools.register(defineTool({
     name: 'routing_get',

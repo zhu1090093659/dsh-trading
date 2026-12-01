@@ -1,8 +1,8 @@
 # DSH 上游升级检查清单（upstream upgrade checklist）
 
-> 2026-08-30 架构评审整改 #7；2026-11-06 基线口径更新。版本基线铁律：SDK cohort 以
+> 2026-08-30 架构评审整改 #7；2026-12-01 基线口径更新。版本基线铁律：SDK cohort 以
 > pnpm-workspace.yaml overrides 块钉住的 npm `@deepseek-ai/*` 版本为准（现为
-> 0.2.2-rc.5 世代，随宿主 CLI 同批升级；选择/安装/验收流程走全局 skill `dsh-sdk-upgrade`），
+> 0.2.3-alpha.3 世代，随宿主 CLI 同批升级；选择/安装/验收流程走全局 skill `dsh-sdk-upgrade`），
 > 本仓多处**复刻/寄生**宿主机制，升级宿主版本 = 逐项对照本清单。顺序：先只读抽核，再改基线，最后全量验收。
 
 ## 0. 基线变更
@@ -51,7 +51,7 @@
   语义（注册表模式依赖）；
 - [ ] settings seam：`installSettingsSection` 签名与 settings/updated 事件；
 - [ ] tools/pre-execute waterfall 签名与 approval fail-closed 三态（serviceAsk 降级）；
-- [ ] webServer.register / connection.requestRejection 认证栅栏（行情桥挂载面）。
+- [ ] webServer.register / connection.admit 认证栅栏（行情桥挂载面）。
 
 ## 4. 验收
 

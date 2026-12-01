@@ -336,6 +336,7 @@ function applyPresentation(agent, state, policy) {
   // The disposer restores the deployment-default (native) presentation; it is
   // kept on the state so a post-compaction reset can release PTC Mode and
   // let the phase-1 catalog filter see the native tool list again.
+  if (typeof tools.presentAs !== 'function') return
   state.presentationDisposer = tools.presentAs('code')
   state.presentationApplied = true
   // #1128: Broadcast presentation switch so external discipline / analysis
@@ -364,6 +365,17 @@ function registryView(agent) {
       const view = tools.view(agent)
       if (view?.knownNames instanceof Set && view.restrictableNames instanceof Set) {
         return { names: view.knownNames, restrictable: view.restrictableNames }
+      }
+    }
+    if (typeof tools.getAll === 'function') {
+      const definitions = tools.getAll(agent)
+      if (Array.isArray(definitions)) {
+        return {
+          names: new Set(definitions
+            .map(definition => definition?.name)
+            .filter(toolName => typeof toolName === 'string')),
+          restrictable: undefined,
+        }
       }
     }
     if (typeof tools.definitions === 'function') {

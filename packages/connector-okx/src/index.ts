@@ -45,7 +45,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
-import { instrumentFormOf } from '@dshtrading/api'
+import { instrumentFormOf, registerToolIfAbsent } from '@dshtrading/api'
 import type {
   AccountBalance,
   DerivativesData,
@@ -1371,7 +1371,7 @@ interface ToolsServiceLike {
  */
 function registerTool(ctx: Context, tool: ReturnType<typeof defineTool>, log: LogLike): void {
   const tools = ctx.tools as unknown as ToolsServiceLike
-  if (tools.get(tool.name) !== undefined) {
+  registerToolIfAbsent(tools, tool, () => {
     log.warn(
       '[dsh-trading-crypto-connector-okx] tool %s already registered — skipped. If this name belongs to the host-plane '
       + '@dshtrading/base/market-tools read-only family (crypto_get_positions/_get_balance/_get_order) this is expected and the '
@@ -1379,9 +1379,7 @@ function registerTool(ctx: Context, tool: ReturnType<typeof defineTool>, log: Lo
       + 'dshtrading.markets.crypto.provider.',
       tool.name,
     )
-    return
-  }
-  tools.register(tool)
+  })
 }
 
 /* ------------------------------------------------------------------ */

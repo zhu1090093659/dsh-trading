@@ -73,7 +73,7 @@ jobs:
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
           registry-url: https://registry.npmjs.org/
 
@@ -124,7 +124,7 @@ jobs:
       - uses: pnpm/action-setup@v4   # 版本读根 package.json 的 packageManager 字段
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       # 发布门禁：与 ci.yml 同源的构建 + 测试，全绿才允许打包
@@ -226,7 +226,7 @@ jobs:
       - uses: pnpm/action-setup@v4   # 版本读根 package.json 的 packageManager 字段
       - uses: actions/setup-node@v4
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
 
       # 版本与 desktop/mygo/go.mod 的 go 1.27.3 指令逐字对齐；action 与钉法照抄

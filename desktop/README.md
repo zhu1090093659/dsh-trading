@@ -49,7 +49,7 @@ The trading plugins are not published to npm, so `build-runtime.mjs` packs every
 
 ### Prerequisites
 
-The build machine needs Node 22+ and pnpm 11 (the repository toolchain). The packaged app itself needs nothing.
+The build machine needs Node ^24.22.3 || >=26.13.1 and pnpm 11 (the repository toolchain). The packaged app itself needs nothing.
 
 ### Steps
 

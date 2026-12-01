@@ -21,6 +21,7 @@ interface Assembly {
 interface ToolRegistry {
   view?: () => { knownNames: Set<string>; restrictableNames: Set<string> }
   definitions?: () => { name: string }[]
+  getAll?: (scope?: unknown) => { name: string }[]
   restrict?: (filter: { allow?: string[]; deny?: string[] }) => () => void
 }
 
@@ -289,6 +290,41 @@ describe('工具启动器组装期', () => {
     await hook('agent/status')({ agent, status: 'running' })
 
     // Then 装配体原样返回，不抛错
+    expect(assembled).toEqual(phase1Assembly)
+  })
+
+  it('用户：兼容 0.2.3 getAll() 注册表并在根注册表尚未挂载时不崩溃', async () => {
+    // Given 仅提供 getAll()（0.2.3 ToolsService 形态）的注册表与未挂载根注册表的退化情形
+    const { apply } = await loadPlugin()
+    const { ctx, hook } = mount()
+    apply(ctx, config)
+    const masks: string[][] = []
+    const getAllTools: ToolRegistry = {
+      getAll: () => fullSurface.map(name => ({ name })),
+      restrict: (filter) => {
+        masks.push([...(filter.allow ?? [])])
+        return () => {}
+      },
+    }
+    const unavailableTools: ToolRegistry = {
+      getAll: () => {
+        const err = new Error('unavailable') as Error & { code: string }
+        err.code = 'TOOL_REGISTRY_UNAVAILABLE'
+        throw err
+      },
+      restrict: () => () => {},
+    }
+
+    // When 分别在 running 边界激活两种 agent
+    await hook('agent/status')({ agent: agentWith(sessionWith(), getAllTools), status: 'running' })
+    const assembled = await hook('system-prompt/assemble')(
+      phase1Assembly,
+      { agent: agentWith(sessionWith(), unavailableTools) },
+      async () => phase1Assembly,
+    ) as Assembly
+
+    // Then getAll 注册表安装首轮最小集掩码，根未挂载时不崩溃
+    expect(masks).toEqual([['bash', 'holdings_list', 'routing_get']])
     expect(assembled).toEqual(phase1Assembly)
   })
 })

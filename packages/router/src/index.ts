@@ -30,15 +30,16 @@ import Schema from '@deepseek-ai/schemastery'
 import type { Volatile } from '@deepseek-ai/cosmokit'
 import type { SettingsNamespace } from '@deepseek-ai/dsh-settings'
 
-import type {
-  MarketDataRegistration,
-  MarketDataRegistry as MarketDataRegistryContract,
-  MarketDataService,
-  MarketRouterService as MarketRouterServiceContract,
-  NewsAggregator,
-  TradeRegistration,
-  TradeRegistry as TradeRegistryContract,
-  TradeService,
+import {
+  registerToolIfAbsent,
+  type MarketDataRegistration,
+  type MarketDataRegistry as MarketDataRegistryContract,
+  type MarketDataService,
+  type MarketRouterService as MarketRouterServiceContract,
+  type NewsAggregator,
+  type TradeRegistration,
+  type TradeRegistry as TradeRegistryContract,
+  type TradeService,
 } from '@dshtrading/api'
 import { createInstrumentsSearchTool, createRoutingGetTool, type RouterToolServices } from './tools.ts'
 import {
@@ -664,7 +665,7 @@ export function apply(ctx: Context, config: Config): void {
       registry: { active: (market) => registry.active(market) },
     }
     for (const tool of [createRoutingGetTool(services), createInstrumentsSearchTool(services)]) {
-      if (tools.get(tool.name) === undefined) tools.register(tool)
+      registerToolIfAbsent(tools, tool)
     }
   })
 

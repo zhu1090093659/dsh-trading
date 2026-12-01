@@ -31,7 +31,7 @@ import {
   type KitConfig,
 } from '@dshtrading/base/role-skills'
 import { createGetIndicatorsTool } from '@dshtrading/indicators/tool'
-import type { MarketDataService } from '@dshtrading/api'
+import { registerToolIfAbsent, type MarketDataService } from '@dshtrading/api'
 import { aggregateNews, type AggregateNewsOptions } from './news.js'
 import { fetchHkFundamentals, renderHkFundamentals } from './fundamentals.js'
 
@@ -161,14 +161,12 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const registerOnce = (tool: ReturnType<typeof defineTool>): void => {
-    if (tools.get(tool.name) !== undefined) {
+    registerToolIfAbsent(tools, tool, () => {
       ctx.logger('dsh-trading-hk-kit').info(
         '[dsh-trading-hk-kit] tool %s already registered by another provider — skipped (mutual exclusion)',
         tool.name,
       )
-      return
-    }
-    tools.register(tool)
+    })
   }
 
   registerOnce(newsTool)

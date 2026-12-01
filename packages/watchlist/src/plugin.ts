@@ -20,6 +20,7 @@ import { Service } from '@deepseek-ai/cordis'
 import { defineTool, type InferValue, type ValueSchemaSpec } from '@deepseek-ai/dsh-tools'
 import path from 'node:path'
 import { dshHomeDir } from '@dshtrading/dsh-home'
+import { registerToolIfAbsent } from '@dshtrading/api'
 import { createMemorySelectionStore, createMemoryWatchlistGroupsStore, createMemoryWatchlistStore, watchlistRowKey } from './index.ts'
 import type { SelectionStore, WatchlistGroup, WatchlistGroupsStore, WatchlistInstrument, WatchlistStore, WatchlistsMap } from './index.ts'
 import { effectiveWatchlistRows, WATCHLIST_SEEDS, watchlistRowSource } from './seeds.ts'
@@ -551,7 +552,7 @@ export function registerWatchlistTools(ctx: Context, deps: WatchlistPluginDeps):
     }
     const shared = {
       register: (tool: ReturnType<typeof defineTool>) => {
-        if (tools.get(tool.name) === undefined) tools.register(tool)
+        registerToolIfAbsent(tools, tool)
       },
     }
     shared.register(createWatchlistListTool(hookDeps))

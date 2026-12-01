@@ -24,6 +24,7 @@ import { TaskActionError } from './ledger.ts'
 import type { TradingTasksService } from './service.ts'
 import {
   parseTasksEnvelope,
+  registerToolIfAbsent,
   TASK_PERMISSIONS,
   type TasksAction,
   type TasksActionEnvelope,
@@ -244,7 +245,7 @@ export function registerTasksTools(ctx: Context, service: TradingTasksService): 
     const tools = (toolCtx as unknown as { tools?: { register(tool: unknown): void; get(name: string): unknown } }).tools
     if (tools === undefined || typeof tools.register !== 'function') return
     for (const tool of createTasksTools(service)) {
-      if (tools.get(tool.name) === undefined) tools.register(tool)
+      registerToolIfAbsent(tools, tool)
     }
   })
 }

@@ -24,7 +24,7 @@
   "type": "module",
   "packageManager": "pnpm@11.9.0",
   "engines": {
-    "node": ">=24.9.0"
+    "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
     "authority:sign": "node packages/authority/bin/sign-live-trading.mjs",
@@ -62,11 +62,11 @@
   },
   "devDependencies": {
     "@changesets/cli": "^2.29.0",
-    "@deepseek-ai/cordis": "^4.1.0",
-    "@deepseek-ai/cosmokit": "^1.9.0",
-    "@deepseek-ai/dsh-skill": "0.2.2-rc.5",
-    "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
-    "@deepseek-ai/schemastery": "^3.19.0",
+    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
+    "@deepseek-ai/cosmokit": "~1.10.0-alpha.2",
+    "@deepseek-ai/dsh-skill": "0.2.3-alpha.3",
+    "@deepseek-ai/dsh-tools": "0.2.3-alpha.3",
+    "@deepseek-ai/schemastery": "~3.20.0-alpha.2",
     "@types/node": "^24.0.0",
     "@vitest/coverage-v8": "3.2.7",
     "fflate": "^0.8.2",

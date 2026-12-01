@@ -325,10 +325,10 @@ test('applyProfileSeed keeps the user patch layer on reseed', () => {
 });
 
 test('parseShasums parses SHASUMS256.txt lines', () => {
-  const text = 'a'.repeat(64) + '  node-v24.20.0-darwin-arm64.tar.gz\n' + 'b'.repeat(64) + '  node-v24.20.0-win-x64.zip\n';
+  const text = 'a'.repeat(64) + '  node-v24.22.3-darwin-arm64.tar.gz\n' + 'b'.repeat(64) + '  node-v24.22.3-win-x64.zip\n';
   const map = parseShasums(text);
-  assert.equal(map.get('node-v24.20.0-darwin-arm64.tar.gz'), 'a'.repeat(64));
-  assert.equal(map.get('node-v24.20.0-win-x64.zip'), 'b'.repeat(64));
+  assert.equal(map.get('node-v24.22.3-darwin-arm64.tar.gz'), 'a'.repeat(64));
+  assert.equal(map.get('node-v24.22.3-win-x64.zip'), 'b'.repeat(64));
   assert.equal(map.size, 2);
 });
 

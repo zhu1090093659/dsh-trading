@@ -16,8 +16,8 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
-import type { ToolExecutionToken } from '@deepseek-ai/dsh-tools'
-import { ToolExecutionPipeline } from '@deepseek-ai/dsh-tools/pipeline'
+import { projectToolSchema, type ToolDefinition, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import { ToolExecutionPipeline, type ToolExecutionSource } from '@deepseek-ai/dsh-tools/pipeline'
 import { dshHomeDir, writeJsonAtomic } from '@dshtrading/dsh-home'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { readFileSync, rmSync } from 'node:fs'
@@ -61,7 +61,26 @@ export const EXPOSED_TOOL_FAMILIES: ReadonlySet<string> = new Set(DEFAULT_EXPOSE
 export const GATEWAY_FAMILIES: Readonly<Record<string, GatewayFamilyMeta>> = DEFAULT_GATEWAY_FAMILIES
 
 export interface GatewayToolsServiceLike {
-  schemas(scope?: unknown): readonly GatewayToolSchema[]
+  getAll?(scope?: unknown): readonly ToolDefinition[]
+  get?(name: string, scope?: unknown): ToolDefinition | undefined
+  schemas?(scope?: unknown): readonly GatewayToolSchema[]
+}
+
+function listGatewaySchemas(tools: GatewayToolsServiceLike, scope: unknown): readonly GatewayToolSchema[] {
+  if (typeof tools.getAll === 'function') {
+    try {
+      return tools.getAll(scope).map(def => projectToolSchema(def, false))
+    } catch (error) {
+      if ((error as { code?: string } | null | undefined)?.code === 'TOOL_REGISTRY_UNAVAILABLE') {
+        throw new GatewayHttpError(503, 'TOOLS_UNAVAILABLE', 'host root tool registry is unavailable')
+      }
+      throw error
+    }
+  }
+  if (typeof tools.schemas === 'function') {
+    return tools.schemas(scope)
+  }
+  return []
 }
 
 export interface GatewayPresetScopeLease {
@@ -534,7 +553,7 @@ export function createToolGatewayHandler(deps: ToolGatewayDependencies) {
         throw new GatewayHttpError(403, 'TOOL_NOT_EXPOSED', `tool "${name}" is not exposed by the external gateway`)
       }
       const tool = await withPresetScope(preset, async (tools, scope) =>
-        tools.schemas(scope).find(schema => schema.name === name),
+        listGatewaySchemas(tools, scope).find(schema => schema.name === name),
       )
       if (tool === undefined) {
         throw new GatewayHttpError(404, 'TOOL_NOT_FOUND', `tool "${name}" is not registered in preset "${preset}"`)
@@ -547,8 +566,7 @@ export function createToolGatewayHandler(deps: ToolGatewayDependencies) {
         throw new GatewayHttpError(403, 'TOOL_NOT_EXPOSED', `tool family "${family}" is not exposed by the external gateway`)
       }
       const matched = await withPresetScope(preset, async (tools, scope) =>
-        tools
-          .schemas(scope)
+        listGatewaySchemas(tools, scope)
           .filter(schema => familyOfTool(schema.name).toLowerCase() === normalized && isToolAllowedByPolicy(schema.name, config.policy))
           .sort((a, b) => a.name.localeCompare(b.name)),
       )
@@ -556,8 +574,7 @@ export function createToolGatewayHandler(deps: ToolGatewayDependencies) {
     }
     if (all) {
       const matched = await withPresetScope(preset, async (tools, scope) =>
-        tools
-          .schemas(scope)
+        listGatewaySchemas(tools, scope)
           .filter(schema => isToolAllowedByPolicy(schema.name, config.policy))
           .sort((a, b) => a.name.localeCompare(b.name)),
       )
@@ -582,7 +599,7 @@ export function createToolGatewayHandler(deps: ToolGatewayDependencies) {
       : AbortSignal.any([options.signal, timeoutSignal])
 
     const outcome = await withPresetScope(options.preset, async (tools, scope, pipelineCtx) => {
-      const visible = tools.schemas(scope).some(schema => schema.name === options.name)
+      const visible = listGatewaySchemas(tools, scope).some(schema => schema.name === options.name)
       if (!visible) {
         throw new GatewayHttpError(404, 'TOOL_NOT_FOUND', `tool "${options.name}" is not registered in preset "${options.preset}"`)
       }
@@ -590,7 +607,11 @@ export function createToolGatewayHandler(deps: ToolGatewayDependencies) {
         throw new GatewayHttpError(503, 'TOOLS_UNAVAILABLE', 'host pipeline context is unavailable')
       }
       const callId = `gw-${++callCounter}`
-      const pipeline = new ToolExecutionPipeline(pipelineCtx)
+      const source: ToolExecutionSource = {
+        get: (toolName, callScope) =>
+          typeof tools.get === 'function' ? tools.get(toolName, callScope) : undefined,
+      }
+      const pipeline = new ToolExecutionPipeline(pipelineCtx, source)
       const prepared = await pipeline.prepare({
         callId: callId as ToolCallId,
         name: options.name,
@@ -667,7 +688,7 @@ export function createToolGatewayHandler(deps: ToolGatewayDependencies) {
       if (pathname === '/health') {
         if (method !== 'GET') throw new GatewayHttpError(405, 'METHOD_NOT_ALLOWED', 'GET required for /health')
         const toolCount = await withPresetScope(defaultPreset, async (tools, scope) =>
-          tools.schemas(scope).filter(schema => isToolAllowedByPolicy(schema.name, config.policy)).length,
+          listGatewaySchemas(tools, scope).filter(schema => isToolAllowedByPolicy(schema.name, config.policy)).length,
         )
         sendJson(res, 200, {
           ok: true,
@@ -708,7 +729,7 @@ export function createToolGatewayHandler(deps: ToolGatewayDependencies) {
         const query = url.searchParams.get('query') ?? undefined
         const family = url.searchParams.get('family') ?? undefined
         const index = await withPresetScope(preset, async (tools, scope) =>
-          buildGatewayToolIndex(tools.schemas(scope), query, family, {
+          buildGatewayToolIndex(listGatewaySchemas(tools, scope), query, family, {
             policy: config.policy,
             familyMeta: config.familyMeta,
           }),
@@ -811,7 +832,7 @@ export function createToolGatewayHandler(deps: ToolGatewayDependencies) {
           const ops: McpGatewayOperations = {
             getIndex: async (targetPreset, query, family, allowedFamilies) => {
               const index = await withPresetScope(targetPreset, async (tools, scope) =>
-                buildGatewayToolIndex(tools.schemas(scope), query, family, {
+                buildGatewayToolIndex(listGatewaySchemas(tools, scope), query, family, {
                   policy: config.policy,
                   familyMeta: config.familyMeta,
                   allowedFamiliesScope: allowedFamilies,
@@ -824,7 +845,7 @@ export function createToolGatewayHandler(deps: ToolGatewayDependencies) {
             listSchemas: async (targetPreset, filterFamilies) =>
               withPresetScope(targetPreset, async (tools, scope) => {
                 const familySet = filterFamilies && filterFamilies.length > 0 ? new Set(filterFamilies) : undefined
-                return tools.schemas(scope).filter(schema =>
+                return listGatewaySchemas(tools, scope).filter(schema =>
                   isToolAllowedByPolicy(schema.name, config.policy)
                   && (familySet === undefined || familySet.has(familyOfTool(schema.name).toLowerCase())),
                 )

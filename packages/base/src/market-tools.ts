@@ -23,7 +23,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { MarketDataService, TradeService } from '@dshtrading/api'
+import { registerToolIfAbsent, type MarketDataService, type TradeService } from '@dshtrading/api'
 import { jsonItems, jsonOutput, jsonPayload } from './tool-output.ts'
 
 /** Cordis 插件名 = patch 行 id（TEMPLATES §8），市场无关共享行命名空间。 */
@@ -469,8 +469,8 @@ export function apply(ctx: Context, config: Config): void {
     .get?.('tradingMarketDataRegistry', false) as MarketDataRegistryLike | undefined
   const getTradeRegistry = () => (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown })
     .get?.('tradingTradeRegistry', false) as TradeRegistryLike | undefined
+  const tools = ctx.tools as unknown as { register(definition: unknown): void; get(name: string): unknown }
   for (const tool of createMarketTools(markets, getMarketRegistry, getTradeRegistry)) {
-    const tools = ctx.tools as unknown as { register(definition: unknown): void; get(name: string): unknown }
-    if (tools.get(tool.name) === undefined) tools.register(tool)
+    registerToolIfAbsent(tools, tool)
   }
 }

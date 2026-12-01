@@ -29,7 +29,7 @@ import {
   type KitConfig,
 } from '@dshtrading/base/role-skills'
 import { createGetIndicatorsTool } from '@dshtrading/indicators/tool'
-import type { EtfRescueHistory, MarketDataService } from '@dshtrading/api'
+import { registerToolIfAbsent, type EtfRescueHistory, type MarketDataService } from '@dshtrading/api'
 import { aggregateNews, type AggregateNewsOptions } from './news.js'
 import { fetchCnFundamentals, renderCnFundamentals } from './fundamentals.js'
 import {
@@ -195,14 +195,12 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   const registerOnce = (tool: ReturnType<typeof defineTool>): void => {
-    if (tools.get(tool.name) !== undefined) {
+    registerToolIfAbsent(tools, tool, () => {
       ctx.logger('dsh-trading-cn-kit').info(
         '[dsh-trading-cn-kit] tool %s already registered by another provider — skipped (mutual exclusion)',
         tool.name,
       )
-      return
-    }
-    tools.register(tool)
+    })
   }
 
   registerOnce(newsTool)

@@ -20,7 +20,13 @@
  * 折叠模式下只有带 parent 的调用才允许执行原生工具名。
  */
 import type { Context } from '@deepseek-ai/cordis'
-import { defineTool, type ToolDefinition } from '@deepseek-ai/dsh-tools'
+import {
+  defineTool,
+  type ToolBatchInput,
+  type ToolBatchResult,
+  type ToolDefinition,
+  type ToolRunContext,
+} from '@deepseek-ai/dsh-tools'
 
 /** Cordis 插件名 = patch 行 id（TEMPLATES §8）。 */
 export const name = 'dsh-trading-tool-batch'
@@ -87,15 +93,21 @@ export function isPortableName(name: string): boolean {
 
 export function apply(ctx: Context, _config: unknown): void {
   const tools = ctx.tools as unknown as {
-    schemas(scope?: unknown): ToolSchemaLike[]
-    execute(exec: unknown): Promise<DispatchResultLike>
+    getAll(scope?: unknown): readonly ToolSchemaLike[]
+    execute(input: ToolBatchInput): Promise<ToolBatchResult>
     register(definition: ToolDefinition): () => void
   }
   const ptc = (ctx as unknown as { ptcRuntime?: unknown }).ptcRuntime as {
     language: string
     executionInstructions: string
     resolve(request: unknown): unknown
-    run(spec: unknown): Promise<{ value?: unknown; logs?: unknown; failure?: { kind?: string; message?: string } }>
+    run(spec: unknown): Promise<{
+      value?: unknown
+      output?: unknown
+      logs?: unknown
+      error?: { kind?: string; message?: string }
+      failure?: { kind?: string; message?: string }
+    }>
   } | undefined
 
   if (ptc === undefined) return
@@ -130,25 +142,38 @@ export function apply(ctx: Context, _config: unknown): void {
       schema: { type: 'string' },
       render: (_args: unknown, value: unknown) => [{ type: 'text' as const, text: String(value) }],
     },
-    async execute(args: unknown) {
+    async execute(args: unknown, exec: ToolRunContext) {
       const a = (args ?? {}) as { program?: string; timeoutMs?: number }
       const program = String(a.program ?? '').trim()
       if (program.length === 0) throw new Error('program must be a non-empty TypeScript source string')
 
       const callId = `batch-${++counter}`
-      const parent = { kind: 'batch', callId } as unknown as object
+      let subSeq = 0
 
       const bindings = buildBindings(
-        tools.schemas(),
+        tools.getAll(exec?.agent),
         async (toolName, toolArgs) => {
-          const result = await tools.execute({
-            callId: `${callId}:${toolName}`,
-            name: toolName,
-            arguments: toolArgs,
-            parent,
-            signal: new AbortController().signal,
+          const batch = await tools.execute({
+            calls: [{
+              type: 'tool-call',
+              id: `${callId}:${++subSeq}:${toolName}` as never,
+              name: toolName,
+              arguments: JSON.stringify(toolArgs ?? {}),
+            }],
+            ...(exec?.agent === undefined ? {} : { agent: exec.agent }),
+            ...(exec?.toolStep === undefined ? {} : { toolStep: exec.toolStep }),
+            signal: exec?.signal ?? new AbortController().signal,
           })
-          return toJsonResult(result) as never
+          const first = batch?.results?.[0]?.result
+          if (first !== undefined && exec !== undefined) {
+            if (first.additionalContexts !== undefined) {
+              for (const extra of first.additionalContexts) exec.deferContext(extra)
+            }
+            if (!first.isError && first.concludesTurn) {
+              exec.concludeTurn()
+            }
+          }
+          return toJsonResult((first ?? {}) as DispatchResultLike) as never
         },
         isPortableName,
       )
@@ -157,14 +182,16 @@ export function apply(ctx: Context, _config: unknown): void {
         program,
         bindings,
         timeoutMs: a.timeoutMs ?? DEFAULT_TIMEOUT_MS,
+        ...(exec?.signal === undefined ? {} : { signal: exec.signal }),
       }
       const spec = ptc.resolve(request)
       const result = await ptc.run(spec)
-      if (result.failure !== undefined) {
+      const failure = result.error ?? result.failure
+      if (failure !== undefined) {
         return JSON.stringify({
           ok: false,
-          failure: result.failure.kind ?? 'unknown',
-          message: result.failure.message ?? 'batch program failed',
+          failure: failure.kind ?? 'unknown',
+          message: failure.message ?? 'batch program failed',
         })
       }
       return JSON.stringify({ ok: true, value: result.value ?? null })

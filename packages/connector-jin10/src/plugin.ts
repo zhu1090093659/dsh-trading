@@ -11,6 +11,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
+import { registerToolIfAbsent } from '@dshtrading/api'
 import { DEFAULT_ENDPOINT, DEFAULT_TIMEOUT_MS, Jin10McpClient } from './mcp.js'
 import { Jin10Service } from './service.js'
 import { createJin10Tools } from './tools.js'
@@ -67,7 +68,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.reflect.provide(TRADING_MACRO_FEED_KEY, createJin10MacroFeed(service))
   const tools = ctx.tools as unknown as { register(definition: unknown): void; get(name: string): unknown }
   for (const tool of createJin10Tools(service)) {
-    // 同名先到先得，绝不重复注册（dsh-tools 对同名重复注册直接抛错）。
-    if (tools.get(tool.name) === undefined) tools.register(tool)
+    // 同名先到先得，绝不重复注册（dsh-tools 对同名重复注册直接抛错；0.2.3 未挂 root 时 get() 抛 TOOL_REGISTRY_UNAVAILABLE）。
+    registerToolIfAbsent(tools, tool)
   }
 }

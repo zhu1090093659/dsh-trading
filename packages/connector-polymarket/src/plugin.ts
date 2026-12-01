@@ -13,6 +13,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
+import { registerToolIfAbsent } from '@dshtrading/api'
 import { ClobClient } from './clob.js'
 import { GammaClient, DEFAULT_TIMEOUT_MS } from './gamma.js'
 import { TRADING_PREDICTION_FEED_KEY, PolymarketService, createPolymarketPredictionFeed } from './service.js'
@@ -92,7 +93,7 @@ export function apply(ctx: Context, config: Config): void {
   ctx.reflect.provide(TRADING_PREDICTION_FEED_KEY, createPolymarketPredictionFeed(service))
   const tools = ctx.tools as unknown as { register(definition: unknown): void; get(name: string): unknown }
   for (const tool of createPolymarketTools(service)) {
-    // 同名先到先得，绝不重复注册（dsh-tools 对同名重复注册直接抛错）。
-    if (tools.get(tool.name) === undefined) tools.register(tool)
+    // 同名先到先得，绝不重复注册（dsh-tools 对同名重复注册直接抛错；0.2.3 未挂 root 时 get() 抛 TOOL_REGISTRY_UNAVAILABLE）。
+    registerToolIfAbsent(tools, tool)
   }
 }

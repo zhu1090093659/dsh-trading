@@ -45,7 +45,7 @@
 ; this one takes over: the same registry test, the same silent run, the same
 ; notice instead of a failure when the file is not on the build machine.
 ;
-; node.exe needs no CRT of its own: the payload's node.exe (v24.20.0) imports
+; node.exe needs no CRT of its own: the payload's node.exe (v24.22.3) imports
 ; ADVAPI32, CRYPT32, dbghelp, IPHLPAPI, KERNEL32, ole32, SHELL32, USER32,
 ; USERENV, WINMM and WS2_32 only (its PE import table, read with objdump), and
 ; the shell is a CGO_ENABLED=0 Go binary, which is static. The native addons the

@@ -6,7 +6,7 @@
  * - 插件 config 为机器人列表 [{name, baseUrl, deviceId, secret}]。
  * - node 半按名称路由代理：/dshtrading/api/bot-gui/:bot/cards 以及 /dshtrading/api/bot-gui/:bot/commands。
  * - 路由挂在独立前缀 /dshtrading/api/bot-gui。
- * - 鉴权栅栏与官方 RPC 通道同款（connection.requestRejection）。
+ * - 鉴权栅栏与官方 RPC 通道同款（connection.admit，兼容旧 requestRejection）。
  * - 向上游 edge 发送请求时带上 Authorization: Bearer <deviceId>.<secret>。
  * - 命令面转发 POST /v1/commands 时带上 x-dsht-caps 全 12 动作（ALL_ACTION_CAPS）。
  * - 浏览器半（exports["./client"]）注册中栏「机器人」tab。
@@ -51,7 +51,19 @@ interface WebServerLike {
 }
 
 interface ConnectionLike {
-  requestRejection(req: IncomingMessage): number | undefined
+  admit?(req: IncomingMessage): { readonly peer: unknown } | { readonly rejection: 401 | 403 | 503 }
+  requestRejection?(req: IncomingMessage): number | undefined
+}
+
+function connectionRejection(connection: ConnectionLike, req: IncomingMessage): number | undefined {
+  if (typeof connection.admit === 'function') {
+    const admission = connection.admit(req)
+    return 'rejection' in admission ? admission.rejection : undefined
+  }
+  if (typeof connection.requestRejection === 'function') {
+    return connection.requestRejection(req)
+  }
+  return 401
 }
 
 export const MOUNT = '/dshtrading/api/bot-gui'
@@ -114,7 +126,7 @@ export function createRouteHandler(
   return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     // 1. 安全栅栏：browser auth cookie + origin / host fence
     if (connection !== undefined) {
-      const rejection = connection.requestRejection(req)
+      const rejection = connectionRejection(connection, req)
       if (rejection !== undefined) {
         sendJson(res, rejection, { code: 'UNAUTHORIZED', message: 'Host connection rejection' })
         return

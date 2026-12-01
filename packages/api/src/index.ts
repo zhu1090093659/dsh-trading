@@ -1383,3 +1383,41 @@ export * from './tasks-protocol.ts'
 export * from './tasks-schedule.ts'
 // 形态词汇裁决（同上：契约本身，不是业务实现）。`-SWAP` 后缀 = 永续是这个包的事实。
 export * from './instrument-form.ts'
+
+export interface ToolRegistryRegistrationLike<TTool extends { readonly name: string } = { readonly name: string }> {
+  get(name: string): unknown
+  register(tool: TTool): unknown
+}
+
+/**
+ * 在可能未挂 root 注册表或存在同名先到先得冲突时安全注册工具：
+ * `0.2.3` 起 `ctx.tools.get()` 在尚未 `setRoot()` 时抛 `TOOL_REGISTRY_UNAVAILABLE`，
+ * 而 `ctx.tools.register()` 写入当前作用域图层、不依赖 root；同名竞争由
+ * `register()` 的 `'is already registered'` 与事前查重共同拦截，保留先到先得语义。
+ */
+export function registerToolIfAbsent<TTool extends { readonly name: string }>(
+  tools: ToolRegistryRegistrationLike<TTool>,
+  tool: TTool,
+  onDuplicate?: (tool: TTool) => void,
+): (() => void) | undefined {
+  let existing: unknown
+  try {
+    existing = tools.get(tool.name)
+  } catch (error) {
+    if ((error as { code?: unknown } | null | undefined)?.code !== 'TOOL_REGISTRY_UNAVAILABLE') throw error
+  }
+  if (existing !== undefined) {
+    onDuplicate?.(tool)
+    return undefined
+  }
+  try {
+    const disposer = tools.register(tool)
+    return typeof disposer === 'function' ? (disposer as () => void) : undefined
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('is already registered')) {
+      onDuplicate?.(tool)
+      return undefined
+    }
+    throw error
+  }
+}

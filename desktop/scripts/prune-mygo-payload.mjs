@@ -148,6 +148,10 @@ export const PLATFORM_PACKAGES = Object.freeze({
   '@ubjs/node-darwin-x64': 'darwin-x64',
   '@ubjs/node-win32-arm64-msvc': 'win32-arm64',
   '@ubjs/node-win32-x64-msvc': 'win32-x64',
+
+  // OS-wide CUA providers (CPU-unconstrained, OS-gated in dsh-cua-bundle/cordis.patch.yml).
+  '@deepseek-ai/dsh-cua-macos': ['darwin-arm64', 'darwin-x64'],
+  '@deepseek-ai/dsh-cua-windows': ['win32-arm64', 'win32-x64'],
 });
 
 /** The platform tags a build target keeps. */
@@ -162,6 +166,11 @@ const TARGET_KEEP = Object.freeze({
 
 /** The rules a prune applies, in the order the report lists them. */
 export const RULES = Object.freeze(['platform-packages', 'source-maps']);
+
+/** Normalize a PLATFORM_PACKAGES entry (single tag string or tag array) into a tag list. */
+function tagsOf(spec) {
+  return Array.isArray(spec) ? spec : [spec];
+}
 
 /** os and cpu of one platform tag. */
 function tagParts(tag) {
@@ -370,8 +379,9 @@ export function plan(options) {
   }
 
   for (const [name, entries] of present) {
-    const tag = PLATFORM_PACKAGES[name];
-    if (tag !== undefined) assertSafeName(name);
+    const spec = PLATFORM_PACKAGES[name];
+    const tags = spec === undefined ? undefined : tagsOf(spec);
+    if (tags !== undefined) assertSafeName(name);
     for (const pkg of entries) {
       if (pkg.symlink) {
         report.problems.push({
@@ -382,19 +392,20 @@ export function plan(options) {
       }
       const manifest = pkg.manifest ?? {};
       const pinned = pinnedTag(manifest);
-      if (tag !== undefined && pinned !== null && pinned !== tag) {
+      const label = tags?.join(',');
+      if (tags !== undefined && pinned !== null && (tags.length !== 1 || pinned !== tags[0])) {
         report.problems.push({
           kind: 'table',
-          detail: name + ' is listed as ' + tag + ' but its package.json pins ' + pinned,
+          detail: name + ' is listed as ' + label + ' but its package.json pins ' + pinned,
         });
       }
-      if (tag !== undefined && pinned === null && !servesTag(manifest, tag)) {
+      if (tags !== undefined && pinned === null && !tags.every((tag) => servesTag(manifest, tag))) {
         report.problems.push({
           kind: 'table',
-          detail: name + ' is listed as ' + tag + ' but its package.json does not declare that platform',
+          detail: name + ' is listed as ' + label + ' but its package.json does not declare all mapped platforms',
         });
       }
-      if (tag === undefined) {
+      if (tags === undefined) {
         if (!keep.every((candidate) => servesTag(manifest, candidate))) {
           report.unmapped.push({ name, path: path.relative(root, pkg.dir), os: declared(manifest.os), cpu: declared(manifest.cpu) });
           report.problems.push({
@@ -409,15 +420,15 @@ export function plan(options) {
         report.kept.push({ name, platform: null, path: path.relative(root, pkg.dir), bytes: null });
         continue;
       }
-      const entry = { name, platform: tag, path: path.relative(root, pkg.dir), bytes: sizeOf(pkg.dir) };
-      if (keepSet.has(tag)) report.kept.push(entry);
+      const entry = { name, platform: label, path: path.relative(root, pkg.dir), bytes: sizeOf(pkg.dir) };
+      if (tags.some((tag) => keepSet.has(tag))) report.kept.push(entry);
       else if (rules.includes('platform-packages')) report.removed.push({ ...entry, rule: 'platform-packages' });
       else report.kept.push({ ...entry, stayed: true });
     }
   }
 
   for (const name of Object.keys(PLATFORM_PACKAGES)) {
-    if (!present.has(name)) report.mappedAbsent.push({ name, platform: PLATFORM_PACKAGES[name] });
+    if (!present.has(name)) report.mappedAbsent.push({ name, platform: tagsOf(PLATFORM_PACKAGES[name]).join(',') });
   }
 
   if (rules.includes('source-maps')) {

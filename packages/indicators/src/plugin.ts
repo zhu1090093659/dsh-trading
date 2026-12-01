@@ -16,6 +16,7 @@ import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import path from 'node:path'
 import { dshHomeDir } from '@dshtrading/dsh-home'
+import { registerToolIfAbsent } from '@dshtrading/api'
 import { createFileCustomIndicatorStore } from './custom-fs.ts'
 import type { CustomIndicatorRecord, CustomIndicatorStore } from './custom.ts'
 import type { ChartActivationStore } from './chart-activations.ts'
@@ -116,7 +117,7 @@ export function registerIndicatorsTools(ctx: Context, deps: IndicatorsPluginDeps
       (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingEvents', false) as TradingEventsPublisher | undefined
 
     const register = (tool: ReturnType<typeof defineTool>) => {
-      if (tools.get(tool.name) === undefined) tools.register(tool)
+      registerToolIfAbsent(tools, tool)
     }
     register(createAuthorIndicatorTool({
       store: deps.store,

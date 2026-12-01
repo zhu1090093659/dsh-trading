@@ -109,9 +109,26 @@ for p in "${PROFILES[@]}"; do
   [ -f "$DSH_HOME/profiles/$p/package.json" ] || { echo "profile 不存在：$DSH_HOME/profiles/$p" >&2; exit 1; }
 done
 command -v pnpm >/dev/null 2>&1 || { echo "找不到 pnpm 可执行文件（刷新依赖 pnpm install）" >&2; exit 1; }
-# dsh 只用于推导宿主 SDK 根（sync-profile-overrides 从它的 realpath 取 <dsh>/node_modules），
+# dsh 只用于推导宿主 SDK 根（sync-profile-overrides 与宿主 symlink 重挂都从它的 realpath 取 <dsh>/node_modules），
 # 不再是安装这一环的执行者——见文件头 2026-10-21 段。
 command -v dsh >/dev/null 2>&1 || { echo "找不到 dsh 可执行文件（宿主 SDK 根从它的 realpath 推导）" >&2; exit 1; }
+
+if [ -z "$HOST_ROOT_FLAG" ] && [ -z "${DSH_TRADING_HOST_ROOT:-}" ]; then
+  AUTO_HOST_ROOT="$(node -e '
+    const fs = require("node:fs"), path = require("node:path");
+    try {
+      const real = fs.realpathSync(process.argv[1]);
+      const m = real.match(/^(.+)\/bin\//);
+      if (m) {
+        const candidate = path.join(m[1], "node_modules", "@deepseek-ai");
+        if (fs.existsSync(candidate)) process.stdout.write(candidate);
+      }
+    } catch {}
+  ' "$(command -v dsh)")"
+  if [ -n "$AUTO_HOST_ROOT" ]; then
+    HOST_ROOT="$AUTO_HOST_ROOT"
+  fi
+fi
 
 echo "== 同步 profile overrides（幂等追加，修闭包缺口；只增行不删活包）=="
 for p in "${PROFILES[@]}"; do

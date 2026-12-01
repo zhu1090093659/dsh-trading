@@ -7,8 +7,8 @@
  * 与行情指标（tradingIndicators，K 线副图/主图叠加）不同源、不同面，故独立成包。
  *
  * - 路由挂独立前缀（webserver 最长前缀匹配，与行情桥/updater 桥互不改 handler）；
- *   与官方 RPC 通道同款栅栏（connection.requestRejection：Host/Origin fence +
- *   browser auth cookie）——浏览器半同源 fetch 默认携带 cookie。
+ *   与官方 RPC 通道同款栅栏（connection.admit：Host/Origin fence +
+ *   browser auth cookie，兼容旧 requestRejection）——浏览器半同源 fetch 默认携带 cookie。
  * - 凭据不内置：设置中心 dshtrading.credentials.finance（router getCredential）
  *   → 行配置 password → 环境变量 FINANCE_API_PASSWORD 兜底，逐请求惰性解析。
  * - 固定子路由白名单（非通用代理），查询参数服务端校验；对上游只做 GET。
@@ -64,7 +64,19 @@ interface WebServerLike {
 }
 
 interface ConnectionLike {
-  requestRejection(req: IncomingMessage): number | undefined
+  admit?(req: IncomingMessage): { readonly peer: unknown } | { readonly rejection: 401 | 403 | 503 }
+  requestRejection?(req: IncomingMessage): number | undefined
+}
+
+function connectionRejection(connection: ConnectionLike, req: IncomingMessage): number | undefined {
+  if (typeof connection.admit === 'function') {
+    const admission = connection.admit(req)
+    return 'rejection' in admission ? admission.rejection : undefined
+  }
+  if (typeof connection.requestRejection === 'function') {
+    return connection.requestRejection(req)
+  }
+  return 401
 }
 
 interface RouterLike {
@@ -104,11 +116,11 @@ export function createCredentialProviders(ctx: Context, config: Config): { usern
 /** 路由 handler（独立导出便于测试）：auth 栅栏 + 白名单子路由 + 错误映射。 */
 export function createRouteHandler(client: FinanceClient, config: Config, connection: ConnectionLike) {
   return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    // 同官方 RPC 通道栅栏（updater/行情桥同构）：未认证一律 401/403。
-    const rejection = connection.requestRejection(req)
+    // 同官方 RPC 通道栅栏（updater/行情桥同构）：未认证或能力缺失一律 401/403/503。
+    const rejection = connectionRejection(connection, req)
     if (rejection !== undefined) {
       res.writeHead(rejection)
-      res.end(rejection === 401 ? 'unauthorized' : 'forbidden')
+      res.end(rejection === 401 ? 'unauthorized' : rejection === 503 ? 'authentication unavailable' : 'forbidden')
       return
     }
     const url = new URL(req.url ?? '/', 'http://dsh.local')
@@ -180,10 +192,22 @@ export function apply(ctx: Context, config: Config): void {
     const tools = toolCtx.get('tools') as unknown as ToolsLike | undefined
     if (tools === undefined) return
     for (const tool of createSpecialIndicatorTools(client, config)) {
-      // 同名先到先得，绝不重复注册（dsh-tools 对同名重复注册直接抛错）。
-      if (tools.get(tool.name) === undefined) {
-        ctx.effect(() => tools.register(tool), 'dsh-trading-client-ui-special-indicators: tool ' + tool.name)
+      // 同名先到先得，绝不重复注册（dsh-tools 对同名重复注册直接抛错；0.2.3 未挂 root 时 get() 抛 TOOL_REGISTRY_UNAVAILABLE）。
+      let existing: unknown
+      try {
+        existing = tools.get(tool.name)
+      } catch (error) {
+        if ((error as { code?: unknown } | undefined)?.code !== 'TOOL_REGISTRY_UNAVAILABLE') throw error
       }
+      if (existing !== undefined) continue
+      ctx.effect(() => {
+        try {
+          return tools.register(tool)
+        } catch (error) {
+          if (error instanceof Error && error.message.includes('is already registered')) return () => {}
+          throw error
+        }
+      }, 'dsh-trading-client-ui-special-indicators: tool ' + tool.name)
     }
   })
 }

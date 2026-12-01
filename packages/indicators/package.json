@@ -30,8 +30,8 @@
     "test": "vitest run"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.1.0",
-    "@deepseek-ai/dsh-tools": ">=0.2.2-rc.5"
+    "@deepseek-ai/cordis": ">=4.2.0-alpha.2",
+    "@deepseek-ai/dsh-tools": ">=0.2.3-alpha.3"
   },
   "devDependencies": {
     "tsdown": "^0.22.0",
@@ -39,6 +39,7 @@
     "typescript": "^5.5.0"
   },
   "dependencies": {
+    "@dshtrading/api": "workspace:^",
     "@dshtrading/dsh-home": "workspace:^"
   }
 }

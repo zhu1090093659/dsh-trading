@@ -54,6 +54,31 @@ describe('机器人控制台 node 桥路由与鉴权', () => {
     expect(fetched).toBe(false)
   })
 
+  it('访客：connection.admit 拒绝 403/503 且缺方法 fail-closed 401，{ peer } 放行', async () => {
+    // Given 0.2.3-alpha.3 admit 拒绝与放行形态及空 connection 替身
+    const run = async (connection: unknown) => {
+      let fetched = false
+      const fetchImpl = (async () => {
+        fetched = true
+        return new Response(JSON.stringify({ cards: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }) as typeof globalThis.fetch
+      const handler = createRouteHandler(TEST_CONFIG, connection as never, fetchImpl)
+      const { res, state } = fakeRes()
+      await handler(fakeReq('GET', '/alpha/cards'), res)
+      return { status: state.status, fetched }
+    }
+    // When 分别请求 /alpha/cards
+    const r403 = await run({ admit: () => ({ rejection: 403 }) })
+    const r503 = await run({ admit: () => ({ rejection: 503 }) })
+    const rFailClosed = await run({})
+    const rPeer = await run({ admit: () => ({ peer: {} }) })
+    // Then 拒绝时不触网，{ peer } 正常放行
+    expect(r403).toEqual({ status: 403, fetched: false })
+    expect(r503).toEqual({ status: 503, fetched: false })
+    expect(rFailClosed).toEqual({ status: 401, fetched: false })
+    expect(rPeer).toEqual({ status: 200, fetched: true })
+  })
+
   it('用户请求 status 时返回机器人列表与配置状态', async () => {
     // Given: 已配置两台机器人
     const handler = createRouteHandler(TEST_CONFIG)

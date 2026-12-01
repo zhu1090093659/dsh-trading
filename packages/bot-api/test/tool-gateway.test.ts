@@ -1,5 +1,5 @@
 /**
- * 回环工具调用网关 BDD 集成测试（真实 Cordis Context + 真实 ToolRuntime + 真实 NativeToolExecutor + 真实 HTTP 回环）。
+ * 回环工具调用网关 BDD 集成测试（真实 Cordis Context + 真实 ToolRuntime + 真实 NativeToolRegistry + 真实 HTTP 回环）。
  *
  * 零 mock、零 sleep、全链路验证：
  * - 白名单族过滤（仅暴露交易/投研/资产/知识工具，隐藏 bash/read/trading_batch/subagent）
@@ -9,9 +9,10 @@
  * - `startToolGatewayServer` 的 `0600` 描述文件落盘与 PID 归属清理
  */
 import { Context } from '@deepseek-ai/cordis'
+import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
-import { NativeToolExecutor } from '@deepseek-ai/dsh-tool-executor-native'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
+import { NativeToolRegistry } from '@deepseek-ai/dsh-tools/pipeline'
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { createServer, request as httpRequest } from 'node:http'
@@ -64,9 +65,9 @@ interface TestHarness {
 
 async function bootGatewayHarness(): Promise<TestHarness> {
   const ctx = new Context()
+  await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)
-  ctx.tools.setExecutor(new NativeToolExecutor(ctx))
 
   const tracker: GatewayCallTracker = {
     liveOrderCalls: 0,
@@ -102,6 +103,7 @@ async function bootGatewayHarness(): Promise<TestHarness> {
     toolsCtx = c
   })
   await new Promise(resolve => setImmediate(resolve))
+  toolsCtx.tools.setRoot(new NativeToolRegistry())
 
   // Global host-plane tools: trading + non-trading infrastructure.
   toolsCtx.tools.register(defineTool({

@@ -38,6 +38,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
+import { registerToolIfAbsent } from '@dshtrading/api'
 import type {
   AccountBalance,
   Disposable,
@@ -712,14 +713,12 @@ interface ToolsServiceLike {
  */
 function registerTool(ctx: Context, tool: ReturnType<typeof defineTool>, log: LogLike): void {
   const tools = ctx.tools as unknown as ToolsServiceLike
-  if (tools.get(tool.name) !== undefined) {
+  registerToolIfAbsent(tools, tool, () => {
     log.warn(
       `[dsh-trading-${MARKET}-connector-${EXCHANGE_SLUG}] tool %s already registered by another provider — skipped (mutual exclusion: at most one ${MARKET} connector/toolset may be active)`,
       tool.name,
     )
-    return
-  }
-  tools.register(tool)
+  })
 }
 
 /* ------------------------------------------------------------------ */

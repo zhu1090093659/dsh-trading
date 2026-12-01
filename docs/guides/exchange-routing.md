@@ -280,7 +280,7 @@ task-board 全局锁导致无法另起 web 实例验证；待用户重启 GUI �
 | `settings.plugins.tab` 的官方 slot 契约细节（child slot 名/Props 形状） | 以 ui-settings-plugins 的 src/client/slot-contract.ts 为唯一参照，实现前通读；用 viwait 对齐 |
 | purity gate 误伤（React 等 vendored） | 官方 externals 清单全抄（PLATFORM_MODULES/PRELOADED_CLIENT_EXTERNALS/VENDORED_LIBRARY/INLINE_SAFE/GENERATED_REMOTE 正则直接内联复刻） |
 | web profile 装新包 → 既有 overrides 坑 | 同步 4 profile 的 pnpm-workspace.yaml（replication 坑 #15） |
-| react 版本冲突 | client 包 peer 声明 react ^18.2.0 与官方一致；shell 有 seed |
+| react 版本冲突 | client 包 peer 声明 react ^19.3.1 与官方一致；shell 有 seed |
 
 ### 6.4 界面重做迁移约定（富途牛牛式新界面）
 

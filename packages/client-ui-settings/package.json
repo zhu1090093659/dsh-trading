@@ -32,16 +32,16 @@
     "@dshtrading/router": "workspace:^"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.1.0",
-    "@deepseek-ai/dsh-api-remotes": ">=0.2.2-rc.5",
-    "@deepseek-ai/dsh-client-connection": ">=0.2.2-rc.5",
-    "@deepseek-ai/dsh-client-locale": ">=0.2.2-rc.5",
-    "@deepseek-ai/dsh-client-store": ">=0.2.2-rc.5",
-    "@deepseek-ai/dsh-client-ui-renderer": ">=0.2.2-rc.5",
-    "@deepseek-ai/dsh-client-ui-settings": ">=0.2.2-rc.5",
-    "@deepseek-ai/dsh-client-ui-slots": ">=0.2.2-rc.5",
-    "@types/react": "~18.3.1",
-    "react": "^18.2.0"
+    "@deepseek-ai/cordis": ">=4.2.0-alpha.2",
+    "@deepseek-ai/dsh-api-remotes": ">=0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-connection": ">=0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-locale": ">=0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-store": ">=0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-renderer": ">=0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-settings": ">=0.2.3-alpha.3",
+    "@deepseek-ai/dsh-client-ui-slots": ">=0.2.3-alpha.3",
+    "@types/react": "~19.3",
+    "react": "^19.3.1"
   },
   "dsh": {
     "client": {
@@ -71,12 +71,12 @@
     "@dshtrading/connector-tiger": "workspace:^",
     "@dshtrading/connector-tushare": "workspace:^",
     "@dshtrading/connector-xysz": "workspace:^",
-    "@types/react": "~18.3.1",
-    "@types/react-dom": "~18.3.7",
+    "@types/react": "~19.3",
+    "@types/react-dom": "~19.3",
     "jsdom": "^30.1.1",
     "lightningcss": "^1.0.0",
-    "react": "^18.2.0",
-    "react-dom": "^18.3.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "tsdown": "^0.22.0",
     "vitest": "^3.0.0"
   }

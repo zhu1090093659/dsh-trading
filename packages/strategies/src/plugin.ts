@@ -22,7 +22,7 @@ import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import path from 'node:path'
 import { dshHomeDir } from '@dshtrading/dsh-home'
-import type { MarketDataService } from '@dshtrading/api'
+import { registerToolIfAbsent, type MarketDataService } from '@dshtrading/api'
 import { getStrategyById, getScreenerById, run, screenerParadigms, strategyParadigms } from './index.ts'
 import { createFileCustomStrategyStore } from './custom-fs.ts'
 import type { CustomStrategyRecord, CustomStrategyStore } from './custom.ts'
@@ -865,7 +865,7 @@ export function apply(ctx: Context): void {
 
     const events = () => eventsOf(ctx)?.emit('strategies')
     const register = (tool: ReturnType<typeof defineTool>) => {
-      if (tools.get(tool.name) === undefined) tools.register(tool)
+      registerToolIfAbsent(tools, tool)
     }
 
     register(createStrategyAuthorTool({ store, tombstones, onWritten: () => events() }))
