@@ -36,22 +36,30 @@ function formatDay(iso: string | undefined): string {
 function renderReleaseNotesSection(
   latest: UpdaterLatest,
   changelogEntries: readonly UpdaterChangelogEntry[],
+  fromVersion: string | undefined,
+  toVersion: string,
   t: (key: UpdaterLocaleKey, params?: Record<string, unknown>) => string,
   showEmptyFallback: boolean,
 ) {
-  if (changelogEntries.length > 1) {
+  if (changelogEntries.length > 0) {
+    const singleIsOtherVersion = changelogEntries.length === 1 && changelogEntries[0]?.version !== latest.version
+    const showVersionHead = changelogEntries.length > 1 || singleIsOtherVersion
+    const showRangeHeader = showVersionHead && fromVersion !== undefined && fromVersion !== '' && fromVersion !== toVersion
+    const heading = showRangeHeader ? t('notesRangeTitle', { from: fromVersion, to: toVersion }) : t('notesTitle')
     return (
       <>
-        <span className={css.notesTitle}>{t('notesTitle')}</span>
+        <span className={css.notesTitle}>{heading}</span>
         <div className={css.notesBox}>
           {changelogEntries.map((entry) => {
             const entryDay = formatDay(entry.publishedAt)
             return (
               <section key={entry.tagName} className={css.notesVersionGroup}>
-                <div className={css.notesVersionHead}>
-                  <span className={css.notesVersionTag}>{entry.tagName}</span>
-                  {entryDay !== '' && <span className={css.notesVersionDate}>{entryDay}</span>}
-                </div>
+                {showVersionHead && (
+                  <div className={css.notesVersionHead}>
+                    <span className={css.notesVersionTag}>{entry.tagName}</span>
+                    {entryDay !== '' && <span className={css.notesVersionDate}>{entryDay}</span>}
+                  </div>
+                )}
                 <ReleaseNotesView markdown={entry.notes} />
               </section>
             )
@@ -271,7 +279,7 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
                   />
                 </div>
               </div>
-              {latest !== undefined && renderReleaseNotesSection(latest, changelogEntries, t, false)}
+              {latest !== undefined && renderReleaseNotesSection(latest, changelogEntries, environment?.familyVersion, apply?.targetVersion ?? latest.version, t, false)}
             </>
           )}
 
@@ -281,7 +289,7 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
               {publishedDay !== '' && (
                 <p className={css.availableMeta}>{t('publishedAt', { date: publishedDay })}</p>
               )}
-              {renderReleaseNotesSection(latest, changelogEntries, t, true)}
+              {renderReleaseNotesSection(latest, changelogEntries, environment?.familyVersion, latest.version, t, true)}
               <div className={css.actions}>
                 {latest.payloadAvailable && (
                   <button
@@ -324,7 +332,7 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
             <div className={css.doneCard}>
               <p className={css.doneTitle}>{t('readyTitle', { version: readyVersion })}</p>
               <p className={css.doneMeta}>{t('restartHint')}</p>
-              {latest !== undefined && renderReleaseNotesSection(latest, changelogEntries, t, false)}
+              {latest !== undefined && renderReleaseNotesSection(latest, changelogEntries, environment?.familyVersion, readyVersion, t, false)}
               <div className={css.actions}>
                 {desktopBridge()?.relaunch !== undefined && (
                   <button type="button" className={css.primaryButton} onClick={handleRestart}>

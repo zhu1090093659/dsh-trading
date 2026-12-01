@@ -27,6 +27,7 @@ export type UpdaterLocaleKey =
   | 'available'
   | 'publishedAt'
   | 'notesTitle'
+  | 'notesRangeTitle'
   | 'notesEmpty'
   | 'currentNotesTitle'
   | 'applyNow'

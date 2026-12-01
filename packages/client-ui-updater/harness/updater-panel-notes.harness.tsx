@@ -25,9 +25,9 @@ const MULTI_VERSION_NOTES_100 = [
 
 let activeSnapshot: UpdaterSnapshot = {
   environment: {
-    familyVersion: '0.9.1',
+    familyVersion: '0.8.0',
     hostVersion: '0.2.3-alpha.3',
-    appVersion: '0.10.1',
+    appVersion: '0.8.0',
     profileRoot: '/Users/demo/.dsh-trading/profiles/trading-web',
     supported: true,
   },
@@ -35,27 +35,48 @@ let activeSnapshot: UpdaterSnapshot = {
     autoInstall: false,
   },
   check: {
-    at: '2026-12-01T14:30:00.000Z',
+    at: '2026-12-01T21:10:00.000Z',
     status: 'ok',
     error: undefined,
     available: true,
     latest: {
-      version: '0.10.2',
-      tagName: 'v0.10.2',
-      name: 'dsh-trading v0.10.2',
-      notes: MULTI_VERSION_NOTES_101,
-      url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.2',
-      publishedAt: '2026-12-01T14:00:00.000Z',
+      version: '0.10.4',
+      tagName: 'v0.10.4',
+      name: 'dsh-trading v0.10.4',
+      notes: '- 自动聚合用户当前版本到最新版之间的全部更新说明，支持跨页拉取。',
+      url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.4',
+      publishedAt: '2026-12-01T21:00:00.000Z',
       payloadAvailable: true,
       hostUpgradeRequired: false,
       requiredHostVersion: '0.2.3-alpha.3',
       changelog: [
         {
+          version: '0.10.4',
+          tagName: 'v0.10.4',
+          publishedAt: '2026-12-01T21:00:00.000Z',
+          notes: '- 自动聚合用户当前版本到最新版之间的全部更新说明，支持跨页拉取。',
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.4',
+        },
+        {
+          version: '0.10.3',
+          tagName: 'v0.10.3',
+          publishedAt: '2026-12-01T17:10:00.000Z',
+          notes: '- 新增自动下载安装与侧栏一键重启。\n- 保留更新说明直到重启完成。',
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.3',
+        },
+        {
           version: '0.10.2',
           tagName: 'v0.10.2',
           publishedAt: '2026-12-01T14:00:00.000Z',
-          notes: MULTI_VERSION_NOTES_101,
+          notes: '- 更新面板支持结构化 Markdown 与夜间主题适配。',
           url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.2',
+        },
+        {
+          version: '0.10.1',
+          tagName: 'v0.10.1',
+          publishedAt: '2026-12-01T11:30:00.000Z',
+          notes: MULTI_VERSION_NOTES_101,
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.1',
         },
         {
           version: '0.10.0',
@@ -63,6 +84,13 @@ let activeSnapshot: UpdaterSnapshot = {
           publishedAt: '2026-12-01T09:40:00.000Z',
           notes: MULTI_VERSION_NOTES_100,
           url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.0',
+        },
+        {
+          version: '0.9.1',
+          tagName: 'v0.9.1',
+          publishedAt: '2026-11-28T16:00:00.000Z',
+          notes: '- 修复港股通夜间行情断线重连后订阅遗漏问题。',
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.9.1',
         },
       ],
     },
@@ -208,7 +236,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   setReadyRestartScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.10.2', hostVersion: '0.2.3-alpha.3', appVersion: '0.10.2' },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.2.3-alpha.3', appVersion: '0.10.1' },
       settings: { autoInstall: true },
       check: {
         ...activeSnapshot.check,
@@ -230,6 +258,13 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
               publishedAt: '2026-12-01T17:10:00.000Z',
               notes: '- 新增自动下载安装与侧栏一键重启。\n- 保留更新说明直到重启完成。',
               url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.3',
+            },
+            {
+              version: '0.10.2',
+              tagName: 'v0.10.2',
+              publishedAt: '2026-12-01T14:00:00.000Z',
+              notes: '- 更新面板支持结构化 Markdown 与夜间主题适配。',
+              url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.10.2',
             },
           ],
         },
@@ -294,13 +329,14 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
       name: '01-available-light',
       expect: `(() => {
         const text = document.body.innerText;
-        const hasTags = text.includes('v0.10.2') && text.includes('v0.10.0') && text.includes('DV-ZScore');
+        const hasRange = text.includes('更新说明（0.8.0 → 0.10.4）');
+        const hasAllTags = ['v0.10.4', 'v0.10.3', 'v0.10.2', 'v0.10.1', 'v0.10.0', 'v0.9.1'].every((tag) => text.includes(tag)) && text.includes('DV-ZScore');
         const noInstallNoise = !text.includes('xattr') && !text.includes('Full Changelog');
-        const hasList = document.querySelectorAll('ul li').length >= 4;
+        const hasList = document.querySelectorAll('ul li').length >= 8;
         const sw = document.querySelector('input[role="switch"]');
         return {
-          ok: hasTags && noInstallNoise && hasList && sw !== null && sw.checked === false && __h.checkNoHorizontalOverflow(),
-          detail: 'hasTags=' + hasTags + ' switchOff=' + (sw !== null && sw.checked === false) + ' listItems=' + document.querySelectorAll('ul li').length,
+          ok: hasRange && hasAllTags && noInstallNoise && hasList && sw !== null && sw.checked === false && __h.checkNoHorizontalOverflow(),
+          detail: 'hasRange=' + hasRange + ' hasAllTags=' + hasAllTags + ' switchOff=' + (sw !== null && sw.checked === false) + ' listItems=' + document.querySelectorAll('ul li').length,
         };
       })()`,
     },
@@ -342,11 +378,12 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
       expect: `(() => {
         const text = document.body.innerText;
         const hasReady = text.includes('新版本 0.10.3 已安装就绪') && text.includes('点击重启 DSH Trading 即可生效') && text.includes('侧栏一键重启');
+        const hasRange = text.includes('更新说明（0.10.1 → 0.10.3）') && text.includes('v0.10.3') && text.includes('v0.10.2');
         const sw = document.querySelector('input[role="switch"]');
         const restartBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === '重启应用');
         return {
-          ok: hasReady && sw !== null && sw.checked === true && restartBtn !== undefined && __h.checkNoHorizontalOverflow(),
-          detail: 'hasReady=' + hasReady + ' restartBtn=' + (restartBtn !== undefined),
+          ok: hasReady && hasRange && sw !== null && sw.checked === true && restartBtn !== undefined && __h.checkNoHorizontalOverflow(),
+          detail: 'hasReady=' + hasReady + ' hasRange=' + hasRange + ' restartBtn=' + (restartBtn !== undefined),
         };
       })()`,
     },

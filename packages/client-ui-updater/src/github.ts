@@ -5,6 +5,7 @@
  * No token: the repo is public and the cadence (startup + 6h) sits far below
  * the unauthenticated rate limit.
  */
+import { compareVersions, parseVersion } from './semver.ts'
 
 /**
  * GitHub refused the request because this address is over its request budget.
@@ -57,8 +58,12 @@ export interface FetchReleaseOptions {
   timeoutMs?: number
   /** Fetch implementation (defaults to globalThis.fetch; injectable for tests). */
   fetchImpl?: typeof fetch
-  /** Optional max releases to fetch in `fetchRecentReleases` (default 10). */
+  /** Optional max releases per page in `fetchRecentReleases` (default 100, clamped 1..100). */
   perPage?: number
+  /** Optional max pages to fetch in `fetchRecentReleases` (default 1, or 5 when stopAtVersion is set; clamped >= 1). */
+  maxPages?: number
+  /** Optional version threshold; stops pagination once a release at or below this semver is seen. */
+  stopAtVersion?: string
 }
 
 export const GITHUB_API_BASE = 'https://api.github.com'
@@ -177,17 +182,48 @@ export async function fetchLatestRelease(options: FetchReleaseOptions): Promise<
 }
 
 /**
- * Fetch recent non-draft, non-prerelease releases in one API request so the
- * updater can aggregate multi-version release notes when skipping releases.
+ * Fetch recent non-draft, non-prerelease releases across one or more pages so
+ * the updater can aggregate multi-version release notes back to the user's
+ * running version without arbitrary per-page truncation.
  */
 export async function fetchRecentReleases(options: FetchReleaseOptions): Promise<ReleaseInfo[]> {
-  const perPage = options.perPage ?? 10
-  const body = await fetchReleaseJson(`/repos/${options.repo}/releases?per_page=${perPage}`, 'releases', options)
-  if (body === undefined) return []
-  const records = Array.isArray(body) ? body : [body]
-  return records
-    .map((item) => parseReleaseRecord(item, options.repo))
-    .filter((release): release is ReleaseInfo => release !== undefined)
+  const perPage = Math.max(1, Math.min(100, options.perPage ?? 100))
+  const maxPages = Math.max(1, options.maxPages ?? (options.stopAtVersion !== undefined ? 5 : 1))
+  const stopTarget = options.stopAtVersion === undefined ? undefined : parseVersion(options.stopAtVersion)
+  const collected: ReleaseInfo[] = []
+  const seenTags = new Set<string>()
+  for (let page = 1; page <= maxPages; page += 1) {
+    const query = page === 1 ? `per_page=${perPage}` : `per_page=${perPage}&page=${page}`
+    const body = await fetchReleaseJson(`/repos/${options.repo}/releases?${query}`, 'releases', options)
+    if (body === undefined) break
+    if (!Array.isArray(body)) {
+      const release = parseReleaseRecord(body, options.repo)
+      if (release !== undefined && !seenTags.has(release.tagName)) {
+        seenTags.add(release.tagName)
+        collected.push(release)
+      }
+      break
+    }
+    let addedOnPage = 0
+    let reachedStopVersion = false
+    for (const item of body) {
+      const release = parseReleaseRecord(item, options.repo)
+      if (release === undefined) continue
+      if (!seenTags.has(release.tagName)) {
+        seenTags.add(release.tagName)
+        collected.push(release)
+        addedOnPage += 1
+      }
+      if (stopTarget !== undefined && release.version !== undefined) {
+        const parsed = parseVersion(release.version)
+        if (parsed !== undefined && compareVersions(parsed, stopTarget) <= 0) {
+          reachedStopVersion = true
+        }
+      }
+    }
+    if (body.length < perPage || reachedStopVersion || (page > 1 && addedOnPage === 0)) break
+  }
+  return collected
 }
 
 /** Machine-readable update manifest (the trust anchor for the payload zip). */

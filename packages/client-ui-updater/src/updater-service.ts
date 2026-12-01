@@ -32,7 +32,7 @@ import {
   type UpdateManifest,
 } from './github.ts'
 import { extractReleaseNotes } from './notes.ts'
-import { isNewerVersion } from './semver.ts'
+import { compareVersions, isNewerVersion, parseVersion, type SemVer } from './semver.ts'
 
 /** Business error with a stable code (routes map it onto HTTP payloads). */
 export class UpdaterError extends Error {
@@ -231,6 +231,21 @@ interface StagedPackage {
   dir: string
 }
 
+/** Pick the highest semver release from a fetched list, falling back to the first item. */
+function pickLatestRelease(releases: readonly ReleaseInfo[]): ReleaseInfo | undefined {
+  let best: ReleaseInfo | undefined = undefined
+  let bestSemver: SemVer | undefined = undefined
+  for (const rel of releases) {
+    const parsed = rel.version === undefined ? undefined : parseVersion(rel.version)
+    if (parsed === undefined) continue
+    if (bestSemver === undefined || compareVersions(parsed, bestSemver) > 0) {
+      best = rel
+      bestSemver = parsed
+    }
+  }
+  return best ?? releases[0]
+}
+
 export class UpdaterService {
   private readonly options: UpdaterServiceOptions
   private readonly env: UpdaterEnvironment
@@ -373,12 +388,14 @@ export class UpdaterService {
     try {
       const releases = await fetchRecentReleases({
         repo: this.options.repo,
-        perPage: 10,
+        perPage: 100,
+        maxPages: 5,
+        stopAtVersion: this.env.familyVersion,
         ...(this.options.github?.apiBase === undefined ? {} : { apiBase: this.options.github.apiBase }),
         ...(this.options.github?.fetchImpl === undefined ? {} : { fetchImpl: this.options.github.fetchImpl }),
         ...(this.options.github?.timeoutMs === undefined ? {} : { timeoutMs: this.options.github.timeoutMs }),
       })
-      const latestRelease = releases[0]
+      const latestRelease = pickLatestRelease(releases)
       const latest = latestRelease === undefined ? undefined : await this.inspectLatest(latestRelease, releases)
       const available = this.availabilityOf(latest)
       // A 2xx means the budget is back: drop any cooldown so a later limit is
@@ -437,23 +454,35 @@ export class UpdaterService {
     return this.now() - at < this.checkTtlMs
   }
 
-  private buildChangelog(releases: readonly ReleaseInfo[]): UpdaterChangelogEntry[] {
-    const installedVersion = this.installedFamilyVersion()
-    const entries: UpdaterChangelogEntry[] = []
+  private buildChangelog(releases: readonly ReleaseInfo[], targetVersion: string | undefined): UpdaterChangelogEntry[] {
+    // Baseline uses the version running in memory (not on-disk) so intermediate
+    // background auto-installs before restart still keep their release notes.
+    const baseline = this.env.familyVersion
+    const targetSemver = targetVersion === undefined ? undefined : parseVersion(targetVersion)
+    const seenVersions = new Set<string>()
+    const sortable: Array<{ semver: SemVer; entry: UpdaterChangelogEntry }> = []
     for (const rel of releases) {
-      if (entries.length >= 5) break
-      if (rel.version === undefined || !isNewerVersion(rel.version, installedVersion)) continue
+      if (rel.version === undefined || !isNewerVersion(rel.version, baseline)) continue
+      const semver = parseVersion(rel.version)
+      if (semver === undefined) continue
+      if (targetSemver !== undefined && compareVersions(semver, targetSemver) > 0) continue
+      if (seenVersions.has(rel.version)) continue
+      seenVersions.add(rel.version)
       const notes = extractReleaseNotes(rel.notes)
       if (notes === '') continue
-      entries.push({
-        version: rel.version,
-        tagName: rel.tagName,
-        publishedAt: rel.publishedAt,
-        notes,
-        url: rel.url,
+      sortable.push({
+        semver,
+        entry: {
+          version: rel.version,
+          tagName: rel.tagName,
+          publishedAt: rel.publishedAt,
+          notes,
+          url: rel.url,
+        },
       })
     }
-    return entries
+    sortable.sort((a, b) => compareVersions(b.semver, a.semver))
+    return sortable.map((item) => item.entry)
   }
 
   private async inspectLatest(release: ReleaseInfo, releases: readonly ReleaseInfo[]): Promise<UpdaterLatest> {
@@ -464,7 +493,7 @@ export class UpdaterService {
       notes: extractReleaseNotes(release.notes),
       url: release.url,
       publishedAt: release.publishedAt,
-      changelog: this.buildChangelog(releases),
+      changelog: this.buildChangelog(releases, release.version),
     }
     const manifestAsset = release.assets.find((asset) => asset.name === manifestAssetName(release.tagName))
     const hasPayload = release.assets.some((asset) => asset.name === payloadAssetName(release.tagName))
@@ -585,7 +614,7 @@ export class UpdaterService {
       ...(this.options.github?.fetchImpl === undefined ? {} : { fetchImpl: this.options.github.fetchImpl }),
       ...(this.options.github?.timeoutMs === undefined ? {} : { timeoutMs: this.options.github.timeoutMs }),
     })
-    const release = releases[0]
+    const release = pickLatestRelease(releases)
     if (release === undefined || release.tagName !== target.tagName) {
       throw new UpdaterError('UPDATER_STALE_TARGET', 'the target release changed; check again')
     }

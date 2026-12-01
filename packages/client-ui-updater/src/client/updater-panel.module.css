@@ -204,7 +204,7 @@
   border: 1px solid var(--upd-border);
   border-radius: 6px;
   background: var(--upd-bg-hover);
-  max-height: 280px;
+  max-height: 340px;
   overflow: auto;
 }
 

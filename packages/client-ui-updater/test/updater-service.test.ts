@@ -652,6 +652,169 @@ describe('UpdaterService 的真实更新说明聚合与旧缓存清洗', () => {
       service.dispose()
     }
   })
+
+  it('用户落后超过五个版本时完整聚合当前版本到最新版之间的全部有效说明且按版本号降序排列', async () => {
+    // Given 当前运行 0.1.1，GitHub 返回乱序的 8 个较新版本（含 1 个纯 xattr 旧版）以及当前版和更旧版
+    const harness = makeHarness({
+      installed: [{ name: 'base', version: CURRENT_VERSION }],
+      targetPackages: [{ name: 'base', version: TARGET_VERSION }],
+      releaseBody: '<!-- dsh-release-notes:start -->\n- 0.2.0 最新版特性\n<!-- dsh-release-notes:end -->',
+      extraReleases: [
+        releasePayload('v0.1.2', [], '<!-- dsh-release-notes:start -->\n- 0.1.2 早期修复\n<!-- dsh-release-notes:end -->'),
+        releasePayload('v0.1.7', [], '<!-- dsh-release-notes:start -->\n- 0.1.7 行情修复\n<!-- dsh-release-notes:end -->'),
+        releasePayload('v0.1.5', [], '<!-- dsh-release-notes:start -->\n- 0.1.5 指标增强\n<!-- dsh-release-notes:end -->'),
+        releasePayload('v0.1.4', [], '> **macOS 首次打开被拦？** `xattr -cr`\n\n**Full Changelog**: https://github.com/zhu1090093659/dsh-trading/compare/v0.1.2...v0.1.4'),
+        releasePayload('v0.1.9', [], '<!-- dsh-release-notes:start -->\n- 0.1.9 性能优化\n<!-- dsh-release-notes:end -->'),
+        releasePayload('v0.1.6', [], '<!-- dsh-release-notes:start -->\n- 0.1.6 持仓修复\n<!-- dsh-release-notes:end -->'),
+        releasePayload('v0.1.8', [], '<!-- dsh-release-notes:start -->\n- 0.1.8 回测增强\n<!-- dsh-release-notes:end -->'),
+        releasePayload('v0.1.1', [], '<!-- dsh-release-notes:start -->\n- 0.1.1 当前版本\n<!-- dsh-release-notes:end -->'),
+        releasePayload('v0.1.0', [], '<!-- dsh-release-notes:start -->\n- 0.1.0 更旧版本\n<!-- dsh-release-notes:end -->'),
+      ],
+    })
+    cleanup.push(harness.profileRoot)
+
+    // When 用户检查更新
+    const snapshot = await harness.service.check(true)
+
+    // Then 超过 5 个版本的全部 7 条有效更新说明无截断聚合，并按语义版本号降序排列且剔除 xattr 噪声
+    expect(snapshot.check.latest?.changelog?.map((c) => c.version)).toEqual([
+      '0.2.0',
+      '0.1.9',
+      '0.1.8',
+      '0.1.7',
+      '0.1.6',
+      '0.1.5',
+      '0.1.2',
+    ])
+    expect(snapshot.check.latest?.changelog?.[6]?.notes).toBe('- 0.1.2 早期修复')
+    expect(JSON.stringify(snapshot.check.latest)).not.toContain('xattr')
+    expect(JSON.stringify(snapshot.check.latest)).not.toContain('Full Changelog')
+  })
+
+  it('用户落后跨过单页上限时自动翻页聚合用户版本到最新版的全部说明', async () => {
+    // Given 当前运行 0.1.1，第 1 页放满 100 个新版（v0.2.0 与 v0.1.101..v0.1.3），第 2 页含跨页漏掉的 v0.1.2 与当前版 v0.1.1
+    const profile = makeProfile([{ name: 'base', version: CURRENT_VERSION }], CURRENT_VERSION)
+    cleanup.push(profile.root)
+    const stateDir = makeTempDir('dsh-updater-state-')
+    cleanup.push(stateDir)
+    const statePath = path.join(stateDir, 'state.json')
+    const zip = buildPayloadZip([{ name: 'base', version: TARGET_VERSION }])
+    const manifest = {
+      schema: 2 as const,
+      version: TARGET_VERSION,
+      tag: TARGET_TAG,
+      host: CURRENT_HOST_SPEC,
+      generatedAt: '2026-12-01T00:00:00.000Z',
+      payload: { file: payloadAssetName(TARGET_TAG), sha256: sha256Hex(zip), bytes: zip.length },
+      packages: [{ name: '@dshtrading/base', version: TARGET_VERSION }],
+    }
+    const page1Releases = [
+      releasePayload(
+        TARGET_TAG,
+        [{ name: manifestAssetName(TARGET_TAG) }, { name: payloadAssetName(TARGET_TAG) }],
+        '<!-- dsh-release-notes:start -->\n- 0.2.0 最新版\n<!-- dsh-release-notes:end -->',
+      ),
+      ...Array.from({ length: 99 }, (_, index) => {
+        const patch = 101 - index
+        return releasePayload(
+          `v0.1.${patch}`,
+          [],
+          `<!-- dsh-release-notes:start -->\n- 0.1.${patch} 更新\n<!-- dsh-release-notes:end -->`,
+        )
+      }),
+    ]
+    const page2Releases = [
+      releasePayload('v0.1.2', [], '<!-- dsh-release-notes:start -->\n- 0.1.2 第二页说明\n<!-- dsh-release-notes:end -->'),
+      releasePayload('v0.1.1', [], '<!-- dsh-release-notes:start -->\n- 0.1.1 已安装版本\n<!-- dsh-release-notes:end -->'),
+    ]
+    const page3Releases = [
+      releasePayload('v0.1.0', [], '<!-- dsh-release-notes:start -->\n- 0.1.0 不应请求\n<!-- dsh-release-notes:end -->'),
+    ]
+    const releaseUrls: string[] = []
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (url.includes('/releases')) {
+        releaseUrls.push(url)
+        const page = new URL(url).searchParams.get('page') ?? '1'
+        if (page === '1') return stubResponse({ json: page1Releases })
+        if (page === '2') return stubResponse({ json: page2Releases })
+        return stubResponse({ json: page3Releases })
+      }
+      if (url.includes('updates-manifest')) return stubResponse({ text: JSON.stringify(manifest) })
+      throw new Error('unexpected fetch: ' + url)
+    }) as unknown as typeof fetch
+
+    const service = new UpdaterService({
+      env: envFor(profile.root),
+      repo: 'zhu1090093659/dsh-trading',
+      statePath,
+      github: { fetchImpl, apiBase: 'https://api.example' },
+      autoInstall: false,
+    })
+
+    // When 检查更新
+    const snapshot = await service.check(true)
+
+    // Then 自动请求了第 1 页与第 2 页并停在第 2 页，101 个新版（含第 2 页的 0.1.2）全部聚合进 changelog
+    expect(releaseUrls).toEqual([
+      'https://api.example/repos/zhu1090093659/dsh-trading/releases?per_page=100',
+      'https://api.example/repos/zhu1090093659/dsh-trading/releases?per_page=100&page=2',
+    ])
+    const versions = snapshot.check.latest?.changelog?.map((c) => c.version) ?? []
+    expect(versions).toHaveLength(101)
+    expect(versions[0]).toBe('0.2.0')
+    expect(versions[100]).toBe('0.1.2')
+    expect(versions).not.toContain('0.1.1')
+  })
+
+  it('用户在后台静默自动安装中间版本且尚未重启时，再检测到更高版本仍从当前运行版本起完整聚合说明', async () => {
+    // Given 内存中仍在运行 0.1.1，但磁盘已通过前一次后台自动安装升级到 0.1.5 尚未重启，此时 0.2.0 发布
+    const harness = makeHarness({
+      installed: [{ name: 'base', version: CURRENT_VERSION }],
+      targetPackages: [{ name: 'base', version: TARGET_VERSION }],
+      familyVersion: CURRENT_VERSION,
+      releaseBody: '<!-- dsh-release-notes:start -->\n- 0.2.0 最新版\n<!-- dsh-release-notes:end -->',
+      extraReleases: [
+        releasePayload('v0.1.5', [], '<!-- dsh-release-notes:start -->\n- 0.1.5 后台已装待重启版\n<!-- dsh-release-notes:end -->'),
+        releasePayload('v0.1.1', [], '<!-- dsh-release-notes:start -->\n- 0.1.1 当前进程运行版\n<!-- dsh-release-notes:end -->'),
+      ],
+    })
+    cleanup.push(harness.profileRoot)
+    writeFileSync(
+      path.join(harness.packagesDir, 'client-ui-updater', 'package.json'),
+      JSON.stringify({ name: '@dshtrading/client-ui-updater', version: '0.1.5' }),
+    )
+
+    // When 在尚未重启的情况下再次检查更新
+    const snapshot = await harness.service.check(true)
+
+    // Then available 与 pendingVersion 基于磁盘判断，同时 changelog 以当前运行版本 0.1.1 为基线保留 0.2.0 与 0.1.5 两版说明
+    expect(snapshot.check.available).toBe(true)
+    expect(snapshot.restartRequired).toBe(true)
+    expect(snapshot.pendingVersion).toBe('0.1.5')
+    expect(snapshot.check.latest?.changelog?.map((c) => c.version)).toEqual(['0.2.0', '0.1.5'])
+  })
+
+  it('用户遇到最新版正文为空而跳过中间版本有说明时，仍保留中间版本的更新说明', async () => {
+    // Given 运行 0.1.1；最新版 0.2.0 仅含安装提示与 Full Changelog（无实际正文），跳过的 0.1.5 有完整说明
+    const harness = makeHarness({
+      installed: [{ name: 'base', version: CURRENT_VERSION }],
+      targetPackages: [{ name: 'base', version: TARGET_VERSION }],
+      releaseBody: '> **macOS 首次打开被拦？** `xattr -cr`\n\n**Full Changelog**: https://github.com/zhu1090093659/dsh-trading/compare/v0.1.5...v0.2.0',
+      extraReleases: [
+        releasePayload('v0.1.5', [], '<!-- dsh-release-notes:start -->\n- 0.1.5 重要修复说明\n<!-- dsh-release-notes:end -->'),
+      ],
+    })
+    cleanup.push(harness.profileRoot)
+
+    // When 检查更新
+    const snapshot = await harness.service.check(true)
+
+    // Then latest.notes 为空，但 changelog 仍完整保留 0.1.5 的说明供前端渲染
+    expect(snapshot.check.latest?.notes).toBe('')
+    expect(snapshot.check.latest?.changelog?.map((c) => c.version)).toEqual(['0.1.5'])
+    expect(snapshot.check.latest?.changelog?.[0]?.notes).toBe('- 0.1.5 重要修复说明')
+  })
 })
 
 describe('UpdaterService 的后台自动下载安装与重启就绪（autoInstall）', () => {
