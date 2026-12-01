@@ -514,24 +514,26 @@ describe('参数控件来源 on-off（可选拓展的开关）', () => {
     computeSource: '(bars) => [{ key: "X", kind: "line", color: "#000000", values: bars.map(() => 1) }]',
   }
 
-  it('用户声明 on-off 或 long-short 的参数经校验后保留来源，编辑期渲染成对应两态下拉', () => {
-    // Given 可选拓展开关与多空方向两态参数
+  it('用户声明 on-off / long-short / trigger-mode 的参数经校验后保留来源，编辑期渲染成对应两态下拉', () => {
+    // Given 可选拓展开关、多空方向与触发时机两态参数
     const candidate = {
       ...base,
       params: [
         { key: 'stopOn', label: '止损线开关', default: 0, min: 0, max: 1, optionsSource: 'on-off' },
         { key: 'side', label: '建仓方向', default: 0, min: 0, max: 1, optionsSource: 'long-short' },
+        { key: 'triggerMode', label: '触发时机', default: 1, min: 0, max: 1, optionsSource: 'trigger-mode' },
       ],
     }
 
     // When 提交校验
     const res = validateCustomIndicator(candidate)
 
-    // Then 两类来源均按白名单落地
+    // Then 三类来源均按白名单落地
     expect(res.ok).toBe(true)
     if (!res.ok) return
     expect(res.record.params[0]?.optionsSource).toBe('on-off')
     expect(res.record.params[1]?.optionsSource).toBe('long-short')
+    expect(res.record.params[2]?.optionsSource).toBe('trigger-mode')
   })
 
   it('用户写了未登记的来源时被拒（白名单仍是硬门）', () => {

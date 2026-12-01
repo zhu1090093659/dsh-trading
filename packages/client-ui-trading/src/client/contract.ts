@@ -573,6 +573,8 @@ export type MarketLocaleKey =
   | 'indicator.switchOff'
   | 'indicator.sideLong'
   | 'indicator.sideShort'
+  | 'indicator.triggerIntraday'
+  | 'indicator.triggerClose'
   | 'indicator.apply'
   | 'indicator.cancel'
   | 'indicator.symbolOverride'

@@ -24,6 +24,7 @@ export {
   resolveDvZScoreLotRule,
   simulateDvZScore,
   type DvZScoreBuyEvent,
+  type DvZScoreFillBasis,
   type DvZScoreLotRule,
   type DvZScoreMetrics,
   type DvZScoreRegime,
@@ -31,6 +32,7 @@ export {
   type DvZScoreSide,
   type DvZScoreSimulationResult,
   type DvZScoreStatus,
+  type DvZScoreTriggerMode,
 } from './dv-zscore.ts'
 export { alignAuxToBars, type AuxPoint, type AuxSeriesKey, type AuxSeriesMap } from './aux-series.ts'
 export {

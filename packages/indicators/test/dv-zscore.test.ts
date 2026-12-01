@@ -88,9 +88,12 @@ describe('DV-ZScore 预置定义与默认状态', () => {
     expect(def.pane).toBe('main')
     expect(def.defaultActive).toBeUndefined()
     expect(def.symbolScopedParams).toBe(true)
-    expect(keys).toEqual(['side', 'budget', 'cycle', 'baseUnits', 'startDay', 'continuous'])
+    expect(keys).toEqual(['side', 'triggerMode', 'budget', 'cycle', 'baseUnits', 'startDay', 'continuous'])
     expect(def.params.find(p => p.key === 'side')?.default).toBe(0)
     expect(def.params.find(p => p.key === 'side')?.optionsSource).toBe('long-short')
+    expect(def.params.find(p => p.key === 'triggerMode')?.label).toBe('触发时机')
+    expect(def.params.find(p => p.key === 'triggerMode')?.default).toBe(1)
+    expect(def.params.find(p => p.key === 'triggerMode')?.optionsSource).toBe('trigger-mode')
     expect(def.params.find(p => p.key === 'budget')?.default).toBe(100_000)
     expect(def.params.find(p => p.key === 'budget')?.min).toBe(1)
     expect(def.params.find(p => p.key === 'cycle')?.default).toBe(120)
@@ -309,8 +312,8 @@ describe('DV-ZScore 风控门控、自定义参数与因果不变量', () => {
     bars[142] = makeBar(142, { open: 92.0, high: 95.0, low: 85.0, close: 85.2, volume: 40_000 })
     bars[143] = makeBar(143, { open: 84.0, high: 84.2, low: 75.5, close: 78.8, volume: 12_000 })
 
-    // When: 从第 140 根运行
-    const res = simulateDvZScore(bars, { budget: 100_000, cycle: 15, startDay: yyyymmdd(bars[140]!.openTime) })
+    // When: 从第 140 根运行收盘确认模式（当日 141..142 才进入恐慌放大态，143 收窄减速）
+    const res = simulateDvZScore(bars, { triggerMode: 0, budget: 100_000, cycle: 15, startDay: yyyymmdd(bars[140]!.openTime) })
 
     // Then: 第 141/142 根均处于恐慌且未减速而被拦截，第 143 根因 TR 收窄且收盘位置 >= 0.30 放行
     expect(res.rejects.panicDecel).toBeGreaterThanOrEqual(1)
@@ -347,7 +350,7 @@ describe('DV-ZScore 风控门控、自定义参数与因果不变量', () => {
       return 100 + Math.sin(i / 7) * 8 - (i - 130) * 0.05
     })
     const startDay = yyyymmdd(bars[130]!.openTime)
-    const params = { budget: 100_000, cycle: 90, baseUnits: 20, startDay, continuous: 0 }
+    const params = { triggerMode: 0, budget: 100_000, cycle: 90, baseUnits: 20, startDay, continuous: 0 }
 
     // When: 全量计算 vs 截断至第 180 根（含第 180 根）
     const full = simulateDvZScore(bars, params)
@@ -452,8 +455,8 @@ describe('DV-ZScore 第 8 节三类行情压力测试', () => {
       })
     })
 
-    // When: 分别运行 DV-ZScore 与无动态阈值的静态 -1σ 买入基线
-    const res = simulateDvZScore(bars, { budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 })
+    // When: 分别运行 DV-ZScore（第 8 节收盘确认基线）与无动态阈值的静态 -1σ 买入基线
+    const res = simulateDvZScore(bars, { triggerMode: 0, budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 })
     let sCash = 100_000
     let sShares = 0
     let staticMaxDd = 0
@@ -568,8 +571,8 @@ describe('DV-ZScore 做空建仓镜像模式', () => {
     spikeBars[142] = makeBar(142, { open: 108.0, high: 115.0, low: 105.0, close: 114.8, volume: 40_000 })
     spikeBars[143] = makeBar(143, { open: 116.0, high: 124.5, low: 115.8, close: 121.2, volume: 12_000 })
 
-    // When: 从第 140 根运行做空模拟
-    const panicRes = simulateDvZScore(spikeBars, { side: 1, budget: 100_000, cycle: 15, startDay: yyyymmdd(spikeBars[140]!.openTime) })
+    // When: 从第 140 根运行做空收盘确认模拟
+    const panicRes = simulateDvZScore(spikeBars, { side: 1, triggerMode: 0, budget: 100_000, cycle: 15, startDay: yyyymmdd(spikeBars[140]!.openTime) })
 
     // Then: 141/142 恐慌加速上涨未收窄且无上影承压被拦截，143 TR 收窄且上影线 >= 0.30 放行做空
     expect(panicRes.rejects.panicDecel).toBeGreaterThanOrEqual(1)
@@ -628,8 +631,8 @@ describe('DV-ZScore 做空建仓镜像模式', () => {
       })
     })
 
-    // When: 运行 DV-ZScore 做空 vs 静态 +1σ 做空基线
-    const squeezeRes = simulateDvZScore(squeezeBars, { side: 1, budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 })
+    // When: 运行 DV-ZScore 做空（收盘确认基线）vs 静态 +1σ 做空基线
+    const squeezeRes = simulateDvZScore(squeezeBars, { side: 1, triggerMode: 0, budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 })
     let sCash = 100_000
     let sShares = 0
     let staticMaxDd = 0
@@ -702,8 +705,8 @@ describe('DV-ZScore 动态基准份数与股票整手约束', () => {
     const usRule = resolveDvZScoreLotRule({ market: 'us', symbol: 'AAPL' })
     const cryptoRule = resolveDvZScoreLotRule({ market: 'crypto', symbol: 'BTCUSDT' })
     const usBars = makeRangeBars(DV_ZSCORE_WARMUP_BARS + 80, (i) => {
-      if (i < DV_ZSCORE_WARMUP_BARS) return 60 + Math.sin(i / 5) * 1.2
-      return 60 - (i - DV_ZSCORE_WARMUP_BARS) * 0.25 + Math.sin(i) * 1.0
+      if (i < DV_ZSCORE_WARMUP_BARS) return 59.5 + Math.sin(i / 5) * 0.4
+      return 59.5 - (i - DV_ZSCORE_WARMUP_BARS) * 0.25 + Math.sin(i) * 1.0
     }, { spread: 0.4 })
 
     // When: 在 us:AAPL 上以 $300 预算、120 日周期、baseUnits=0（自动）运行
@@ -812,5 +815,165 @@ describe('DV-ZScore 动态基准份数与股票整手约束', () => {
     expect(prefix.events.map(e => ({ barIndex: e.barIndex, sharesDelta: e.sharesDelta, orderValue: e.orderValue }))).toEqual(
       full.events.filter(e => e.barIndex <= cutT).map(e => ({ barIndex: e.barIndex, sharesDelta: e.sharesDelta, orderValue: e.orderValue })),
     )
+  })
+})
+
+describe('DV-ZScore 盘中触价模式与未收盘实时 K 线修复', () => {
+  it('用户在盘中发生急杀下影线或冲高上影线针刺且收盘拉回时，默认盘中触价按限价捕获而收盘确认错过', () => {
+    // Given: 前 135 根平稳震荡，获取 134 收盘已锁定的第 135 日做多/做空挂单线；
+    // 第 135 根构造盘中下探打穿做多低吸线 0.5 后收盘拉回高于均价锚的针刺阳线
+    const longBars = makeRangeBars(136, i => (i < 135 ? 100 + Math.sin(i / 5) * 2 : 101), { spread: 0.6 })
+    const startDay = yyyymmdd(longBars[135]!.openTime)
+    const probeLong = simulateDvZScore(longBars.slice(0, 136), { side: 0, triggerMode: 1, budget: 100_000, cycle: 20, startDay })
+    const trigLong = probeLong.metrics.buyTriggerLine[135]!
+    longBars[135] = makeBar(135, {
+      open: trigLong + 1.5,
+      high: 102.5,
+      low: trigLong - 0.5,
+      close: 101.5,
+      volume: 15_000,
+    })
+
+    // Given 镜像做空针刺：开在挂空线下方，盘中冲高穿破做空高空线 0.5 后回落收于下方
+    const shortBars = makeRangeBars(136, i => (i < 135 ? 100 + Math.sin(i / 5) * 2 : 99), { spread: 0.6 })
+    const probeShort = simulateDvZScore(shortBars.slice(0, 136), { side: 1, triggerMode: 1, budget: 100_000, cycle: 20, startDay })
+    const trigShort = probeShort.metrics.buyTriggerLine[135]!
+    shortBars[135] = makeBar(135, {
+      open: trigShort - 1.5,
+      high: trigShort + 0.5,
+      low: 97.5,
+      close: 98.5,
+      volume: 15_000,
+    })
+
+    // When: 对比默认盘中触价(triggerMode=1) 与 收盘确认(triggerMode=0)
+    const longIntraday = simulateDvZScore(longBars, { side: 0, budget: 100_000, cycle: 20, baseUnits: 10, startDay })
+    const longClose = simulateDvZScore(longBars, { side: 0, triggerMode: 0, budget: 100_000, cycle: 20, baseUnits: 10, startDay })
+    const shortIntraday = simulateDvZScore(shortBars, { side: 1, budget: 100_000, cycle: 20, baseUnits: 10, startDay })
+    const shortClose = simulateDvZScore(shortBars, { side: 1, triggerMode: 0, budget: 100_000, cycle: 20, baseUnits: 10, startDay })
+
+    // Then: 盘中模式精准在当根按静态挂单价触发并标 (盘中)，收盘确认因收盘拉回而错过
+    expect(longIntraday.triggerMode).toBe('intraday')
+    expect(longIntraday.events).toHaveLength(1)
+    expect(longIntraday.events[0]?.fillBasis).toBe('intraday')
+    expect(longIntraday.events[0]?.price).toBeCloseTo(trigLong, 6)
+    expect(longIntraday.markers[0]?.rows?.[0]?.value).toContain('(盘中)')
+    expect(longClose.events).toHaveLength(0)
+
+    expect(shortIntraday.events).toHaveLength(1)
+    expect(shortIntraday.events[0]?.fillBasis).toBe('intraday')
+    expect(shortIntraday.events[0]?.price).toBeCloseTo(trigShort, 6)
+    expect(shortClose.events).toHaveLength(0)
+  })
+
+  it('用户在盘中模式遇到未触发熔断的跳空穿线低开时，按更优开盘价成交且不透支事后最低价', () => {
+    // Given: 前 135 根平稳震荡，第 135 日跳空低开落在低吸线下方（跳空 < 3*ATR，不触发熔断），盘中继续下探更低
+    const bars = makeRangeBars(136, i => (i < 135 ? 100 + Math.sin(i / 4) * 2.5 : 100), { spread: 1.5 })
+    const startDay = yyyymmdd(bars[135]!.openTime)
+    const probe = simulateDvZScore(bars, { side: 0, triggerMode: 1, budget: 100_000, cycle: 20, startDay })
+    const trig = probe.metrics.buyTriggerLine[135]!
+    const openGapFill = Math.max(1, trig - 1.2)
+    bars[135] = makeBar(135, {
+      open: openGapFill,
+      high: openGapFill + 0.5,
+      low: openGapFill - 2.0,
+      close: openGapFill + 0.2,
+      volume: 18_000,
+    })
+
+    // When: 运行默认盘中触价模式
+    const res = simulateDvZScore(bars, { side: 0, budget: 100_000, cycle: 20, baseUnits: 20, startDay })
+
+    // Then: 严格按开盘价 min(open, trig) = openGapFill 成交，不按盘中最低价 low 事后撮合
+    expect(res.events).toHaveLength(1)
+    expect(res.events[0]?.price).toBeCloseTo(openGapFill, 6)
+    expect(res.events[0]?.fillBasis).toBe('intraday')
+  })
+
+  it('用户在盘中模式实时刷新当日现价时，今日触发线锁定前日值纹丝不动且截断前缀保持严格因果', () => {
+    // Given: 两份完全相同历史、仅最后一根当日盘中行情大幅下杀的 K 线序列；以及一段 220 根长序列做前缀截断
+    const baseBars = makeRangeBars(140, i => 100 + Math.sin(i / 5) * 2.5)
+    const startDay = yyyymmdd(baseBars[130]!.openTime)
+    const calmLast = makeRangeBars(140, i => 100 + Math.sin(i / 5) * 2.5)
+    calmLast[139] = makeBar(139, { open: 101, high: 102, low: 100.5, close: 101.2, volume: 12_000 })
+    const plungedLast = [...baseBars.slice(0, 139), makeBar(139, { open: 101, high: 101.2, low: 91.0, close: 92.0, volume: 35_000 })]
+
+    // When: 计算两者的当日触发线，并对比 220 根长序列在盘中模式下的截断前缀
+    const resCalm = simulateDvZScore(calmLast, { side: 0, triggerMode: 1, budget: 100_000, cycle: 20, startDay })
+    const resPlunged = simulateDvZScore(plungedLast, { side: 0, triggerMode: 1, budget: 100_000, cycle: 20, startDay })
+    const longBars = makeRangeBars(220, i => (i < 130 ? 100 + Math.sin(i / 6) * 4 : 100 + Math.sin(i / 7) * 8 - (i - 130) * 0.05))
+    const cutT = 180
+    const longStart = yyyymmdd(longBars[130]!.openTime)
+    const full = simulateDvZScore(longBars, { triggerMode: 1, budget: 100_000, cycle: 90, baseUnits: 10, startDay: longStart })
+    const prefix = simulateDvZScore(longBars.slice(0, cutT + 1), { triggerMode: 1, budget: 100_000, cycle: 90, baseUnits: 10, startDay: longStart })
+
+    // Then: 无论当日现价怎么波动，今日低吸线/深跌线完全不变；且盘中模式前缀截断与全量逐位一致
+    expect(resPlunged.metrics.buyTriggerLine[139]).toBe(resCalm.metrics.buyTriggerLine[139])
+    expect(resPlunged.metrics.deepTriggerLine[139]).toBe(resCalm.metrics.deepTriggerLine[139])
+    expect(prefix.events.map(e => ({ barIndex: e.barIndex, price: e.price, fillBasis: e.fillBasis }))).toEqual(
+      full.events.filter(e => e.barIndex <= cutT).map(e => ({ barIndex: e.barIndex, price: e.price, fillBasis: e.fillBasis })),
+    )
+  })
+
+  it('用户遇到前一日已进入极端恐慌态时，盘中模式自动退回收盘减速确认，未见减速拦截、减速后标为恐慌收盘', () => {
+    // Given: 前 140 根极窄振幅（spread=0.2），第 141 根大跌使 vsi[141] >> 2.0（不设起始日在 141 之前让 142 才开仓，从 142 起始观察）
+    // 第 142 根：前日已极端恐慌，今天继续放宽 TR 且无下影承接 -> 虽盘中打穿挂单价仍拦截在 panicDecel
+    // 第 143 根：TR 收窄且收盘位置 >= 0.30 -> 走恐慌收盘减速路径成交（fillBasis = 'panic-close'）
+    const bars = makeRangeBars(144, i => (i < 141 ? 100 + (i % 2) * 0.15 : 100), { spread: 0.2 })
+    bars[141] = makeBar(141, { open: 99.6, high: 99.8, low: 93.0, close: 93.2, volume: 30_000 })
+    bars[142] = makeBar(142, { open: 93.0, high: 95.5, low: 85.0, close: 85.2, volume: 40_000 })
+    bars[143] = makeBar(143, { open: 84.5, high: 84.8, low: 79.0, close: 81.5, volume: 15_000 })
+    const startDay = yyyymmdd(bars[142]!.openTime)
+
+    // When: 以默认盘中模式从第 142 根启动
+    const res = simulateDvZScore(bars, { side: 0, triggerMode: 1, budget: 100_000, cycle: 15, startDay })
+
+    // Then: 142 被 panicDecel 拦截（未在盘中盲目接飞刀），143 减速确认成交且 fillBasis='panic-close'、卡片含 (恐慌收盘)
+    expect(res.rejects.panicDecel).toBeGreaterThanOrEqual(1)
+    expect(res.events.some(e => e.barIndex === 142)).toBe(false)
+    expect(res.events.some(e => e.barIndex === 143 && e.fillBasis === 'panic-close')).toBe(true)
+    expect(res.markers.find(m => m.barIndex === 143)?.rows?.[0]?.value).toContain('(恐慌收盘)')
+  })
+
+  it('用户在盘中遇到未带成交量或单拍平价的实时日 K 时，不误删实时柱也不把 -2% 判作一字跌停，真跌停照常拦截', () => {
+    // Given: 135 根正常有成交量 K 线；第 136 根构造末根未收盘合成 bar（volume=0、仅单拍价格）
+    const base = makeRangeBars(135, i => 100 + Math.sin(i / 5) * 2, { spread: 0.7 })
+    const probe = simulateDvZScore(
+      [...base, makeBar(135, { open: 97, high: 97, low: 97, close: 97, volume: 1000 })],
+      { side: 0, triggerMode: 1, budget: 100_000, cycle: 20, startDay: yyyymmdd(base[134]!.openTime) },
+    )
+    const trig = probe.metrics.buyTriggerLine[135]!
+    const prevClose = base[134]!.close
+    // 场景 A：末根 volume=0、价格下探穿线但仅跌约 2.5%（单拍高开低平，不是一字跌停）
+    const smallDrop = Math.min(trig - 0.1, prevClose * 0.975)
+    const liveZeroVolBars = [
+      ...base,
+      makeBar(135, { open: smallDrop, high: smallDrop, low: smallDrop, close: smallDrop, volume: 0 }),
+    ]
+    // 场景 B：末根价格与前收完全相同且 volume=0（真停牌）
+    const suspendedBars = [
+      ...base,
+      makeBar(135, { open: prevClose, high: prevClose, low: prevClose, close: prevClose, volume: 0 }),
+    ]
+    // 场景 C：末根高开低平封死 -9.9% 一字跌停（非 >3*ATR 跳空，spread=2.2 下 ATR≈3.8，9.9 < 11.4）
+    const wideAtrBase = makeRangeBars(135, i => 100 + Math.sin(i / 5) * 2, { spread: 2.2 })
+    const widePrev = wideAtrBase[134]!.close
+    const limitDownPrice = Number((widePrev * 0.901).toFixed(2))
+    const realLimitDownBars = [
+      ...wideAtrBase,
+      makeBar(135, { open: limitDownPrice, high: limitDownPrice, low: limitDownPrice, close: limitDownPrice, volume: 100 }),
+    ]
+
+    // When: 运行仿真
+    const liveRes = simulateDvZScore(liveZeroVolBars, { budget: 100_000, cycle: 20, startDay: yyyymmdd(liveZeroVolBars[135]!.openTime) })
+    const suspRes = simulateDvZScore(suspendedBars, { budget: 100_000, cycle: 20, startDay: yyyymmdd(base[134]!.openTime) })
+    const limitRes = simulateDvZScore(realLimitDownBars, { budget: 100_000, cycle: 20, startDay: yyyymmdd(realLimitDownBars[135]!.openTime) })
+
+    // Then: 末根带价格变动的 0 量实时柱被保留并触发；真停牌 0 量被剔除；真一字跌停 (-9.9%) 仍被拦截
+    expect(liveRes.validBarCount).toBe(136)
+    expect(liveRes.events).toHaveLength(1)
+    expect(suspRes.validBarCount).toBe(135)
+    expect(limitRes.events).toHaveLength(0)
+    expect(limitRes.rejects.limitDown).toBe(1)
   })
 })

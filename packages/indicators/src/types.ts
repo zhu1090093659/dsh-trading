@@ -56,8 +56,9 @@ export interface IndicatorParamSpec {
    *   的纯函数契约——compute 仍然只吃传进来的 params，选项只是**编辑期**的输入辅助。
    * - 'on-off'：开 / 关两态（0 / 1），用于可选拓展的开关，免得用户对着数字框猜 0 和 1。
    * - 'long-short'：做多 / 做空方向两态（0 / 1），用于多空双向策略按标的独立切换方向。
+   * - 'trigger-mode'：盘中触价 / 收盘确认两态（1 = 盘中触价，0 = 收盘确认），用于策略触发时机选择。
    */
-  optionsSource?: 'kdas-key-days' | 'on-off' | 'long-short'
+  optionsSource?: 'kdas-key-days' | 'on-off' | 'long-short' | 'trigger-mode'
 }
 
 /** 主题双色（亮/暗各一色）：同一语义在两种主题底上各自可辨的取色。 */

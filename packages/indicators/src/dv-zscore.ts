@@ -51,6 +51,8 @@ export const DV_ZSCORE_DEFAULTS = {
   defaultStartDay: 0,
   defaultContinuous: 0,
   defaultSide: 0,
+  defaultTriggerMode: 1,
+  formingLimitBoardPct: 0.048,
   EPS: 1e-12,
 } as const
 
@@ -58,6 +60,10 @@ export const DV_ZSCORE_DEFAULTS = {
 export const DV_ZSCORE_WARMUP_BARS = Math.max(DV_ZSCORE_DEFAULTS.nMax, DV_ZSCORE_DEFAULTS.hvLong) + DV_ZSCORE_DEFAULTS.warmupPad
 
 export type DvZScoreSide = 'long' | 'short'
+
+export type DvZScoreTriggerMode = 'close' | 'intraday'
+
+export type DvZScoreFillBasis = 'intraday' | 'close' | 'panic-close'
 
 export type DvZScoreStatus = 'WARMUP' | 'ACTIVE' | 'ACCUMULATION_COMPLETE'
 
@@ -75,6 +81,7 @@ export interface DvZScoreLotRule {
 
 export interface DvZScoreBuyEvent {
   side: DvZScoreSide
+  fillBasis: DvZScoreFillBasis
   barIndex: number
   validIndex: number
   date: string
@@ -133,6 +140,7 @@ export interface DvZScoreMetrics {
 
 export interface DvZScoreSimulationResult {
   side: DvZScoreSide
+  triggerMode: DvZScoreTriggerMode
   status: DvZScoreStatus
   validBarCount: number
   windowStartBarIndex: number | null
@@ -379,11 +387,16 @@ function buildMarkerRows(
   lotRule: DvZScoreLotRule,
 ): Array<{ label: string; value: string }> {
   const isShort = event.side === 'short'
+  const basisTag = event.fillBasis === 'intraday'
+    ? '盘中'
+    : event.fillBasis === 'panic-close'
+      ? '恐慌收盘'
+      : '收盘'
   const singleOrderText = lotRule.minOrderQty > 0
     ? `${formatMoney(event.orderValue)} (${Math.round(event.sharesDelta)}股 · ${event.multiplier.toFixed(2)}x)`
     : `${formatMoney(event.orderValue)} (${event.multiplier.toFixed(2)}x)`
   const rows: Array<{ label: string; value: string }> = [
-    { label: '触发日期', value: event.date },
+    { label: '触发日期', value: `${event.date} (${basisTag})` },
     { label: '成交 / 均价锚', value: `${event.price.toFixed(2)} / ${event.mu.toFixed(2)}` },
     { label: '单笔投入', value: singleOrderText },
     { label: '累计已投', value: `${formatMoney(event.totalInvestedAfter)} / ${formatMoney(totalBudget)} (${event.utilizationPctAfter.toFixed(1)}%)` },
@@ -409,6 +422,7 @@ function buildMarkerRows(
 
 function makeWarmupResult(opts: {
   side: DvZScoreSide
+  triggerMode: DvZScoreTriggerMode
   validBarCount: number
   budget: number
   cycle: number
@@ -421,6 +435,7 @@ function makeWarmupResult(opts: {
 }): DvZScoreSimulationResult {
   return {
     side: opts.side,
+    triggerMode: opts.triggerMode,
     status: 'WARMUP',
     validBarCount: opts.validBarCount,
     windowStartBarIndex: null,
@@ -461,6 +476,8 @@ export function simulateDvZScore(
 
   const isShort = resolveIntParam(params, 'side', DV_ZSCORE_DEFAULTS.defaultSide, 0, 1) === 1
   const side: DvZScoreSide = isShort ? 'short' : 'long'
+  const isIntraday = resolveIntParam(params, 'triggerMode', DV_ZSCORE_DEFAULTS.defaultTriggerMode, 0, 1) === 1
+  const triggerMode: DvZScoreTriggerMode = isIntraday ? 'intraday' : 'close'
   const budget = resolveIntParam(params, 'budget', DV_ZSCORE_DEFAULTS.defaultBudget, 1, 1_000_000_000)
   const cycle = resolveIntParam(params, 'cycle', DV_ZSCORE_DEFAULTS.defaultCycle, 10, 500)
   const requestedBaseUnits = resolveIntParam(params, 'baseUnits', DV_ZSCORE_DEFAULTS.defaultBaseUnits, 0, 50)
@@ -501,14 +518,24 @@ export function simulateDvZScore(
     insufficientLot: 0,
   }
 
-  // 停牌与零成交过滤：若全序列存在正成交量，则剔除停牌或零成交日，不前向填充收盘价；
-  // 若标的缺失成交量（如部分指数），则保留全部有效 OHLC 并在均价计算时自动退化为 SMA。
+  // 停牌与零成交过滤：历史 bar 若含正成交量标的遇到 volume<=0 直接按停牌剔除；
+  // 末根当日未收盘合成 bar 若仅因快照未带 volume 而为 0、且价格异于前收，保留为当日实时 bar（仅全同价格视为真停牌）。
   const hasAnyVolume = bars.some(bar => Number.isFinite(bar.volume) && bar.volume > 0)
   const validIndices: number[] = []
   for (let i = 0; i < len; i += 1) {
     const bar = bars[i]
     if (!isValidOhlc(bar)) continue
-    if (hasAnyVolume && (!Number.isFinite(bar.volume) || bar.volume <= 0)) continue
+    if (hasAnyVolume && (!Number.isFinite(bar.volume) || bar.volume <= 0)) {
+      const isLastBar = i === len - 1
+      if (!isLastBar) continue
+      const prevBar = validIndices.length > 0 ? bars[validIndices[validIndices.length - 1]!] : undefined
+      const sameFlatPrice = prevBar !== undefined
+        && bar.open === prevBar.close
+        && bar.high === prevBar.close
+        && bar.low === prevBar.close
+        && bar.close === prevBar.close
+      if (sameFlatPrice) continue
+    }
     validIndices.push(i)
   }
 
@@ -516,6 +543,7 @@ export function simulateDvZScore(
   if (M === 0) {
     return makeWarmupResult({
       side,
+      triggerMode,
       validBarCount: 0,
       budget,
       cycle,
@@ -580,6 +608,7 @@ export function simulateDvZScore(
   if (M < DV_ZSCORE_WARMUP_BARS) {
     return makeWarmupResult({
       side,
+      triggerMode,
       validBarCount: M,
       budget,
       cycle,
@@ -617,7 +646,8 @@ export function simulateDvZScore(
     windowEndV = M - 1
   }
 
-  // 4) 从建仓起始日起逐日因果计算模块一/二/三（起始日之前不填充主图轨迹）
+  // 4) 从窗口前一日起计算模块一/二/三内部序列（盘中模式需使用 v-1 已收盘参数锁定今日挂单价）；
+  // 只有 v >= windowStartV 时才回填 metrics，保证起始日之前主图线条与读数完全留空。
   const sqrt252 = Math.sqrt(252)
   const erWin = DV_ZSCORE_DEFAULTS.erWindow
   const hvS = DV_ZSCORE_DEFAULTS.hvShort
@@ -636,7 +666,8 @@ export function simulateDvZScore(
   const winNV = new Array<number | undefined>(M).fill(undefined)
 
   if (windowStartV >= 0) {
-    for (let v = windowStartV; v < M; v += 1) {
+    const calcStartV = Math.max(Math.max(hvL, nMax, erWin), windowStartV - 1)
+    for (let v = calcStartV; v < M; v += 1) {
       // 模块一：考夫曼效率系数 ER_t -> 动态窗口 N_t -> 典型价 VWAP 均价锚 mu_t
       const netChange = Math.abs((closes[v] as number) - (closes[v - erWin] as number))
       let pathSum = 0
@@ -705,6 +736,8 @@ export function simulateDvZScore(
       thetaV[v] = theta
       winNV[v] = nT
 
+      if (v < windowStartV) continue
+
       const origIdx = validIndices[v]!
       metrics.mu[origIdx] = finiteOrUndefined(mu)
       metrics.sigma[origIdx] = finiteOrUndefined(sigma)
@@ -715,10 +748,14 @@ export function simulateDvZScore(
       metrics.vsi[origIdx] = finiteOrUndefined(vsi)
       metrics.theta[origIdx] = finiteOrUndefined(theta)
       metrics.windowN[origIdx] = nT
-      const buyTrig = isShort ? mu + theta * sigma : mu - theta * sigma
+      // 盘中触价模式下今日低吸/高空/极值线锁定为 v-1 已收盘参数，盘中实时波动不漂移
+      const lineMu = isIntraday && v >= 1 && muV[v - 1] !== undefined ? muV[v - 1]! : mu
+      const lineSigma = isIntraday && v >= 1 && sigmaV[v - 1] !== undefined ? sigmaV[v - 1]! : sigma
+      const lineTheta = isIntraday && v >= 1 && thetaV[v - 1] !== undefined ? thetaV[v - 1]! : theta
+      const buyTrig = isShort ? lineMu + lineTheta * lineSigma : lineMu - lineTheta * lineSigma
       const deepTrig = isShort
-        ? mu + (theta + DV_ZSCORE_DEFAULTS.stepDeltaZ * 3) * sigma
-        : mu - (theta + DV_ZSCORE_DEFAULTS.stepDeltaZ * 3) * sigma
+        ? lineMu + (lineTheta + DV_ZSCORE_DEFAULTS.stepDeltaZ * 3) * lineSigma
+        : lineMu - (lineTheta + DV_ZSCORE_DEFAULTS.stepDeltaZ * 3) * lineSigma
       metrics.buyTriggerLine[origIdx] = buyTrig > 0 ? finiteOrUndefined(buyTrig) : undefined
       metrics.deepTriggerLine[origIdx] = deepTrig > 0 ? finiteOrUndefined(deepTrig) : undefined
     }
@@ -746,7 +783,11 @@ export function simulateDvZScore(
 
   const events: DvZScoreBuyEvent[] = []
   const markers: IndicatorMarker[] = []
-  const refPrice = windowStartV >= 0 ? (muV[windowStartV] ?? closes[windowStartV] ?? null) : null
+  const refPrice = windowStartV >= 0
+    ? (isIntraday && windowStartV >= 1 && muV[windowStartV - 1] !== undefined
+      ? muV[windowStartV - 1]!
+      : (muV[windowStartV] ?? closes[windowStartV] ?? null))
+    : null
   const { effectiveBaseUnits: baseUnits, autoBaseUnits } = resolveDvZScoreBaseUnits({
     requestedBaseUnits,
     budget,
@@ -765,6 +806,182 @@ export function simulateDvZScore(
     ),
   )
 
+  const executeFill = (fillOpts: {
+    v: number
+    origIdx: number
+    fillPrice: number
+    muSnap: number
+    sigmaSnap: number
+    zSnap: number
+    thetaSnap: number
+    vsiSnap: number
+    rHvSnap: number
+    rAtrSnap: number
+    atrSnap: number
+    windowNSnap: number
+    fillBasis: DvZScoreFillBasis
+  }): void => {
+    const excessZ = Math.max(0, isShort ? fillOpts.zSnap - fillOpts.thetaSnap : -fillOpts.zSnap - fillOpts.thetaSnap)
+    const tier = tierOf(excessZ)
+    const mult = multiplierOf(excessZ, tier, continuous)
+    const targetValue = Math.min(mult * baseUnitValue, maxSingleValue, cashRemaining)
+    let sharesDelta = 0
+    let orderValue = 0
+    if (lotRule.minOrderQty > 0) {
+      let qty = floorLotQty(targetValue, fillOpts.fillPrice, lotRule)
+      // 自动份数下若价格高于起点参考价（如做空冲高）导致 1 份略低于当前 1 手成本，
+      // 且单笔上限与剩余资金足够买 1 手，则升格到最小起投股数保证能开出首仓/加仓
+      if (qty === 0 && autoBaseUnits && lotRule.minOrderQty * fillOpts.fillPrice <= Math.min(maxSingleValue, cashRemaining) + 1e-6) {
+        qty = lotRule.minOrderQty
+      }
+      while (qty > 0 && qty * fillOpts.fillPrice > cashRemaining + 1e-6) {
+        qty = lotRule.qtyStep <= 1 ? qty - 1 : qty - lotRule.qtyStep
+        if (qty < lotRule.minOrderQty) qty = 0
+      }
+      if (qty <= 0) {
+        emptyRejects.insufficientLot += 1
+        if (sharesHeld > 0 && cashRemaining + 1e-6 < lotRule.minOrderQty * fillOpts.fillPrice) {
+          status = 'ACCUMULATION_COMPLETE'
+        }
+        return
+      }
+      sharesDelta = qty
+      orderValue = Math.min(qty * fillOpts.fillPrice, cashRemaining)
+    } else {
+      orderValue = targetValue
+      sharesDelta = orderValue / fillOpts.fillPrice
+    }
+    if (orderValue <= 0 || sharesDelta <= 0) return
+
+    sharesHeld += sharesDelta
+    totalInvested += orderValue
+    cashRemaining = Math.max(0, budget - totalInvested)
+    avgCost = totalInvested / sharesHeld
+    lastBuyV = fillOpts.v
+    lastBuyPrice = fillOpts.fillPrice
+    if (cashRemaining <= budget * 1e-6) {
+      cashRemaining = 0
+      totalInvested = budget
+      avgCost = totalInvested / sharesHeld
+      status = 'ACCUMULATION_COMPLETE'
+    } else if (lotRule.minOrderQty > 0 && cashRemaining + 1e-6 < lotRule.minOrderQty * fillOpts.fillPrice) {
+      status = 'ACCUMULATION_COMPLETE'
+    }
+    const utilizationPct = (totalInvested / budget) * 100
+    const dcaAvgNow = dcaShares > 0 ? dcaInvested / dcaShares : null
+    const costAdvNow = dcaAvgNow !== null && dcaAvgNow > 0
+      ? ((isShort ? (avgCost - dcaAvgNow) : (dcaAvgNow - avgCost)) / dcaAvgNow) * 10_000
+      : null
+    const regime = regimeOf(fillOpts.vsiSnap, fillOpts.rAtrSnap)
+    const date = utcDayIso(bars[fillOpts.origIdx]!.openTime)
+    const event: DvZScoreBuyEvent = {
+      side,
+      fillBasis: fillOpts.fillBasis,
+      barIndex: fillOpts.origIdx,
+      validIndex: fillOpts.v,
+      date,
+      price: fillOpts.fillPrice,
+      mu: fillOpts.muSnap,
+      sigma: fillOpts.sigmaSnap,
+      z: fillOpts.zSnap,
+      theta: fillOpts.thetaSnap,
+      vsi: fillOpts.vsiSnap,
+      rHv: fillOpts.rHvSnap,
+      rAtr: fillOpts.rAtrSnap,
+      atr: fillOpts.atrSnap,
+      windowN: fillOpts.windowNSnap,
+      regime,
+      tier,
+      multiplier: mult,
+      orderValue,
+      sharesDelta,
+      sharesHeldAfter: sharesHeld,
+      totalInvestedAfter: totalInvested,
+      cashRemainingAfter: cashRemaining,
+      avgCostAfter: avgCost,
+      utilizationPctAfter: utilizationPct,
+      dcaAvgCostAtBar: dcaAvgNow,
+      costAdvBpsAtBar: costAdvNow,
+      completedAfter: status === 'ACCUMULATION_COMPLETE',
+    }
+    events.push(event)
+    const palette = isShort ? SHORT_TIER_META[tier] : TIER_META[tier]
+    markers.push({
+      barIndex: fillOpts.origIdx,
+      position: isShort ? 'aboveBar' : 'belowBar',
+      shape: isShort ? 'arrowDown' : 'arrowUp',
+      color: palette.light,
+      darkColor: palette.dark,
+      text: `${isShort ? 'S' : 'T'}${tier} ${formatCompactAmount(orderValue)}`,
+      title: status === 'ACCUMULATION_COMPLETE' ? `${palette.title}（已满仓）` : palette.title,
+      rows: buildMarkerRows(event, budget, baseUnits, autoBaseUnits, lotRule),
+    })
+  }
+
+  const runCloseConfirmation = (
+    v: number,
+    origIdx: number,
+    fillBasis: 'close' | 'panic-close',
+    forcePanicDecel: boolean,
+  ): void => {
+    const z = zV[v]!
+    const theta = thetaV[v]!
+    const vsi = vsiV[v]!
+    const rHv = rHvV[v]!
+    const rAtr = rAtrV[v]!
+    const mu = muV[v]!
+    const sigma = sigmaV[v]!
+    const nT = winNV[v]!
+    const atrNow = atrArr[v] ?? 0
+    const highNow = highs[v] as number
+    const lowNow = lows[v] as number
+    const closeNow = closes[v] as number
+    const trNow = trArr[v] as number
+    const trPrev = v >= 1 ? (trArr[v - 1] as number) : trNow
+
+    const zTriggered = isShort ? z >= theta : z <= -theta
+    if (!zTriggered) {
+      emptyRejects.notOversold += 1
+      return
+    }
+    const cooldown = vsi > 1.25 ? DV_ZSCORE_DEFAULTS.cooldownHot : DV_ZSCORE_DEFAULTS.cooldownNormal
+    if (lastBuyV >= 0 && (v - lastBuyV) < cooldown) {
+      emptyRejects.cooldown += 1
+      return
+    }
+    const stepPass = sharesHeld === 0 || (isShort
+      ? (closeNow >= lastBuyPrice + DV_ZSCORE_DEFAULTS.minStepAtr * atrNow || closeNow >= avgCost + DV_ZSCORE_DEFAULTS.avgCostStepAtr * atrNow)
+      : (closeNow <= lastBuyPrice - DV_ZSCORE_DEFAULTS.minStepAtr * atrNow || closeNow <= avgCost - DV_ZSCORE_DEFAULTS.avgCostStepAtr * atrNow))
+    if (!stepPass) {
+      emptyRejects.priceStep += 1
+      return
+    }
+    const isPanic = forcePanicDecel || vsi > DV_ZSCORE_DEFAULTS.panicVsi || rAtr > DV_ZSCORE_DEFAULTS.panicRatr
+    const closePosPass = isShort
+      ? ((highNow - closeNow) / (highNow - lowNow + eps) >= DV_ZSCORE_DEFAULTS.panicClosePos)
+      : ((closeNow - lowNow) / (highNow - lowNow + eps) >= DV_ZSCORE_DEFAULTS.panicClosePos)
+    const decelPass = !isPanic || (v >= 1 && trNow < trPrev) || closePosPass
+    if (!decelPass) {
+      emptyRejects.panicDecel += 1
+      return
+    }
+    executeFill({
+      v,
+      origIdx,
+      fillPrice: closeNow,
+      muSnap: mu,
+      sigmaSnap: sigma,
+      zSnap: z,
+      thetaSnap: theta,
+      vsiSnap: vsi,
+      rHvSnap: rHv,
+      rAtrSnap: rAtr,
+      atrSnap: atrNow,
+      windowNSnap: nT,
+      fillBasis,
+    })
+  }
+
   if (windowStartV >= 0 && windowEndV >= windowStartV) {
     for (let v = windowStartV; v < M; v += 1) {
       const origIdx = validIndices[v]!
@@ -779,158 +996,87 @@ export function simulateDvZScore(
         }
 
         const atrNow = atrArr[v] ?? 0
+        const gapAtr = isIntraday && v >= 1 ? (atrArr[v - 1] ?? atrNow) : atrNow
         const prevClose = v >= 1 ? (closes[v - 1] as number) : closeNow
         const openNow = opens[v] as number
 
         // 跳空熔断检查（先于建仓判定执行：做多跳空低开 > 3 ATR、做空跳空高开 > 3 ATR 均冻结 3 日）
         const gapExceeded = isShort
-          ? (openNow - prevClose > DV_ZSCORE_DEFAULTS.gapBreakerAtr * atrNow)
-          : (prevClose - openNow > DV_ZSCORE_DEFAULTS.gapBreakerAtr * atrNow)
-        if (v >= 1 && atrNow > 0 && gapExceeded) {
+          ? (openNow - prevClose > DV_ZSCORE_DEFAULTS.gapBreakerAtr * gapAtr)
+          : (prevClose - openNow > DV_ZSCORE_DEFAULTS.gapBreakerAtr * gapAtr)
+        if (v >= 1 && gapAtr > 0 && gapExceeded) {
           freezeUntilV = Math.max(freezeUntilV, v + 2)
         }
 
         if (status === 'ACTIVE') {
-          const z = zV[v]!
-          const theta = thetaV[v]!
-          const vsi = vsiV[v]!
-          const rHv = rHvV[v]!
-          const rAtr = rAtrV[v]!
-          const mu = muV[v]!
-          const sigma = sigmaV[v]!
-          const nT = winNV[v]!
           const highNow = highs[v] as number
           const lowNow = lows[v] as number
-          const trNow = trArr[v] as number
-          const trPrev = v >= 1 ? (trArr[v - 1] as number) : trNow
+          // 末根未收盘合成 bar 刚出现首拍价格时常为 open===high===low===close，涨跌幅未达涨跌停量级不误判一字板
+          const isLastBar = v === M - 1
+          const movePct = prevClose > 0 ? Math.abs(closeNow - prevClose) / prevClose : 0
+          const isLimitBoard = highNow === lowNow
+            && v >= 1
+            && (isShort ? closeNow > prevClose : closeNow < prevClose)
+            && (!isLastBar || movePct >= DV_ZSCORE_DEFAULTS.formingLimitBoardPct)
 
-          const isLimitBoard = highNow === lowNow && v >= 1 && (isShort ? closeNow > prevClose : closeNow < prevClose)
-          const zTriggered = isShort ? z >= theta : z <= -theta
           if (v <= freezeUntilV) {
             emptyRejects.frozen += 1
           } else if (isLimitBoard) {
             emptyRejects.limitDown += 1
-          } else if (!zTriggered) {
-            emptyRejects.notOversold += 1
-          } else {
-            const cooldown = vsi > 1.25 ? DV_ZSCORE_DEFAULTS.cooldownHot : DV_ZSCORE_DEFAULTS.cooldownNormal
-            const cooldownPass = lastBuyV < 0 || (v - lastBuyV) >= cooldown
-            if (!cooldownPass) {
-              emptyRejects.cooldown += 1
+          } else if (isIntraday && v >= 1 && muV[v - 1] !== undefined) {
+            const mu0 = muV[v - 1]!
+            const sigma0 = sigmaV[v - 1]!
+            const theta0 = thetaV[v - 1]!
+            const vsi0 = vsiV[v - 1]!
+            const rHv0 = rHvV[v - 1]!
+            const rAtr0 = rAtrV[v - 1]!
+            const atr0 = atrArr[v - 1] ?? 0
+            const nT0 = winNV[v - 1]!
+            const isPanicPrev = vsi0 > DV_ZSCORE_DEFAULTS.panicVsi || rAtr0 > DV_ZSCORE_DEFAULTS.panicRatr
+            if (isPanicPrev) {
+              runCloseConfirmation(v, origIdx, 'panic-close', true)
             } else {
-              const stepPass = sharesHeld === 0 || (isShort
-                ? (closeNow >= lastBuyPrice + DV_ZSCORE_DEFAULTS.minStepAtr * atrNow || closeNow >= avgCost + DV_ZSCORE_DEFAULTS.avgCostStepAtr * atrNow)
-                : (closeNow <= lastBuyPrice - DV_ZSCORE_DEFAULTS.minStepAtr * atrNow || closeNow <= avgCost - DV_ZSCORE_DEFAULTS.avgCostStepAtr * atrNow))
-              if (!stepPass) {
-                emptyRejects.priceStep += 1
+              const baseTrigger = isShort ? mu0 + theta0 * sigma0 : mu0 - theta0 * sigma0
+              const baseTouched = baseTrigger > 0 && (isShort ? highNow >= baseTrigger : lowNow <= baseTrigger)
+              if (!baseTouched) {
+                emptyRejects.notOversold += 1
               } else {
-                const isPanic = vsi > DV_ZSCORE_DEFAULTS.panicVsi || rAtr > DV_ZSCORE_DEFAULTS.panicRatr
-                const closePosPass = isShort
-                  ? ((highNow - closeNow) / (highNow - lowNow + eps) >= DV_ZSCORE_DEFAULTS.panicClosePos)
-                  : ((closeNow - lowNow) / (highNow - lowNow + eps) >= DV_ZSCORE_DEFAULTS.panicClosePos)
-                const decelPass = !isPanic
-                  || (v >= 1 && trNow < trPrev)
-                  || closePosPass
-                if (!decelPass) {
-                  emptyRejects.panicDecel += 1
+                const cooldown = vsi0 > 1.25 ? DV_ZSCORE_DEFAULTS.cooldownHot : DV_ZSCORE_DEFAULTS.cooldownNormal
+                if (lastBuyV >= 0 && (v - lastBuyV) < cooldown) {
+                  emptyRejects.cooldown += 1
                 } else {
-                  const excessZ = isShort ? z - theta : -z - theta
-                  const tier = tierOf(excessZ)
-                  const mult = multiplierOf(excessZ, tier, continuous)
-                  const targetValue = Math.min(mult * baseUnitValue, maxSingleValue, cashRemaining)
-                  let sharesDelta = 0
-                  let orderValue = 0
-                  if (lotRule.minOrderQty > 0) {
-                    let qty = floorLotQty(targetValue, closeNow, lotRule)
-                    // 自动份数下若价格高于起点参考价（如做空冲高）导致 1 份略低于当前 1 手成本，
-                    // 且单笔上限与剩余资金足够买 1 手，则升格到最小起投股数保证能开出首仓/加仓
-                    if (qty === 0 && autoBaseUnits && lotRule.minOrderQty * closeNow <= Math.min(maxSingleValue, cashRemaining) + 1e-6) {
-                      qty = lotRule.minOrderQty
-                    }
-                    while (qty > 0 && qty * closeNow > cashRemaining + 1e-6) {
-                      qty = lotRule.qtyStep <= 1 ? qty - 1 : qty - lotRule.qtyStep
-                      if (qty < lotRule.minOrderQty) qty = 0
-                    }
-                    if (qty <= 0) {
-                      emptyRejects.insufficientLot += 1
-                      if (sharesHeld > 0 && cashRemaining + 1e-6 < lotRule.minOrderQty * closeNow) {
-                        status = 'ACCUMULATION_COMPLETE'
-                      }
-                    } else {
-                      sharesDelta = qty
-                      orderValue = Math.min(qty * closeNow, cashRemaining)
-                    }
+                  const effectiveTrigger = sharesHeld === 0
+                    ? baseTrigger
+                    : isShort
+                      ? Math.max(baseTrigger, Math.min(lastBuyPrice + DV_ZSCORE_DEFAULTS.minStepAtr * atr0, avgCost + DV_ZSCORE_DEFAULTS.avgCostStepAtr * atr0))
+                      : Math.min(baseTrigger, Math.max(lastBuyPrice - DV_ZSCORE_DEFAULTS.minStepAtr * atr0, avgCost - DV_ZSCORE_DEFAULTS.avgCostStepAtr * atr0))
+                  const stepTouched = effectiveTrigger > 0 && (isShort ? highNow >= effectiveTrigger : lowNow <= effectiveTrigger)
+                  if (!stepTouched) {
+                    emptyRejects.priceStep += 1
                   } else {
-                    orderValue = targetValue
-                    sharesDelta = orderValue / closeNow
-                  }
-                  if (orderValue > 0 && sharesDelta > 0) {
-                    sharesHeld += sharesDelta
-                    totalInvested += orderValue
-                    cashRemaining = Math.max(0, budget - totalInvested)
-                    avgCost = totalInvested / sharesHeld
-                    lastBuyV = v
-                    lastBuyPrice = closeNow
-                    if (cashRemaining <= budget * 1e-6) {
-                      cashRemaining = 0
-                      totalInvested = budget
-                      avgCost = totalInvested / sharesHeld
-                      status = 'ACCUMULATION_COMPLETE'
-                    } else if (lotRule.minOrderQty > 0 && cashRemaining + 1e-6 < lotRule.minOrderQty * closeNow) {
-                      status = 'ACCUMULATION_COMPLETE'
-                    }
-                    const utilizationPct = (totalInvested / budget) * 100
-                    const dcaAvgNow = dcaShares > 0 ? dcaInvested / dcaShares : null
-                    const costAdvNow = dcaAvgNow !== null && dcaAvgNow > 0
-                      ? ((isShort ? (avgCost - dcaAvgNow) : (dcaAvgNow - avgCost)) / dcaAvgNow) * 10_000
-                      : null
-                    const regime = regimeOf(vsi, rAtr)
-                    const date = utcDayIso(bars[origIdx]!.openTime)
-                    const event: DvZScoreBuyEvent = {
-                      side,
-                      barIndex: origIdx,
-                      validIndex: v,
-                      date,
-                      price: closeNow,
-                      mu,
-                      sigma,
-                      z,
-                      theta,
-                      vsi,
-                      rHv,
-                      rAtr,
-                      atr: atrNow,
-                      windowN: nT,
-                      regime,
-                      tier,
-                      multiplier: mult,
-                      orderValue,
-                      sharesDelta,
-                      sharesHeldAfter: sharesHeld,
-                      totalInvestedAfter: totalInvested,
-                      cashRemainingAfter: cashRemaining,
-                      avgCostAfter: avgCost,
-                      utilizationPctAfter: utilizationPct,
-                      dcaAvgCostAtBar: dcaAvgNow,
-                      costAdvBpsAtBar: costAdvNow,
-                      completedAfter: status === 'ACCUMULATION_COMPLETE',
-                    }
-                    events.push(event)
-                    const palette = isShort ? SHORT_TIER_META[tier] : TIER_META[tier]
-                    markers.push({
-                      barIndex: origIdx,
-                      position: isShort ? 'aboveBar' : 'belowBar',
-                      shape: isShort ? 'arrowDown' : 'arrowUp',
-                      color: palette.light,
-                      darkColor: palette.dark,
-                      text: `${isShort ? 'S' : 'T'}${tier} ${formatCompactAmount(orderValue)}`,
-                      title: status === 'ACCUMULATION_COMPLETE' ? `${palette.title}（已满仓）` : palette.title,
-                      rows: buildMarkerRows(event, budget, baseUnits, autoBaseUnits, lotRule),
+                    const fillPrice = isShort ? Math.max(openNow, effectiveTrigger) : Math.min(openNow, effectiveTrigger)
+                    const zFill = sigma0 > 0 ? (fillPrice - mu0) / sigma0 : 0
+                    executeFill({
+                      v,
+                      origIdx,
+                      fillPrice,
+                      muSnap: mu0,
+                      sigmaSnap: sigma0,
+                      zSnap: zFill,
+                      thetaSnap: theta0,
+                      vsiSnap: vsi0,
+                      rHvSnap: rHv0,
+                      rAtrSnap: rAtr0,
+                      atrSnap: atr0,
+                      windowNSnap: nT0,
+                      fillBasis: 'intraday',
                     })
                   }
                 }
               }
             }
+          } else {
+            runCloseConfirmation(v, origIdx, 'close', false)
           }
         }
 
@@ -961,6 +1107,7 @@ export function simulateDvZScore(
 
   return {
     side,
+    triggerMode,
     status,
     validBarCount: M,
     windowStartBarIndex: windowStartV >= 0 ? validIndices[windowStartV]! : null,
@@ -998,6 +1145,7 @@ export const dvZScoreIndicatorDefinition: IndicatorDefinition = {
     + '结合考夫曼 ER 动态伸缩窗口 N∈[10,60] 计算典型价 VWAP 均价锚 μ（无成交量标的退化为 SMA），'
     + '以 HV(20/120) 与 NATR(14/120) 融合情绪指数 VSI 动态映射动态阈值 θ∈[0.75,2.25] 并按 Z-Score 分级加码（支持阶梯与连续模式）；'
     + '支持按标的独立选择「做多」（Z≤-θ 分批低吸、拦截一字跌停与向下跳空 >3ATR）或「做空」（Z≥+θ 分批逢高空、拦截一字涨停与向上跳空 >3ATR），'
+    + '支持「盘中触价」（默认，前日参数锁定当日静态挂单价并在盘中触及时按 min(open, trigger)/max(open, trigger) 成交，极端恐慌日退回收盘减速确认）与「收盘确认」两种触发时机，'
     + '串联冷却期（常态 2 日/过热 3 日）、ATR 价格台阶与极端波动减速确认。'
     + '支持自定义总建仓金额、建仓周期（0 代表近 N 个有效交易日，或输入 YYYYMMDD 固定起点）、基准份数 K（0=自动结合建仓周期与市场最小交易单位可买份数计算），且主图线条仅从给定起始日起算渲染。'
     + '交易单位感知：传入市场与代码上下文时，股票按最小交易单位向下取整（A股100股/科创板200股起/美股1股/港股默认100股），不足 1 手或 1 股不触发虚假零碎成交；加密/全球或无上下文保留连续小数研究口径。',
@@ -1009,6 +1157,14 @@ export const dvZScoreIndicatorDefinition: IndicatorDefinition = {
       min: 0,
       max: 1,
       optionsSource: 'long-short',
+    },
+    {
+      key: 'triggerMode',
+      label: '触发时机',
+      default: DV_ZSCORE_DEFAULTS.defaultTriggerMode,
+      min: 0,
+      max: 1,
+      optionsSource: 'trigger-mode',
     },
     { key: 'budget', label: '总建仓金额', default: DV_ZSCORE_DEFAULTS.defaultBudget, min: 1, max: 1_000_000_000 },
     { key: 'cycle', label: '建仓周期(日)', default: DV_ZSCORE_DEFAULTS.defaultCycle, min: 10, max: 500 },

@@ -360,9 +360,9 @@ function checkCustomIndicatorStructure(raw: unknown):
       // 参数控件的数据来源（可选）：只认已知来源，其余值 fail closed——未知来源会让
       // 编辑期渲染回落成数字输入，静默丢弃等于把作者的意图吃掉。
       const optionsSource = p.optionsSource
-      const knownSource = optionsSource === 'kdas-key-days' || optionsSource === 'on-off' || optionsSource === 'long-short'
+      const knownSource = optionsSource === 'kdas-key-days' || optionsSource === 'on-off' || optionsSource === 'long-short' || optionsSource === 'trigger-mode'
       if (optionsSource !== undefined && !knownSource) {
-        return { ok: false, reason: `params[${index}] (${key}) 的 optionsSource 只支持 "kdas-key-days" / "on-off" / "long-short"，收到: ${JSON.stringify(optionsSource)}` }
+        return { ok: false, reason: `params[${index}] (${key}) 的 optionsSource 只支持 "kdas-key-days" / "on-off" / "long-short" / "trigger-mode"，收到: ${JSON.stringify(optionsSource)}` }
       }
       params.push({
         key,

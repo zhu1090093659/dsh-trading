@@ -1910,8 +1910,8 @@ export function IndicatorParamEditor(props: {
         // 关键日类参数的值是 YYYYMMDD 整数，键盘手填容易错位，改成从「当前标的已设置好的
         // 关键日」里下拉选。已存但后来从 KDAS 移除的日期仍占一项，免得一次编辑把旧值抹掉。
         const keyDayOptions = current > 0 && !keyDays.includes(current) ? [...keyDays, current] : keyDays
-        // 声明了 optionsSource 的参数渲染成下拉：'on-off'（关/开）、'long-short'（做多/做空）
-        // 与 'kdas-key-days'（当前标的的关键日列表）共用同一个 120px 等宽 select。
+        // 声明了 optionsSource 的参数渲染成下拉：'on-off'（关/开）、'long-short'（做多/做空）、
+        // 'trigger-mode'（盘中触价/收盘确认）与 'kdas-key-days'（当前标的的关键日列表）共用同一个 120px 等宽 select。
         const selectOptions = spec.optionsSource === 'on-off'
           ? [
             { value: 0, label: t('indicator.switchOff') },
@@ -1922,12 +1922,17 @@ export function IndicatorParamEditor(props: {
               { value: 0, label: t('indicator.sideLong') },
               { value: 1, label: t('indicator.sideShort') },
             ]
-            : spec.optionsSource === 'kdas-key-days'
+            : spec.optionsSource === 'trigger-mode'
               ? [
-                { value: 0, label: '—' },
-                ...keyDayOptions.map(kd => ({ value: kd, label: formatKdasDay(kd) })),
+                { value: 1, label: t('indicator.triggerIntraday') },
+                { value: 0, label: t('indicator.triggerClose') },
               ]
-              : null
+              : spec.optionsSource === 'kdas-key-days'
+                ? [
+                  { value: 0, label: '—' },
+                  ...keyDayOptions.map(kd => ({ value: kd, label: formatKdasDay(kd) })),
+                ]
+                : null
         return (
           <label key={spec.key} className={css.paramRow}>
             <span>{spec.label}</span>
