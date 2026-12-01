@@ -1,5 +1,15 @@
 # @dshtrading/client-ui-updater
 
+## 0.10.2
+
+### Patch Changes
+
+- 升级软件更新检查与安全门控：
+
+  - **真实更新说明与结构化渲染**：发布流程改从工作区 `CHANGELOG.md` 提取去重变更并与安装放行提示隔离；应用内更新面板自动清洗旧版安装告警与 `Full Changelog`、跨版本汇总已跳过版本的更新日志，并以结构化 Markdown 样式渲染新版本及当前版本说明。
+  - **宿主世代兼容门控与 schema v2 清单隔离**：增量更新清单升级为 `updates-manifest-v2-<tag>.json`（`schema: 2`），启动与更新前后强制校验内置 `@deepseek-ai/dsh` 宿主世代；跨宿主世代版本自动阻断增量覆盖并引导下载完整安装包，避免更新后插件失效退回原生界面。
+  - @dshtrading/dsh-home@0.10.2
+
 ## 0.10.1
 
 ### Patch Changes
