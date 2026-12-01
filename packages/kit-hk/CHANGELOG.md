@@ -1,5 +1,15 @@
 # @dshtrading/kit-hk
 
+## 0.10.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @dshtrading/base@0.10.1
+  - @dshtrading/api@0.10.1
+  - @dshtrading/indicators@0.10.1
+  - @dshtrading/knowledge@0.10.1
+
 ## 0.10.0
 
 ### Patch Changes

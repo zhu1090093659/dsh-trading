@@ -1,5 +1,16 @@
 # @dshtrading/all
 
+## 0.10.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @dshtrading/base@0.10.1
+  - @dshtrading/cn@0.10.1
+  - @dshtrading/hk@0.10.1
+  - @dshtrading/us@0.10.1
+  - @dshtrading/crypto@0.10.1
+
 ## 0.10.0
 
 ### Patch Changes

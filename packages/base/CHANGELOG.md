@@ -1,5 +1,22 @@
 # @dshtrading/base
 
+## 0.10.1
+
+### Patch Changes
+
+- 修复 mygo 桌面载荷裁剪脚本（`desktop/scripts/prune-mygo-payload.mjs`）在已标记整包删除的平台包目录内重复收集 source map 导致 `apply()` 报 `ENOENT` 的问题，补发完整桌面安装包与 GitHub Release。
+  - @dshtrading/api@0.10.1
+  - @dshtrading/connector-jin10@0.10.1
+  - @dshtrading/connector-polymarket@0.10.1
+  - @dshtrading/dsh-home@0.10.1
+  - @dshtrading/eventbus@0.10.1
+  - @dshtrading/holdings@0.10.1
+  - @dshtrading/indicators@0.10.1
+  - @dshtrading/knowledge@0.10.1
+  - @dshtrading/router@0.10.1
+  - @dshtrading/strategies@0.10.1
+  - @dshtrading/watchlist@0.10.1
+
 ## 0.10.0
 
 ### Minor Changes

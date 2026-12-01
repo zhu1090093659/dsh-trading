@@ -1,5 +1,11 @@
 # @dshtrading/router
 
+## 0.10.1
+
+### Patch Changes
+
+- @dshtrading/api@0.10.1
+
 ## 0.10.0
 
 ### Minor Changes

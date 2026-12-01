@@ -1,5 +1,15 @@
 # @dshtrading/dsh-i18n
 
+## 0.10.1
+
+### Patch Changes
+
+- @dshtrading/client-ui-knowledge@0.10.1
+- @dshtrading/client-ui-settings@0.10.1
+- @dshtrading/client-ui-strategies@0.10.1
+- @dshtrading/client-ui-trading@0.10.1
+- @dshtrading/client-ui-updater@0.10.1
+
 ## 0.10.0
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @dshtrading/client-ui-updater
 
+## 0.10.1
+
+### Patch Changes
+
+- @dshtrading/dsh-home@0.10.1
+
 ## 0.10.0
 
 ### Minor Changes
