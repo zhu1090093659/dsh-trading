@@ -1,5 +1,13 @@
 # @dshtrading/connector-yahoo
 
+## 0.10.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @dshtrading/api@0.10.0
+  - @dshtrading/authority@0.10.0
+
 ## 0.9.1
 
 ### Patch Changes
