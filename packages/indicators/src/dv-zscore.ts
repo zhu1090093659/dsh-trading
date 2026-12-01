@@ -7,7 +7,7 @@
  * 2. 做多在主图渲染均价锚、低吸线、深跌线、建仓均价与下沿向上买点标记；做空镜像渲染均价锚、高空线、极涨线、做空均价与上沿向下空点标记；
  * 3. 非价格量纲读数（Z / VSI / 已投%）通过 `readoutOnly: true` 仅呈现在主图顶部读数栏与工具面，不压缩蜡烛价格刻度。
  */
-import type { IndicatorDefinition, IndicatorMarker, IndicatorOutput, Kline } from './types.ts'
+import type { IndicatorComputeContext, IndicatorDefinition, IndicatorMarker, IndicatorOutput, Kline } from './types.ts'
 
 export const DV_ZSCORE_ID = 'dv-zscore'
 
@@ -26,8 +26,13 @@ export const DV_ZSCORE_DEFAULTS = {
   thetaMin: 0.75,
   thetaMax: 2.25,
   baseUnitsK: 20,
+  defaultBaseUnits: 0,
+  cycleUnitsDivisor: 6,
+  autoUnitsMin: 4,
+  autoUnitsMax: 30,
   stepDeltaZ: 0.5,
   maxSinglePct: 0.15,
+  maxSingleFlexCapPct: 0.5,
   cooldownNormal: 2,
   cooldownHot: 3,
   minStepAtr: 0.5,
@@ -57,6 +62,16 @@ export type DvZScoreSide = 'long' | 'short'
 export type DvZScoreStatus = 'WARMUP' | 'ACTIVE' | 'ACCUMULATION_COMPLETE'
 
 export type DvZScoreRegime = '冰点低波' | '常态震荡' | '情绪过热' | '极端恐慌'
+
+/** 市场最小交易单位规则（股票按整手/整股取整；非股票或无上下文保留连续小数）。 */
+export interface DvZScoreLotRule {
+  /** 最小起投股数（0 = 连续小数，不受整股/整手限制）。 */
+  minOrderQty: number
+  /** 超过起投股数后的递增步长（0 = 连续小数；主板 A 股/港股 100，科创板 1，美股 1）。 */
+  qtyStep: number
+  /** 规则标签（如 "100股/手"、"200股起"、"1股"、"小数"）。 */
+  label: string
+}
 
 export interface DvZScoreBuyEvent {
   side: DvZScoreSide
@@ -96,6 +111,7 @@ export interface DvZScoreRejectCounts {
   cooldown: number
   priceStep: number
   panicDecel: number
+  insufficientLot: number
 }
 
 /** 指标输出轨迹（做空模式下 `buyTriggerLine`/`deepTriggerLine`/`avgCostLine` 对应高空线/极涨线/做空均价）。 */
@@ -124,6 +140,8 @@ export interface DvZScoreSimulationResult {
   budget: number
   cycle: number
   baseUnits: number
+  autoBaseUnits: boolean
+  lotRule: DvZScoreLotRule
   continuous: boolean
   totalInvested: number
   cashRemaining: number
@@ -263,12 +281,111 @@ function isValidOhlc(bar: Kline | undefined): bar is Kline {
     && bar.high >= bar.low
 }
 
-function buildMarkerRows(event: DvZScoreBuyEvent, totalBudget: number): Array<{ label: string; value: string }> {
+/**
+ * 根据标的所属市场与代码推导最小交易单位（仅用于股票按手/整股约束；
+ * 非股票与无上下文调用保持连续小数，兼容加密/期货/纯数学回测）。
+ */
+export function resolveDvZScoreLotRule(context?: IndicatorComputeContext): DvZScoreLotRule {
+  const market = context?.market?.trim().toLowerCase() ?? ''
+  const symbol = context?.symbol?.trim().toUpperCase() ?? ''
+  if (market === 'cn' || /\.(SH|SZ|BJ)$/.test(symbol)) {
+    // 科创板 688xxx 最低 200 股起投、以上按 1 股递增；其余 A 股按 100 股一手递增
+    if (/^688\d{3}(?:\.SH)?$/.test(symbol)) {
+      return { minOrderQty: 200, qtyStep: 1, label: '200股起' }
+    }
+    return { minOrderQty: 100, qtyStep: 100, label: '100股/手' }
+  }
+  if (market === 'hk' || /\.HK$/.test(symbol)) {
+    // 港股行情源未下发个股 boardLot，缺省按 100 股一手兜底
+    return { minOrderQty: 100, qtyStep: 100, label: '100股/手(默认)' }
+  }
+  if (market === 'us') {
+    return { minOrderQty: 1, qtyStep: 1, label: '1股' }
+  }
+  return { minOrderQty: 0, qtyStep: 0, label: '小数' }
+}
+
+/**
+ * 动态计算有效基准份数 K：
+ * - requestedBaseUnits > 0：尊重用户手填份数（1..50）
+ * - requestedBaseUnits === 0（自动）：结合建仓周期经验份数 K_cycle = clamp(round(cycle / 6), 4, 30)
+ *   与起点参考价最小起投可买份数 K_afford = floor(budget / (refPrice * minOrderQty)) 取小，下限 1。
+ */
+export function resolveDvZScoreBaseUnits(opts: {
+  requestedBaseUnits: number
+  budget: number
+  cycle: number
+  refPrice: number | null
+  lotRule: DvZScoreLotRule
+}): {
+  effectiveBaseUnits: number
+  autoBaseUnits: boolean
+  affordableUnits: number | null
+  cycleUnits: number
+} {
+  const cycleUnits = clamp(
+    Math.round(opts.cycle / DV_ZSCORE_DEFAULTS.cycleUnitsDivisor),
+    DV_ZSCORE_DEFAULTS.autoUnitsMin,
+    DV_ZSCORE_DEFAULTS.autoUnitsMax,
+  )
+  const minLotCost = opts.lotRule.minOrderQty > 0 && opts.refPrice !== null && Number.isFinite(opts.refPrice) && opts.refPrice > 0
+    ? opts.refPrice * opts.lotRule.minOrderQty
+    : 0
+  const affordableUnits = minLotCost > 0
+    ? Math.floor((opts.budget + 1e-9) / minLotCost)
+    : null
+
+  if (opts.requestedBaseUnits > 0) {
+    return {
+      effectiveBaseUnits: clamp(Math.round(opts.requestedBaseUnits), 1, 50),
+      autoBaseUnits: false,
+      affordableUnits,
+      cycleUnits,
+    }
+  }
+
+  let effectiveBaseUnits: number
+  if (affordableUnits === null) {
+    effectiveBaseUnits = cycleUnits
+  } else if (affordableUnits <= 0) {
+    effectiveBaseUnits = 1
+  } else {
+    effectiveBaseUnits = Math.max(1, Math.min(cycleUnits, affordableUnits))
+  }
+  return {
+    effectiveBaseUnits,
+    autoBaseUnits: true,
+    affordableUnits,
+    cycleUnits,
+  }
+}
+
+/** 将目标下单金额按市场最小交易单位规则向下取整为合法股数。 */
+function floorLotQty(targetValue: number, price: number, rule: DvZScoreLotRule): number {
+  if (!Number.isFinite(targetValue) || !Number.isFinite(price) || targetValue <= 0 || price <= 0) return 0
+  if (rule.minOrderQty <= 0) return targetValue / price
+  const rawWithTol = targetValue / price + 1e-9
+  if (rawWithTol < rule.minOrderQty) return 0
+  if (rule.qtyStep <= 1) return Math.floor(rawWithTol)
+  const extraSteps = Math.floor((rawWithTol - rule.minOrderQty) / rule.qtyStep)
+  return rule.minOrderQty + extraSteps * rule.qtyStep
+}
+
+function buildMarkerRows(
+  event: DvZScoreBuyEvent,
+  totalBudget: number,
+  effectiveBaseUnits: number,
+  autoBaseUnits: boolean,
+  lotRule: DvZScoreLotRule,
+): Array<{ label: string; value: string }> {
   const isShort = event.side === 'short'
+  const singleOrderText = lotRule.minOrderQty > 0
+    ? `${formatMoney(event.orderValue)} (${Math.round(event.sharesDelta)}股 · ${event.multiplier.toFixed(2)}x)`
+    : `${formatMoney(event.orderValue)} (${event.multiplier.toFixed(2)}x)`
   const rows: Array<{ label: string; value: string }> = [
     { label: '触发日期', value: event.date },
     { label: '成交 / 均价锚', value: `${event.price.toFixed(2)} / ${event.mu.toFixed(2)}` },
-    { label: '单笔投入', value: `${formatMoney(event.orderValue)} (${event.multiplier.toFixed(2)}x)` },
+    { label: '单笔投入', value: singleOrderText },
     { label: '累计已投', value: `${formatMoney(event.totalInvestedAfter)} / ${formatMoney(totalBudget)} (${event.utilizationPctAfter.toFixed(1)}%)` },
     { label: isShort ? '做空均价' : '建仓均价', value: event.avgCostAfter.toFixed(2) },
   ]
@@ -281,13 +398,53 @@ function buildMarkerRows(event: DvZScoreBuyEvent, totalBudget: number): Array<{ 
   }
   rows.push({
     label: '模型快照',
-    value: `Z=${event.z.toFixed(2)}  θ=${event.theta.toFixed(2)}  VSI=${event.vsi.toFixed(2)}  N=${event.windowN}`,
+    value: `Z=${event.z.toFixed(2)}  θ=${event.theta.toFixed(2)}  VSI=${event.vsi.toFixed(2)}  N=${event.windowN}  K=${effectiveBaseUnits}${autoBaseUnits ? '(自动)' : ''}`,
   })
   rows.push({
     label: '情绪状态',
     value: REGIME_LABELS[event.regime],
   })
   return rows
+}
+
+function makeWarmupResult(opts: {
+  side: DvZScoreSide
+  validBarCount: number
+  budget: number
+  cycle: number
+  baseUnits: number
+  autoBaseUnits: boolean
+  lotRule: DvZScoreLotRule
+  continuous: boolean
+  rejects: DvZScoreRejectCounts
+  metrics: DvZScoreMetrics
+}): DvZScoreSimulationResult {
+  return {
+    side: opts.side,
+    status: 'WARMUP',
+    validBarCount: opts.validBarCount,
+    windowStartBarIndex: null,
+    windowEndBarIndex: null,
+    budget: opts.budget,
+    cycle: opts.cycle,
+    baseUnits: opts.baseUnits,
+    autoBaseUnits: opts.autoBaseUnits,
+    lotRule: opts.lotRule,
+    continuous: opts.continuous,
+    totalInvested: 0,
+    cashRemaining: opts.budget,
+    sharesHeld: 0,
+    avgCost: null,
+    utilizationPct: 0,
+    dcaAvgCost: null,
+    costAdvBps: null,
+    modelMaxDrawdownPct: 0,
+    dcaMaxDrawdownPct: 0,
+    events: [],
+    rejects: opts.rejects,
+    metrics: opts.metrics,
+    markers: [],
+  }
 }
 
 /**
@@ -297,6 +454,7 @@ function buildMarkerRows(event: DvZScoreBuyEvent, totalBudget: number): Array<{ 
 export function simulateDvZScore(
   bars: readonly Kline[],
   params: Readonly<Record<string, number>> = {},
+  context?: IndicatorComputeContext,
 ): DvZScoreSimulationResult {
   const len = Array.isArray(bars) ? bars.length : 0
   const blank = (): Array<number | undefined> => new Array<number | undefined>(len).fill(undefined)
@@ -305,9 +463,17 @@ export function simulateDvZScore(
   const side: DvZScoreSide = isShort ? 'short' : 'long'
   const budget = resolveIntParam(params, 'budget', DV_ZSCORE_DEFAULTS.defaultBudget, 1, 1_000_000_000)
   const cycle = resolveIntParam(params, 'cycle', DV_ZSCORE_DEFAULTS.defaultCycle, 10, 500)
-  const baseUnits = resolveIntParam(params, 'baseUnits', DV_ZSCORE_DEFAULTS.baseUnitsK, 5, 50)
+  const requestedBaseUnits = resolveIntParam(params, 'baseUnits', DV_ZSCORE_DEFAULTS.defaultBaseUnits, 0, 50)
   const startDay = resolveIntParam(params, 'startDay', DV_ZSCORE_DEFAULTS.defaultStartDay, 0, 20_991_231)
   const continuous = resolveIntParam(params, 'continuous', DV_ZSCORE_DEFAULTS.defaultContinuous, 0, 1) === 1
+  const lotRule = resolveDvZScoreLotRule(context)
+  const warmupUnits = resolveDvZScoreBaseUnits({
+    requestedBaseUnits,
+    budget,
+    cycle,
+    refPrice: null,
+    lotRule,
+  })
 
   const metrics: DvZScoreMetrics = {
     mu: blank(),
@@ -332,6 +498,7 @@ export function simulateDvZScore(
     cooldown: 0,
     priceStep: 0,
     panicDecel: 0,
+    insufficientLot: 0,
   }
 
   // 停牌与零成交过滤：若全序列存在正成交量，则剔除停牌或零成交日，不前向填充收盘价；
@@ -347,30 +514,18 @@ export function simulateDvZScore(
 
   const M = validIndices.length
   if (M === 0) {
-    return {
+    return makeWarmupResult({
       side,
-      status: 'WARMUP',
       validBarCount: 0,
-      windowStartBarIndex: null,
-      windowEndBarIndex: null,
       budget,
       cycle,
-      baseUnits,
+      baseUnits: warmupUnits.effectiveBaseUnits,
+      autoBaseUnits: warmupUnits.autoBaseUnits,
+      lotRule,
       continuous,
-      totalInvested: 0,
-      cashRemaining: budget,
-      sharesHeld: 0,
-      avgCost: null,
-      utilizationPct: 0,
-      dcaAvgCost: null,
-      costAdvBps: null,
-      modelMaxDrawdownPct: 0,
-      dcaMaxDrawdownPct: 0,
-      events: [],
       rejects: emptyRejects,
       metrics,
-      markers: [],
-    }
+    })
   }
 
   // 提取有效交易日紧凑序列（仅用于因果递推，回填时按 validIndices[v] 映回原序列下标）。
@@ -423,30 +578,18 @@ export function simulateDvZScore(
   }
 
   if (M < DV_ZSCORE_WARMUP_BARS) {
-    return {
+    return makeWarmupResult({
       side,
-      status: 'WARMUP',
       validBarCount: M,
-      windowStartBarIndex: null,
-      windowEndBarIndex: null,
       budget,
       cycle,
-      baseUnits,
+      baseUnits: warmupUnits.effectiveBaseUnits,
+      autoBaseUnits: warmupUnits.autoBaseUnits,
+      lotRule,
       continuous,
-      totalInvested: 0,
-      cashRemaining: budget,
-      sharesHeld: 0,
-      avgCost: null,
-      utilizationPct: 0,
-      dcaAvgCost: null,
-      costAdvBps: null,
-      modelMaxDrawdownPct: 0,
-      dcaMaxDrawdownPct: 0,
-      events: [],
       rejects: emptyRejects,
       metrics,
-      markers: [],
-    }
+    })
   }
 
   // 3) 确定自定义建仓周期窗口 [windowStartV, windowEndV]：主图线条与读数仅从给定起始日
@@ -603,8 +746,24 @@ export function simulateDvZScore(
 
   const events: DvZScoreBuyEvent[] = []
   const markers: IndicatorMarker[] = []
+  const refPrice = windowStartV >= 0 ? (muV[windowStartV] ?? closes[windowStartV] ?? null) : null
+  const { effectiveBaseUnits: baseUnits, autoBaseUnits } = resolveDvZScoreBaseUnits({
+    requestedBaseUnits,
+    budget,
+    cycle,
+    refPrice,
+    lotRule,
+  })
   const baseUnitValue = budget / baseUnits
-  const maxSingleValue = DV_ZSCORE_DEFAULTS.maxSinglePct * budget
+  // 单笔上限随有效份数自适应：K>=20 时维持原规范 15% 上限；小预算/短周期导致 K 较小时允许单笔
+  // 最高动用 min(3 份, 50% 预算) 且不低于 1 份基准金额，避免 T1~T4 加码被固定 15% 锁死。
+  const maxSingleValue = Math.min(
+    budget,
+    Math.max(
+      baseUnitValue,
+      Math.min(3 * baseUnitValue, DV_ZSCORE_DEFAULTS.maxSingleFlexCapPct * budget),
+    ),
+  )
 
   if (windowStartV >= 0 && windowEndV >= windowStartV) {
     for (let v = windowStartV; v < M; v += 1) {
@@ -678,9 +837,34 @@ export function simulateDvZScore(
                   const excessZ = isShort ? z - theta : -z - theta
                   const tier = tierOf(excessZ)
                   const mult = multiplierOf(excessZ, tier, continuous)
-                  const orderValue = Math.min(mult * baseUnitValue, maxSingleValue, cashRemaining)
-                  if (orderValue > 0) {
-                    const sharesDelta = orderValue / closeNow
+                  const targetValue = Math.min(mult * baseUnitValue, maxSingleValue, cashRemaining)
+                  let sharesDelta = 0
+                  let orderValue = 0
+                  if (lotRule.minOrderQty > 0) {
+                    let qty = floorLotQty(targetValue, closeNow, lotRule)
+                    // 自动份数下若价格高于起点参考价（如做空冲高）导致 1 份略低于当前 1 手成本，
+                    // 且单笔上限与剩余资金足够买 1 手，则升格到最小起投股数保证能开出首仓/加仓
+                    if (qty === 0 && autoBaseUnits && lotRule.minOrderQty * closeNow <= Math.min(maxSingleValue, cashRemaining) + 1e-6) {
+                      qty = lotRule.minOrderQty
+                    }
+                    while (qty > 0 && qty * closeNow > cashRemaining + 1e-6) {
+                      qty = lotRule.qtyStep <= 1 ? qty - 1 : qty - lotRule.qtyStep
+                      if (qty < lotRule.minOrderQty) qty = 0
+                    }
+                    if (qty <= 0) {
+                      emptyRejects.insufficientLot += 1
+                      if (sharesHeld > 0 && cashRemaining + 1e-6 < lotRule.minOrderQty * closeNow) {
+                        status = 'ACCUMULATION_COMPLETE'
+                      }
+                    } else {
+                      sharesDelta = qty
+                      orderValue = Math.min(qty * closeNow, cashRemaining)
+                    }
+                  } else {
+                    orderValue = targetValue
+                    sharesDelta = orderValue / closeNow
+                  }
+                  if (orderValue > 0 && sharesDelta > 0) {
                     sharesHeld += sharesDelta
                     totalInvested += orderValue
                     cashRemaining = Math.max(0, budget - totalInvested)
@@ -691,6 +875,8 @@ export function simulateDvZScore(
                       cashRemaining = 0
                       totalInvested = budget
                       avgCost = totalInvested / sharesHeld
+                      status = 'ACCUMULATION_COMPLETE'
+                    } else if (lotRule.minOrderQty > 0 && cashRemaining + 1e-6 < lotRule.minOrderQty * closeNow) {
                       status = 'ACCUMULATION_COMPLETE'
                     }
                     const utilizationPct = (totalInvested / budget) * 100
@@ -739,7 +925,7 @@ export function simulateDvZScore(
                       darkColor: palette.dark,
                       text: `${isShort ? 'S' : 'T'}${tier} ${formatCompactAmount(orderValue)}`,
                       title: status === 'ACCUMULATION_COMPLETE' ? `${palette.title}（已满仓）` : palette.title,
-                      rows: buildMarkerRows(event, budget),
+                      rows: buildMarkerRows(event, budget, baseUnits, autoBaseUnits, lotRule),
                     })
                   }
                 }
@@ -782,6 +968,8 @@ export function simulateDvZScore(
     budget,
     cycle,
     baseUnits,
+    autoBaseUnits,
+    lotRule,
     continuous,
     totalInvested,
     cashRemaining,
@@ -811,8 +999,8 @@ export const dvZScoreIndicatorDefinition: IndicatorDefinition = {
     + '以 HV(20/120) 与 NATR(14/120) 融合情绪指数 VSI 动态映射动态阈值 θ∈[0.75,2.25] 并按 Z-Score 分级加码（支持阶梯与连续模式）；'
     + '支持按标的独立选择「做多」（Z≤-θ 分批低吸、拦截一字跌停与向下跳空 >3ATR）或「做空」（Z≥+θ 分批逢高空、拦截一字涨停与向上跳空 >3ATR），'
     + '串联冷却期（常态 2 日/过热 3 日）、ATR 价格台阶与极端波动减速确认。'
-    + '支持自定义总建仓金额、建仓周期（0 代表近 N 个有效交易日，或输入 YYYYMMDD 固定起点）、基准份数 K，且主图线条仅从给定起始日起算渲染。'
-    + '注：日线研究模式按收盘价精确金额成交，不依赖实时盘口价差/一手股数取整。',
+    + '支持自定义总建仓金额、建仓周期（0 代表近 N 个有效交易日，或输入 YYYYMMDD 固定起点）、基准份数 K（0=自动结合建仓周期与市场最小交易单位可买份数计算），且主图线条仅从给定起始日起算渲染。'
+    + '交易单位感知：传入市场与代码上下文时，股票按最小交易单位向下取整（A股100股/科创板200股起/美股1股/港股默认100股），不足 1 手或 1 股不触发虚假零碎成交；加密/全球或无上下文保留连续小数研究口径。',
   params: [
     {
       key: 'side',
@@ -824,7 +1012,7 @@ export const dvZScoreIndicatorDefinition: IndicatorDefinition = {
     },
     { key: 'budget', label: '总建仓金额', default: DV_ZSCORE_DEFAULTS.defaultBudget, min: 1, max: 1_000_000_000 },
     { key: 'cycle', label: '建仓周期(日)', default: DV_ZSCORE_DEFAULTS.defaultCycle, min: 10, max: 500 },
-    { key: 'baseUnits', label: '基准份数(K)', default: DV_ZSCORE_DEFAULTS.baseUnitsK, min: 5, max: 50 },
+    { key: 'baseUnits', label: '基准份数(0自动)', default: DV_ZSCORE_DEFAULTS.defaultBaseUnits, min: 0, max: 50 },
     { key: 'startDay', label: '起始日(0近N日)', default: DV_ZSCORE_DEFAULTS.defaultStartDay, min: 0, max: 20_991_231 },
     {
       key: 'continuous',
@@ -835,8 +1023,8 @@ export const dvZScoreIndicatorDefinition: IndicatorDefinition = {
       optionsSource: 'on-off',
     },
   ],
-  compute(bars, params): IndicatorOutput[] {
-    const sim = simulateDvZScore(bars, params)
+  compute(bars, params, context): IndicatorOutput[] {
+    const sim = simulateDvZScore(bars, params, context)
     const isShort = sim.side === 'short'
     return [
       {

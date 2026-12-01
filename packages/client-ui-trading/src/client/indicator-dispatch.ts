@@ -115,7 +115,7 @@ export function dispatchIndicatorGroups(input: {
       title: definition.title,
       pane: definition.pane,
       key: deps.instanceKey(instance),
-      outputs: definition.compute(klines, params),
+      outputs: definition.compute(klines, params, { market, symbol }),
     })
   }
   return groups

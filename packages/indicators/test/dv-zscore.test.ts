@@ -14,6 +14,8 @@ import {
   DV_ZSCORE_ID,
   DV_ZSCORE_WARMUP_BARS,
   presetDefinitions,
+  resolveDvZScoreBaseUnits,
+  resolveDvZScoreLotRule,
   simulateDvZScore,
 } from '../src/index.ts'
 
@@ -92,6 +94,10 @@ describe('DV-ZScore 预置定义与默认状态', () => {
     expect(def.params.find(p => p.key === 'budget')?.default).toBe(100_000)
     expect(def.params.find(p => p.key === 'budget')?.min).toBe(1)
     expect(def.params.find(p => p.key === 'cycle')?.default).toBe(120)
+    expect(def.params.find(p => p.key === 'baseUnits')?.label).toBe('基准份数(0自动)')
+    expect(def.params.find(p => p.key === 'baseUnits')?.default).toBe(0)
+    expect(def.params.find(p => p.key === 'baseUnits')?.min).toBe(0)
+    expect(def.params.find(p => p.key === 'baseUnits')?.max).toBe(50)
     expect(def.params.find(p => p.key === 'continuous')?.optionsSource).toBe('on-off')
 
     const sample = makeRangeBars(30, i => 100 + i * 0.2)
@@ -649,5 +655,162 @@ describe('DV-ZScore 做空建仓镜像模式', () => {
     expect(squeezeRes.avgCost!).toBeGreaterThan(staticAvgCost)
     expect(squeezeRes.modelMaxDrawdownPct).toBeLessThan(squeezeRes.dcaMaxDrawdownPct)
     expect(squeezeRes.modelMaxDrawdownPct).toBeLessThan(staticMaxDd)
+  })
+})
+
+describe('DV-ZScore 动态基准份数与股票整手约束', () => {
+  it('用户在 A 股运行预算偏小标的时，自动把基准份数缩为可买手数并按 100 股整数手成交且尾仓不足一手即停', () => {
+    // Given: 50 元 A 股（1 手 = 5,000 元），预算 30,000 元、周期 120 日（若按 20 份则每份仅 1,500 不够一手）
+    const bars = makeRangeBars(DV_ZSCORE_WARMUP_BARS + 120, (i) => {
+      if (i < DV_ZSCORE_WARMUP_BARS) return 50 + Math.sin(i / 5) * 1.1
+      const k = i - DV_ZSCORE_WARMUP_BARS
+      return 50 - k * 0.28 + Math.sin(k * 0.8) * 1.4
+    }, { spread: 0.45 })
+    const startDay = yyyymmdd(bars[DV_ZSCORE_WARMUP_BARS]!.openTime)
+
+    // When: 以 baseUnits=0（自动）在 cn:600519.SH 上下文模拟
+    const res = simulateDvZScore(
+      bars,
+      { side: 0, budget: 30_000, cycle: 120, baseUnits: 0, startDay, continuous: 0 },
+      { market: 'cn', symbol: '600519.SH' },
+    )
+
+    // Then: 自动算出 K=6（每份 5,000 元刚好够 1 手），每笔成交股数均为 100 整数倍，卡片含股数与 K=6(自动)，且剩余不足 1 手停手时不篡改真实已投金额
+    expect(res.autoBaseUnits).toBe(true)
+    expect(res.baseUnits).toBe(6)
+    expect(res.lotRule).toEqual({ minOrderQty: 100, qtyStep: 100, label: '100股/手' })
+    expect(res.events.length).toBeGreaterThanOrEqual(2)
+    for (const ev of res.events) {
+      expect(ev.sharesDelta).toBeGreaterThanOrEqual(100)
+      expect(ev.sharesDelta % 100).toBe(0)
+      expect(ev.orderValue).toBeCloseTo(ev.sharesDelta * ev.price, 6)
+    }
+    const lastMarkerText = res.markers[0]?.rows?.map(r => `${r.label}:${r.value}`).join('|') ?? ''
+    expect(lastMarkerText).toContain('股')
+    expect(lastMarkerText).toContain('K=6(自动)')
+    expect(res.totalInvested + res.cashRemaining).toBeCloseTo(30_000, 6)
+    if (res.status === 'ACCUMULATION_COMPLETE' && res.cashRemaining > 0) {
+      expect(res.totalInvested).toBeLessThan(30_000)
+    }
+  })
+
+  it('用户在不同市场与代码上下文启用自动份数时，各自按科创板 200 股起/美股 1 股/港股 100 股/加密小数正确适配', () => {
+    // Given: 不同市场的交易单位规则 + 60 美元美股在 300 美元预算下运行
+    const starRule = resolveDvZScoreLotRule({ market: 'cn', symbol: '688981.SH' })
+    const cnRule = resolveDvZScoreLotRule({ market: 'cn', symbol: '000001.SZ' })
+    const hkRule = resolveDvZScoreLotRule({ market: 'hk', symbol: '00700.HK' })
+    const usRule = resolveDvZScoreLotRule({ market: 'us', symbol: 'AAPL' })
+    const cryptoRule = resolveDvZScoreLotRule({ market: 'crypto', symbol: 'BTCUSDT' })
+    const usBars = makeRangeBars(DV_ZSCORE_WARMUP_BARS + 80, (i) => {
+      if (i < DV_ZSCORE_WARMUP_BARS) return 60 + Math.sin(i / 5) * 1.2
+      return 60 - (i - DV_ZSCORE_WARMUP_BARS) * 0.25 + Math.sin(i) * 1.0
+    }, { spread: 0.4 })
+
+    // When: 在 us:AAPL 上以 $300 预算、120 日周期、baseUnits=0（自动）运行
+    const usRes = simulateDvZScore(
+      usBars,
+      { side: 0, budget: 300, cycle: 120, baseUnits: 0, startDay: 0, continuous: 0 },
+      { market: 'us', symbol: 'AAPL' },
+    )
+
+    // Then: 市场规则精确区分，且美股 $300 / $60 自动缩成 K=5 份、每笔成交均为整股 (>=1)
+    expect(starRule).toEqual({ minOrderQty: 200, qtyStep: 1, label: '200股起' })
+    expect(cnRule).toEqual({ minOrderQty: 100, qtyStep: 100, label: '100股/手' })
+    expect(hkRule).toEqual({ minOrderQty: 100, qtyStep: 100, label: '100股/手(默认)' })
+    expect(usRule).toEqual({ minOrderQty: 1, qtyStep: 1, label: '1股' })
+    expect(cryptoRule).toEqual({ minOrderQty: 0, qtyStep: 0, label: '小数' })
+    expect(usRes.autoBaseUnits).toBe(true)
+    expect(usRes.baseUnits).toBe(5)
+    expect(usRes.events.length).toBeGreaterThanOrEqual(2)
+    for (const ev of usRes.events) {
+      expect(ev.sharesDelta).toBeGreaterThanOrEqual(1)
+      expect(Number.isInteger(ev.sharesDelta)).toBe(true)
+    }
+  })
+
+  it('用户在预算充裕时调整建仓周期，自动基准份数随 cycle/6 缩放并钳在 [4, 30] 区间', () => {
+    // Given: 充裕预算（可买远超 30 份）与不同建仓周期
+    const usRule = resolveDvZScoreLotRule({ market: 'us', symbol: 'MSFT' })
+
+    // When: 计算 12 / 30 / 60 / 120 / 240 日对应的动态份数，并在加密长短周期实跑
+    const k12 = resolveDvZScoreBaseUnits({ requestedBaseUnits: 0, budget: 100_000, cycle: 12, refPrice: 100, lotRule: usRule })
+    const k30 = resolveDvZScoreBaseUnits({ requestedBaseUnits: 0, budget: 100_000, cycle: 30, refPrice: 100, lotRule: usRule })
+    const k60 = resolveDvZScoreBaseUnits({ requestedBaseUnits: 0, budget: 100_000, cycle: 60, refPrice: 100, lotRule: usRule })
+    const k120 = resolveDvZScoreBaseUnits({ requestedBaseUnits: 0, budget: 100_000, cycle: 120, refPrice: 100, lotRule: usRule })
+    const k240 = resolveDvZScoreBaseUnits({ requestedBaseUnits: 0, budget: 100_000, cycle: 240, refPrice: 100, lotRule: usRule })
+
+    const cryptoBars = makeRangeBars(DV_ZSCORE_WARMUP_BARS + 60, i => (i < DV_ZSCORE_WARMUP_BARS ? 100 + Math.sin(i / 4) * 2 : 100 - (i - DV_ZSCORE_WARMUP_BARS) * 0.5))
+    const cryptoRes = simulateDvZScore(
+      cryptoBars,
+      { budget: 100_000, cycle: 30, baseUnits: 0, startDay: 0 },
+      { market: 'crypto', symbol: 'BTCUSDT' },
+    )
+
+    // Then: 严格按 cycle/6 钳在 [4, 30] 且加密市场保留小数份额成交
+    expect(k12.effectiveBaseUnits).toBe(4)
+    expect(k30.effectiveBaseUnits).toBe(5)
+    expect(k60.effectiveBaseUnits).toBe(10)
+    expect(k120.effectiveBaseUnits).toBe(20)
+    expect(k240.effectiveBaseUnits).toBe(30)
+    expect(cryptoRes.baseUnits).toBe(5)
+    expect(cryptoRes.events.some(e => !Number.isInteger(e.sharesDelta))).toBe(true)
+  })
+
+  it('用户在 A 股总预算不足一手或手填过大份数导致买不起一手时，只计数拦截而不制造虚假零碎成交', () => {
+    // Given: 股价 100 元的 A 股（1 手 = 10,000 元）连续回落触发超跌区间
+    const bars = makeRangeBars(DV_ZSCORE_WARMUP_BARS + 50, (i) => {
+      if (i < DV_ZSCORE_WARMUP_BARS) return 100 + Math.sin(i / 5) * 1.5
+      return 100 - (i - DV_ZSCORE_WARMUP_BARS) * 0.5
+    }, { spread: 0.6 })
+    const startDay = yyyymmdd(bars[DV_ZSCORE_WARMUP_BARS]!.openTime)
+
+    // When: ① 预算仅 300 元（不足 1 手）；② 预算 30,000 但强行手填 20 份（最大单笔 4,500 < 1 手）
+    const tinyBudget = simulateDvZScore(
+      bars,
+      { budget: 300, cycle: 45, baseUnits: 0, startDay },
+      { market: 'cn', symbol: '600519.SH' },
+    )
+    const manualOverSplit = simulateDvZScore(
+      bars,
+      { budget: 30_000, cycle: 45, baseUnits: 20, startDay },
+      { market: 'cn', symbol: '600519.SH' },
+    )
+
+    // Then: 两者均拦截并统计 insufficientLot，绝不成交不足 1 手的假单
+    expect(tinyBudget.events).toHaveLength(0)
+    expect(tinyBudget.utilizationPct).toBe(0)
+    expect(tinyBudget.rejects.insufficientLot).toBeGreaterThan(0)
+    expect(manualOverSplit.autoBaseUnits).toBe(false)
+    expect(manualOverSplit.events).toHaveLength(0)
+    expect(manualOverSplit.rejects.insufficientLot).toBeGreaterThan(0)
+  })
+
+  it('用户在做空模式与 A 股自动份数下遇到冲高单价略高于起点均价时，仍能按 1 手整数股建仓且保持严格因果', () => {
+    // Given: 起点均价约 100 元（1 手 = 10,000），预算 100,000 -> K=10（单份 10,000），随后冲高至 103~118 触发做空
+    const bars = makeRangeBars(DV_ZSCORE_WARMUP_BARS + 80, (i) => {
+      if (i < DV_ZSCORE_WARMUP_BARS) return 100 + Math.sin(i / 5) * 2.0
+      return 100 + (i - DV_ZSCORE_WARMUP_BARS) * 0.55
+    }, { spread: 0.8 })
+    const startDay = yyyymmdd(bars[DV_ZSCORE_WARMUP_BARS]!.openTime)
+    const params = { side: 1, budget: 100_000, cycle: 60, baseUnits: 0, startDay, continuous: 0 }
+    const ctx = { market: 'cn', symbol: '600519.SH' }
+
+    // When: 全量做空运行 vs 截断前缀对比
+    const cutT = DV_ZSCORE_WARMUP_BARS + 40
+    const full = simulateDvZScore(bars, params, ctx)
+    const prefix = simulateDvZScore(bars.slice(0, cutT + 1), params, ctx)
+
+    // Then: 做空自动升格 100 股/手开出有效空单，且截断前后事件逐位一致
+    expect(full.side).toBe('short')
+    expect(full.autoBaseUnits).toBe(true)
+    expect(full.baseUnits).toBe(10)
+    expect(full.events.length).toBeGreaterThanOrEqual(2)
+    for (const ev of full.events) {
+      expect(ev.sharesDelta % 100).toBe(0)
+      expect(ev.sharesDelta).toBeGreaterThanOrEqual(100)
+    }
+    expect(prefix.events.map(e => ({ barIndex: e.barIndex, sharesDelta: e.sharesDelta, orderValue: e.orderValue }))).toEqual(
+      full.events.filter(e => e.barIndex <= cutT).map(e => ({ barIndex: e.barIndex, sharesDelta: e.sharesDelta, orderValue: e.orderValue })),
+    )
   })
 })

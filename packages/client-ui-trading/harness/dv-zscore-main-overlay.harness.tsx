@@ -68,7 +68,7 @@ function DvZScoreHarnessApp() {
   const [instances, setInstances] = useState<IndicatorInstance[]>([
     {
       id: DV_ZSCORE_ID,
-      params: { side: 0, budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 },
+      params: { side: 0, budget: 100_000, cycle: 120, baseUnits: 0, startDay: 0, continuous: 0 },
     },
   ])
   const [editing, setEditing] = useState<string | null>(null)
@@ -245,6 +245,12 @@ const applyPerSymbolBudget300 = (): void => {
 }
 
 const switchToShortAndApply = (): void => {
+  const budgetInput = [...document.querySelectorAll('label')].find(el => (el.textContent ?? '').includes('总建仓金额'))?.querySelector('input')
+  if (budgetInput) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set
+    setter?.call(budgetInput, '100000')
+    budgetInput.dispatchEvent(new Event('input', { bubbles: true }))
+  }
   const select = [...document.querySelectorAll('label')].find(el => (el.textContent ?? '').includes('建仓方向'))?.querySelector('select') as HTMLSelectElement | null | undefined
   if (select) {
     const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
@@ -289,14 +295,14 @@ window.__uiHarness = {
         const texts = __h.spanTexts().join('|');
         const hasReadouts = texts.includes('DV-ZScore 均价锚:') && texts.includes('DV-ZScore 低吸线:') && texts.includes('DV-ZScore 建仓均价:') && texts.includes('DV-ZScore Z:') && texts.includes('DV-ZScore VSI:') && texts.includes('DV-ZScore 已投%:');
         const hidesDeep = !texts.includes('DV-ZScore 深跌线:');
-        const hasTooltip = texts.includes('累计已投') && texts.includes('对比周定投');
+        const hasTooltip = texts.includes('累计已投') && texts.includes('对比周定投') && texts.includes('股 ·') && texts.includes('K=9(自动)');
         const startEmpty = __h.beforeStartEmpty();
         const amber = __h.dvColorPixels([217, 119, 6]);
         const blue = __h.dvColorPixels([37, 99, 235]);
         const teal = __h.dvColorPixels([13, 148, 136]);
         return {
           ok: hasReadouts && hidesDeep && hasTooltip && startEmpty && amber > 200 && blue > 200 && teal > 100,
-          detail: '读数=' + hasReadouts + ' 隐深跌=' + hidesDeep + ' 起始日前空=' + startEmpty + ' 卡片=' + hasTooltip + ' 像素(锚/低吸/成本)=' + amber + '/' + blue + '/' + teal,
+          detail: '读数=' + hasReadouts + ' 隐深跌=' + hidesDeep + ' 起始日前空=' + startEmpty + ' 卡片含自动份数与整手=' + hasTooltip + ' 像素(锚/低吸/成本)=' + amber + '/' + blue + '/' + teal,
         };
       })()`,
     },
@@ -307,11 +313,11 @@ window.__uiHarness = {
         const widths = __h.controlWidths();
         const aligned = widths.length === 6 && widths.every(w => Math.abs(w - widths[0]) < 0.5);
         const texts = __h.spanTexts().join('|');
-        const hasFields = texts.includes('建仓方向') && texts.includes('总建仓金额') && texts.includes('建仓周期(日)');
+        const hasFields = texts.includes('建仓方向') && texts.includes('总建仓金额') && texts.includes('建仓周期(日)') && texts.includes('基准份数(0自动)');
         const checked = __h.scopeCheckboxChecked();
         return {
           ok: aligned && hasFields && checked,
-          detail: '控件宽度=' + widths.join('/') + 'px，含方向/金额/周期=' + hasFields + '，默认单标的=' + checked,
+          detail: '控件宽度=' + widths.join('/') + 'px，含方向/金额/周期/基准份数(0自动)=' + hasFields + '，默认单标的=' + checked,
         };
       })()`,
     },
@@ -323,9 +329,11 @@ window.__uiHarness = {
         const scopedBudget = inst?.symbolParams?.['cn:600519.SH']?.budget;
         const globalBudget = inst?.params?.budget;
         const hasReset = [...document.querySelectorAll('button')].some(b => b.textContent === '恢复全局');
+        const texts = __h.spanTexts().join('|');
+        const noFakeLotFill = !texts.includes('累计已投') && texts.includes('DV-ZScore 建仓均价:') && texts.includes('DV-ZScore 已投%:') && texts.includes('0.0');
         return {
-          ok: scopedBudget === 300 && globalBudget === 100000 && hasReset,
-          detail: '单标的预算=' + scopedBudget + '，全局预算=' + globalBudget + '，恢复全局按钮=' + hasReset,
+          ok: scopedBudget === 300 && globalBudget === 100000 && hasReset && noFakeLotFill,
+          detail: '单标的预算=' + scopedBudget + '，全局预算=' + globalBudget + '，恢复全局按钮=' + hasReset + '，A股300元零假单=' + noFakeLotFill,
         };
       })()`,
     },
@@ -336,13 +344,13 @@ window.__uiHarness = {
         const texts = __h.spanTexts().join('|');
         const hasShortReadout = texts.includes('DV-ZScore 均价锚:') && texts.includes('DV-ZScore 高空线:') && texts.includes('DV-ZScore 做空均价:') && texts.includes('DV-ZScore Z:');
         const hidesExtreme = !texts.includes('DV-ZScore 极涨线:');
-        const hasShortTooltip = texts.includes('做空均价') && texts.includes('对比周定空');
+        const hasShortTooltip = texts.includes('做空均价') && texts.includes('对比周定空') && texts.includes('股 ·') && texts.includes('K=9(自动)');
         const inst = __h.dvInstanceState();
         const shortSide = inst?.symbolParams?.['cn:600519.SH']?.side;
         const rose = __h.dvColorPixels([225, 29, 72]);
         return {
           ok: hasShortReadout && hidesExtreme && hasShortTooltip && shortSide === 1 && rose > 150,
-          detail: '做空读数=' + hasShortReadout + ' 隐极涨=' + hidesExtreme + ' 做空卡片=' + hasShortTooltip + ' side=' + shortSide + ' 玫红高空像素=' + rose,
+          detail: '做空读数=' + hasShortReadout + ' 隐极涨=' + hidesExtreme + ' 做空卡片含自动份数与整手=' + hasShortTooltip + ' side=' + shortSide + ' 玫红高空像素=' + rose,
         };
       })()`,
     },

@@ -34,6 +34,12 @@ export interface Kline {
 /** 指标归属：主图叠加（与蜡烛共享价格轴）或独立副图 pane。 */
 export type IndicatorPane = 'main' | 'sub'
 
+/** 指标计算的可选标的上下文（市场与代码，供感知交易单位的策略型指标使用；缺席时保持市场中性）。 */
+export interface IndicatorComputeContext {
+  readonly market?: string | undefined
+  readonly symbol?: string | undefined
+}
+
 export interface IndicatorParamSpec {
   key: string
   /** 参数显示名（纯字符串，见模块头注）。 */
@@ -141,7 +147,7 @@ export interface IndicatorDefinition {
    */
   description?: string
   params: readonly IndicatorParamSpec[]
-  compute(bars: readonly Kline[], params: Readonly<Record<string, number>>): IndicatorOutput[]
+  compute(bars: readonly Kline[], params: Readonly<Record<string, number>>, context?: IndicatorComputeContext): IndicatorOutput[]
   /** 需要宿主预取的外部序列键（可选）；缺失 = 本指标只吃 K 线。 */
   aux?: readonly AuxSeriesKey[]
   /**

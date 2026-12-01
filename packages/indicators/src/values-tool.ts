@@ -27,7 +27,7 @@
  * - **没有关键日 / 没有 K 线** → 整体不给数，只报缺什么（`blocked_reason`）。
  */
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { IndicatorOutput, IndicatorParamSpec, Kline } from './types.ts'
+import type { IndicatorComputeContext, IndicatorOutput, IndicatorParamSpec, Kline } from './types.ts'
 import type { CustomIndicatorStore } from './custom.ts'
 import type { ChartActivationStore } from './chart-activations.ts'
 import { effectiveInstanceParams } from './chart-activations.ts'
@@ -234,7 +234,7 @@ interface ResolvedIndicator {
   /** 自定义指标的源码（走 vm 沙箱）。 */
   computeSource?: string
   /** 预置指标的 compute 函数（本仓自己的代码，不经沙箱）。 */
-  compute?: (bars: readonly Kline[], params: Readonly<Record<string, number>>) => IndicatorOutput[]
+  compute?: (bars: readonly Kline[], params: Readonly<Record<string, number>>, context?: IndicatorComputeContext) => IndicatorOutput[]
   /** 需要外部序列（aux/barAux）的指标在读数面拿不到序列 → 如实说明。 */
   needsExternalSeries: boolean
 }
@@ -484,7 +484,7 @@ export function createIndicatorValuesTool(deps: IndicatorValuesDeps) {
 
       const outputs = sanitizeOutputs(resolved.computeSource !== undefined
         ? runSourceInVmSandbox(resolved.computeSource, bars, params, computeTimeoutMs, '指标读数')
-        : resolved.compute?.(bars, params))
+        : resolved.compute?.(bars, params, { market, symbol }))
       if (outputs.length === 0) {
         payload.latest_close = lastClose
         payload.lines = []

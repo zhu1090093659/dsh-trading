@@ -426,4 +426,52 @@ describe('占位机制对有数据副图的零回归', () => {
     expect(groups.map(group => group.live)).toEqual([true])
     expect(groups[0]?.outputs.map(output => output.values)).toEqual([[4.11, -2.5, undefined], [52.055, 48.75, undefined]])
   })
+
+  it('用户在行情视图调度 DV-ZScore 时，自动透传市场与代码上下文以区分 A 股整手与加密小数', () => {
+    // Given: 165 根 100 元附近震荡后温和回落的日 K，以及配置为 baseUnits=0（自动）、budget=100,000 的 DV-ZScore 实例
+    const bars: Kline[] = Array.from({ length: 165 }, (_, i) => {
+      const openTime = Date.UTC(2025, 0, 2) + i * DAY
+      const close = i < 130 ? 100 + Math.sin(i / 5) * 2.2 : 100 - (i - 130) * 0.55
+      const open = i === 0 ? close : close + 0.25
+      return {
+        openTime,
+        closeTime: openTime + DAY - 1,
+        open,
+        high: Math.max(open, close) + 0.7,
+        low: Math.max(0.1, Math.min(open, close) - 0.7),
+        close,
+        volume: 12_000,
+      }
+    })
+    const dvInstance: IndicatorInstance = {
+      id: 'dv-zscore',
+      params: { side: 0, budget: 100_000, cycle: 35, baseUnits: 0, startDay: 0, continuous: 0 },
+    }
+
+    // When: 分别以 cn:600519.SH（35/6≈6 份，且受 100 股一手约束）与 crypto:BTCUSDT 调度
+    const cnGroups = dispatchIndicatorGroups({
+      klines: bars,
+      instances: [dvInstance],
+      market: 'cn',
+      symbol: '600519.SH',
+      aux: {},
+      deps,
+    })
+    const cryptoGroups = dispatchIndicatorGroups({
+      klines: bars,
+      instances: [dvInstance],
+      market: 'crypto',
+      symbol: 'BTCUSDT',
+      aux: {},
+      deps,
+    })
+
+    // Then: A 股事件卡片含整手股数（股 ·）且单笔为 100 股整数倍金额；加密卡片不含「股」，两者均展示 K=6(自动)
+    const cnFirstRows = cnGroups[0]?.outputs.find(o => o.markers && o.markers.length > 0)?.markers?.[0]?.rows ?? []
+    const cryptoFirstRows = cryptoGroups[0]?.outputs.find(o => o.markers && o.markers.length > 0)?.markers?.[0]?.rows ?? []
+    expect(cnFirstRows.find(r => r.label === '单笔投入')?.value).toContain('股')
+    expect(cnFirstRows.find(r => r.label === '模型快照')?.value).toContain('K=6(自动)')
+    expect(cryptoFirstRows.find(r => r.label === '单笔投入')?.value).not.toContain('股')
+    expect(cryptoFirstRows.find(r => r.label === '模型快照')?.value).toContain('K=6(自动)')
+  })
 })
