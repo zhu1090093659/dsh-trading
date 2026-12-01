@@ -35,7 +35,7 @@ describe('IndicatorParamEditor 按标的独立调参', () => {
     const view = render(
       <IndicatorParamEditor
         definition={dv}
-        initial={{ budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 }}
+        initial={{ side: 0, budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 }}
         symbolLabel="AAPL"
         hasSymbolOverride={false}
         defaultSymbolScoped={dv.symbolScopedParams === true}
@@ -55,10 +55,42 @@ describe('IndicatorParamEditor 按标的独立调参', () => {
     fireEvent.change(budgetInput, { target: { value: '300' } })
     fireEvent.click(view.getByRole('button', { name: '应用' }))
 
-    // Then 提交参数保留 budget=300 且 onlyCurrentSymbol 为 true
+    // Then 提交参数保留 side=0 与 budget=300 且 onlyCurrentSymbol 为 true
     expect(calls).toEqual([
       {
-        params: { budget: 300, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 },
+        params: { side: 0, budget: 300, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 },
+        onlyCurrentSymbol: true,
+      },
+    ])
+  })
+
+  it('用户在 DV-ZScore 上将建仓方向从做多切换为做空并应用时，仅对该标的提交 side=1', () => {
+    // Given 支持多空双向选择的 DV-ZScore 参数编辑器
+    const dv = definitionOf(DV_ZSCORE_ID)
+    const calls: Array<{ params: Record<string, number>; onlyCurrentSymbol: boolean }> = []
+    const view = render(
+      <IndicatorParamEditor
+        definition={dv}
+        initial={{ side: 0, budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 }}
+        symbolLabel="BTCUSDT"
+        hasSymbolOverride={false}
+        defaultSymbolScoped={dv.symbolScopedParams === true}
+        t={t}
+        onCancel={() => undefined}
+        onApply={(params, onlyCurrentSymbol) => calls.push({ params, onlyCurrentSymbol })}
+      />,
+    )
+
+    // When 将建仓方向下拉切换为做空并点击应用
+    const sideSelect = view.getByLabelText('建仓方向') as HTMLSelectElement
+    expect(sideSelect.value).toBe('0')
+    fireEvent.change(sideSelect, { target: { value: '1' } })
+    fireEvent.click(view.getByRole('button', { name: '应用' }))
+
+    // Then 提交参数带 side=1 且按当前标的提交
+    expect(calls).toEqual([
+      {
+        params: { side: 1, budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 },
         onlyCurrentSymbol: true,
       },
     ])

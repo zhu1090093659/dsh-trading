@@ -571,6 +571,8 @@ export type MarketLocaleKey =
   | 'indicator.params'
   | 'indicator.switchOn'
   | 'indicator.switchOff'
+  | 'indicator.sideLong'
+  | 'indicator.sideShort'
   | 'indicator.apply'
   | 'indicator.cancel'
   | 'indicator.symbolOverride'

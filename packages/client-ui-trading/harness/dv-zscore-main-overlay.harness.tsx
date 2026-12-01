@@ -68,7 +68,7 @@ function DvZScoreHarnessApp() {
   const [instances, setInstances] = useState<IndicatorInstance[]>([
     {
       id: DV_ZSCORE_ID,
-      params: { budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 },
+      params: { side: 0, budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 },
     },
   ])
   const [editing, setEditing] = useState<string | null>(null)
@@ -244,6 +244,17 @@ const applyPerSymbolBudget300 = (): void => {
   applyBtn?.click()
 }
 
+const switchToShortAndApply = (): void => {
+  const select = [...document.querySelectorAll('label')].find(el => (el.textContent ?? '').includes('建仓方向'))?.querySelector('select') as HTMLSelectElement | null | undefined
+  if (select) {
+    const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')?.set
+    setter?.call(select, '1')
+    select.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  const applyBtn = [...document.querySelectorAll('button')].find(b => b.textContent === '应用')
+  applyBtn?.click()
+}
+
 const controlWidths = (): number[] => [
   ...document.querySelectorAll('input[type="number"]'),
   ...document.querySelectorAll('select'),
@@ -263,7 +274,7 @@ const dvInstanceState = (): IndicatorInstance | null => {
 const beforeStartEmpty = (): boolean =>
   document.querySelector('[data-testid="readout-row"]')?.getAttribute('data-dv-before-start-empty') === 'true'
 
-window.__h = { spanTexts, dvColorPixels, openDvParams, applyPerSymbolBudget300, controlWidths, scopeCheckboxChecked, dvInstanceState, beforeStartEmpty }
+window.__h = { spanTexts, dvColorPixels, openDvParams, applyPerSymbolBudget300, switchToShortAndApply, controlWidths, scopeCheckboxChecked, dvInstanceState, beforeStartEmpty }
 
 window.__uiHarness = {
   ready: (async () => {
@@ -294,13 +305,13 @@ window.__uiHarness = {
       run: "(() => { __h.openDvParams(); })()",
       expect: `(() => {
         const widths = __h.controlWidths();
-        const aligned = widths.length === 5 && widths.every(w => Math.abs(w - widths[0]) < 0.5);
+        const aligned = widths.length === 6 && widths.every(w => Math.abs(w - widths[0]) < 0.5);
         const texts = __h.spanTexts().join('|');
-        const hasBudgetAndCycle = texts.includes('总建仓金额') && texts.includes('建仓周期(日)');
+        const hasFields = texts.includes('建仓方向') && texts.includes('总建仓金额') && texts.includes('建仓周期(日)');
         const checked = __h.scopeCheckboxChecked();
         return {
-          ok: aligned && hasBudgetAndCycle && checked,
-          detail: '控件宽度=' + widths.join('/') + 'px，含金额与周期=' + hasBudgetAndCycle + '，默认单标的=' + checked,
+          ok: aligned && hasFields && checked,
+          detail: '控件宽度=' + widths.join('/') + 'px，含方向/金额/周期=' + hasFields + '，默认单标的=' + checked,
         };
       })()`,
     },
@@ -315,6 +326,23 @@ window.__uiHarness = {
         return {
           ok: scopedBudget === 300 && globalBudget === 100000 && hasReset,
           detail: '单标的预算=' + scopedBudget + '，全局预算=' + globalBudget + '，恢复全局按钮=' + hasReset,
+        };
+      })()`,
+    },
+    {
+      name: 'dv-zscore-short-mode',
+      run: "(() => { __h.switchToShortAndApply(); })()",
+      expect: `(() => {
+        const texts = __h.spanTexts().join('|');
+        const hasShortReadout = texts.includes('DV-ZScore 均价锚:') && texts.includes('DV-ZScore 高空线:') && texts.includes('DV-ZScore 做空均价:') && texts.includes('DV-ZScore Z:');
+        const hidesExtreme = !texts.includes('DV-ZScore 极涨线:');
+        const hasShortTooltip = texts.includes('做空均价') && texts.includes('对比周定空');
+        const inst = __h.dvInstanceState();
+        const shortSide = inst?.symbolParams?.['cn:600519.SH']?.side;
+        const rose = __h.dvColorPixels([225, 29, 72]);
+        return {
+          ok: hasShortReadout && hidesExtreme && hasShortTooltip && shortSide === 1 && rose > 150,
+          detail: '做空读数=' + hasShortReadout + ' 隐极涨=' + hidesExtreme + ' 做空卡片=' + hasShortTooltip + ' side=' + shortSide + ' 玫红高空像素=' + rose,
         };
       })()`,
     },

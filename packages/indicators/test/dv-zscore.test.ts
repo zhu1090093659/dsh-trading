@@ -86,14 +86,16 @@ describe('DV-ZScore 预置定义与默认状态', () => {
     expect(def.pane).toBe('main')
     expect(def.defaultActive).toBeUndefined()
     expect(def.symbolScopedParams).toBe(true)
-    expect(keys).toEqual(['budget', 'cycle', 'baseUnits', 'startDay', 'continuous'])
+    expect(keys).toEqual(['side', 'budget', 'cycle', 'baseUnits', 'startDay', 'continuous'])
+    expect(def.params.find(p => p.key === 'side')?.default).toBe(0)
+    expect(def.params.find(p => p.key === 'side')?.optionsSource).toBe('long-short')
     expect(def.params.find(p => p.key === 'budget')?.default).toBe(100_000)
     expect(def.params.find(p => p.key === 'budget')?.min).toBe(1)
     expect(def.params.find(p => p.key === 'cycle')?.default).toBe(120)
     expect(def.params.find(p => p.key === 'continuous')?.optionsSource).toBe('on-off')
 
     const sample = makeRangeBars(30, i => 100 + i * 0.2)
-    const outputs = def.compute(sample, { budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 })
+    const outputs = def.compute(sample, { side: 0, budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 })
     expect(outputs).toHaveLength(7)
     expect(outputs.map(o => o.key)).toEqual(['均价锚', '低吸线', '深跌线', '建仓均价', 'Z', 'VSI', '已投%'])
     expect(outputs[1]?.lineStyle).toBe('dashed')
@@ -491,5 +493,161 @@ describe('DV-ZScore 第 8 节三类行情压力测试', () => {
     expect(res.events.length).toBeGreaterThanOrEqual(3)
     expect(res.costAdvBps!).toBeGreaterThan(100)
     expect(res.avgCost!).toBeLessThan(res.dcaAvgCost!)
+  })
+})
+
+describe('DV-ZScore 做空建仓镜像模式', () => {
+  it('用户将建仓方向切换为做空并设置起始日时，输出高空线/极涨线/做空均价与上沿向下空点标记且起始日前为空', () => {
+    // Given: 200 根日线，前 150 根围绕 100 震荡预热，第 150 根起脉冲冲高触发做空分批建仓
+    const bars = makeRangeBars(200, (i) => {
+      if (i < 150) return 100 + Math.sin(i / 5) * 2.5
+      return 100 + (i - 150) * 0.75
+    })
+    const startDay = yyyymmdd(bars[150]!.openTime)
+    const def = dvDef()
+    const params = { side: 1, budget: 100_000, cycle: 45, baseUnits: 20, startDay, continuous: 0 }
+
+    // When: 调用指标 compute 与仿真
+    const outputs = def.compute(bars, params)
+    const sim = simulateDvZScore(bars, params)
+
+    // Then: 输出键切换为做空序列名、高空线高于均价锚、起始日前全为 undefined、标记为 K 线上方朝下空箭头
+    expect(sim.side).toBe('short')
+    expect(outputs.map(o => o.key)).toEqual(['均价锚', '高空线', '极涨线', '做空均价', 'Z', 'VSI', '已投%'])
+    for (const output of outputs) {
+      expect(output.values.slice(0, 150).every(v => v === undefined)).toBe(true)
+    }
+    expect(outputs[0]?.values[150]).toBeTypeOf('number')
+    expect(outputs[1]?.values[150]!).toBeGreaterThan(outputs[0]?.values[150]!)
+    expect(outputs[2]?.values[150]!).toBeGreaterThan(outputs[1]?.values[150]!)
+
+    expect(sim.events.length).toBeGreaterThanOrEqual(2)
+    expect(sim.markers.length).toBe(sim.events.length)
+    for (const marker of sim.markers) {
+      expect(marker.position).toBe('aboveBar')
+      expect(marker.shape).toBe('arrowDown')
+      expect(marker.text).toMatch(/^S[1-4] /)
+      expect(marker.rows?.some(r => r.label === '做空均价')).toBe(true)
+      expect(marker.rows?.some(r => r.label === '对比周定空')).toBe(true)
+    }
+  })
+
+  it('用户在做空模式下遇到一字涨停、向上跳空 >3ATR 或极端冲高未减速时，严格触发镜像风控拦截，且遵循向上价格台阶', () => {
+    // Given 1: 第 136 根封死一字涨停（H===L 且高于前收），第 141 根大幅跳空高开 >3*ATR 并维持高位至 146
+    const gapBars = makeRangeBars(155, i => 100 + (i % 4 - 1.5) * 0.8, { spread: 0.7 })
+    for (let i = 134; i <= 135; i += 1) {
+      gapBars[i] = makeBar(i, { open: 100, high: 101.5, low: 98.5, close: 99.5, volume: 10_000 })
+    }
+    gapBars[136] = makeBar(136, { open: 103.5, high: 103.5, low: 103.5, close: 103.5, volume: 100 })
+    for (let i = 137; i <= 140; i += 1) {
+      gapBars[i] = makeBar(i, { open: 100, high: 100.6, low: 99.4, close: 100, volume: 10_000 })
+    }
+    for (let i = 141; i <= 146; i += 1) {
+      gapBars[i] = makeBar(i, { open: 111, high: 111.6, low: 110.4, close: 111, volume: 12_000 })
+    }
+
+    // When: 运行做空模拟
+    const gapRes = simulateDvZScore(gapBars, { side: 1, budget: 100_000, cycle: 20, startDay: yyyymmdd(gapBars[135]!.openTime) })
+
+    // Then: 一字涨停 136 拦截、跳空高开 141..143 连续 3 日冻结、解冻后（>=144）才恢复做空
+    expect(gapRes.rejects.limitDown).toBeGreaterThanOrEqual(1)
+    expect(gapRes.rejects.frozen).toBeGreaterThanOrEqual(2)
+    expect(gapRes.events.some(e => e.barIndex === 136)).toBe(false)
+    expect(gapRes.events.some(e => e.barIndex >= 141 && e.barIndex <= 143)).toBe(false)
+    expect(gapRes.events.some(e => e.barIndex >= 144)).toBe(true)
+
+    // Given 2: 极端冲高未见上影线回落（>=0.30）或振幅收窄（141/142 光头大阳持续放大，143 收窄且回落收上影）
+    const spikeBars = makeRangeBars(150, i => (i < 140 ? 100 + (i % 2) * 0.15 : 100), { spread: 0.2 })
+    spikeBars[141] = makeBar(141, { open: 100.5, high: 108.0, low: 100.2, close: 107.9, volume: 30_000 })
+    spikeBars[142] = makeBar(142, { open: 108.0, high: 115.0, low: 105.0, close: 114.8, volume: 40_000 })
+    spikeBars[143] = makeBar(143, { open: 116.0, high: 124.5, low: 115.8, close: 121.2, volume: 12_000 })
+
+    // When: 从第 140 根运行做空模拟
+    const panicRes = simulateDvZScore(spikeBars, { side: 1, budget: 100_000, cycle: 15, startDay: yyyymmdd(spikeBars[140]!.openTime) })
+
+    // Then: 141/142 恐慌加速上涨未收窄且无上影承压被拦截，143 TR 收窄且上影线 >= 0.30 放行做空
+    expect(panicRes.rejects.panicDecel).toBeGreaterThanOrEqual(1)
+    expect(panicRes.events.some(e => e.barIndex === 141 || e.barIndex === 142)).toBe(false)
+    expect(panicRes.events.some(e => e.barIndex === 143 && e.regime === '极端恐慌')).toBe(true)
+  })
+
+  it('用户在倒 V 冲高回落与单边逼空上涨行运行做空模式时，做空均价显著高于周定空、浮亏控制优于静态 +1σ 且保持严格因果', () => {
+    // Given 1: 125 根预热 + 100 根先急涨冲顶再回落（100 -> 130 -> 100 倒 V）
+    const spikeFadeBars = makeRangeBars(DV_ZSCORE_WARMUP_BARS + 100, (i) => {
+      if (i < DV_ZSCORE_WARMUP_BARS) return 100 + Math.sin(i / 6) * 3
+      const k = i - DV_ZSCORE_WARMUP_BARS
+      if (k < 25) return 100 + Math.sin(k / 3) * 2
+      if (k < 45) return 100 + (((k - 25) / 20) ** 1.5) * 30
+      if (k < 70) return 130 - ((k - 45) / 25) * 30
+      return 100 + Math.sin((k - 70) / 4) * 2
+    }, { spread: 0.7 })
+
+    // When: 运行 100 日做空周期，同时检查无未来函数截断等价
+    const spikeParams = { side: 1, budget: 100_000, cycle: 100, baseUnits: 20, startDay: 0, continuous: 0 }
+    const spikeRes = simulateDvZScore(spikeFadeBars, spikeParams)
+    const cutStart = yyyymmdd(spikeFadeBars[DV_ZSCORE_WARMUP_BARS]!.openTime)
+    const fixedParams = { side: 1, budget: 100_000, cycle: 100, baseUnits: 20, startDay: cutStart, continuous: 0 }
+    const cutT = DV_ZSCORE_WARMUP_BARS + 55
+    const full = simulateDvZScore(spikeFadeBars, fixedParams)
+    const prefix = simulateDvZScore(spikeFadeBars.slice(0, cutT + 1), fixedParams)
+
+    // Then: 倒 V 顶部高空均价明显高于同期周定空（CostAdv > +100 bps），且截断前缀逐位相等
+    expect(spikeRes.events.length).toBeGreaterThanOrEqual(3)
+    expect(spikeRes.costAdvBps!).toBeGreaterThan(100)
+    expect(spikeRes.avgCost!).toBeGreaterThan(spikeRes.dcaAvgCost!)
+    expect(prefix.metrics.avgCostLine[cutT]).toBe(full.metrics.avgCostLine[cutT])
+    expect(prefix.events.map(e => ({ barIndex: e.barIndex, orderValue: e.orderValue }))).toEqual(
+      full.events.filter(e => e.barIndex <= cutT).map(e => ({ barIndex: e.barIndex, orderValue: e.orderValue })),
+    )
+
+    // Given 2: 单边高波逼空上涨（100 -> 142）
+    const squeezeBars = Array.from({ length: DV_ZSCORE_WARMUP_BARS + 120 }, (_, i) => {
+      let c: number
+      if (i < DV_ZSCORE_WARMUP_BARS) {
+        c = 100 + Math.sin(i / 6) * 2.2
+      } else {
+        const k = i - DV_ZSCORE_WARMUP_BARS
+        c = k < 80
+          ? 100 + k * 0.52 + Math.sin(k * 0.7) * (1.2 + k * 0.04)
+          : 142 + Math.sin(k * 0.5) * 3.0
+      }
+      const prev = i === 0 ? c : c - 0.3
+      const amp = i < DV_ZSCORE_WARMUP_BARS ? 0.6 : 0.8 + ((i - DV_ZSCORE_WARMUP_BARS) % 5) * 0.5
+      return makeBar(i, {
+        open: prev,
+        high: Math.max(prev, c) + amp,
+        low: Math.max(0.1, Math.min(prev, c) - amp),
+        close: c,
+        volume: 10_000 + (i % 6) * 1200,
+      })
+    })
+
+    // When: 运行 DV-ZScore 做空 vs 静态 +1σ 做空基线
+    const squeezeRes = simulateDvZScore(squeezeBars, { side: 1, budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 })
+    let sCash = 100_000
+    let sShares = 0
+    let staticMaxDd = 0
+    for (let i = DV_ZSCORE_WARMUP_BARS; i < squeezeBars.length; i += 1) {
+      const win = squeezeBars.slice(i - 19, i + 1).map(b => b.close)
+      const mu = win.reduce((a, b) => a + b, 0) / 20
+      const sd = Math.sqrt(win.reduce((a, b) => a + (b - mu) ** 2, 0) / 19)
+      const c = squeezeBars[i]!.close
+      if (sCash > 0 && (c - mu) / sd >= 1.0) {
+        const v = Math.min(5000, sCash)
+        sCash -= v
+        sShares += v / c
+      }
+      if (sShares > 0) {
+        const avg = (100_000 - sCash) / sShares
+        staticMaxDd = Math.max(staticMaxDd, ((c - avg) / avg) * 100)
+      }
+    }
+    const staticAvgCost = (100_000 - sCash) / sShares
+
+    // Then: 逼空期最大浮亏同时优于周定空与静态 +1σ，且做空均价显著高于静态 +1σ
+    expect(squeezeRes.events.length).toBeGreaterThanOrEqual(3)
+    expect(squeezeRes.avgCost!).toBeGreaterThan(staticAvgCost)
+    expect(squeezeRes.modelMaxDrawdownPct).toBeLessThan(squeezeRes.dcaMaxDrawdownPct)
+    expect(squeezeRes.modelMaxDrawdownPct).toBeLessThan(staticMaxDd)
   })
 })

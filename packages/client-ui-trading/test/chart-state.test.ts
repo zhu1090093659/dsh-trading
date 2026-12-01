@@ -70,10 +70,10 @@ describe('chart-state store', () => {
     // When 删除 cn:600519.SH 覆盖
     store.clearSymbolParams('dv-zscore', 'cn:600519.SH')
 
-    // Then 仅删除目标覆盖，全局与 us:AAPL 覆盖均完整保留
+    // Then 仅删除目标覆盖，全局与 us:AAPL 覆盖均完整保留（缺失的 side 自动补默认值 0）
     expect(store.instanceFor('dv-zscore')?.params.budget).toBe(100_000)
     expect(store.instanceFor('dv-zscore')?.symbolParams).toEqual({
-      'us:AAPL': { budget: 50_000, cycle: 90, baseUnits: 20, startDay: 0, continuous: 0 },
+      'us:AAPL': { side: 0, budget: 50_000, cycle: 90, baseUnits: 20, startDay: 0, continuous: 0 },
     })
 
     // When 删除最后一条覆盖；并对不存在的 scope/id 调用
@@ -84,7 +84,7 @@ describe('chart-state store', () => {
     // Then symbolParams 字段整体消失，且未反向创建 rsi 实例
     expect(store.instanceFor('dv-zscore')).toEqual({
       id: 'dv-zscore',
-      params: { budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 },
+      params: { side: 0, budget: 100_000, cycle: 120, baseUnits: 20, startDay: 0, continuous: 0 },
     })
     expect(store.isActive('rsi')).toBe(false)
   })

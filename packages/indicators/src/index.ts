@@ -25,6 +25,7 @@ export {
   type DvZScoreMetrics,
   type DvZScoreRegime,
   type DvZScoreRejectCounts,
+  type DvZScoreSide,
   type DvZScoreSimulationResult,
   type DvZScoreStatus,
 } from './dv-zscore.ts'
