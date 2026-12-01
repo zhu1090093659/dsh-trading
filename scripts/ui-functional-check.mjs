@@ -120,11 +120,33 @@ try {
 
 const cdpPort = 19200 + Math.floor(Math.random() * 8000);
 const userDir = mkdtempSync(join(tmpdir(), 'dsh-ui-check-'));
-const chrome = execFile(chromeBin, [
-  '--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+const isLinux = process.platform === 'linux';
+const chromeArgs = [
+  isLinux ? '--headless=new' : '--headless',
+  ...(isLinux ? [
+    '--no-sandbox',
+    '--disable-dev-shm-usage',
+    '--no-proxy-server',
+    '--disable-extensions',
+    '--password-store=basic',
+    '--use-mock-keychain',
+  ] : []),
+  '--disable-gpu', '--no-first-run', '--no-default-browser-check',
   `--remote-debugging-port=${cdpPort}`, `--user-data-dir=${userDir}`,
   '--window-size=1600,1000', baseUrl,
-], { detached: true });
+];
+// Linux 下继承 DBUS_SESSION_BUS_ADDRESS 或 socks proxy 会导致无头 Chrome 启动挂死或 CDP evaluate 超时。
+const chromeEnv = { ...process.env };
+if (isLinux) {
+  delete chromeEnv.DBUS_SESSION_BUS_ADDRESS;
+  delete chromeEnv.http_proxy;
+  delete chromeEnv.https_proxy;
+  delete chromeEnv.all_proxy;
+  delete chromeEnv.HTTP_PROXY;
+  delete chromeEnv.HTTPS_PROXY;
+  delete chromeEnv.ALL_PROXY;
+}
+const chrome = execFile(chromeBin, chromeArgs, { detached: true, env: chromeEnv });
 // headless Chrome 不吃 SIGTERM（2026-10-21 实测：退出钩子跑完仍留进程 + crashpad helper）。
 // 因此起独立进程组、整组 SIGKILL，再清临时 profile——与 desktop/scripts/attach-electron-drill.mjs
 // 的「按进程组回收，不依赖子进程自己退出」同一口径。

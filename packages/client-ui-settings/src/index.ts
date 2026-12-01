@@ -25,13 +25,24 @@ interface WebServerLike {
   register(route: {
     kind: 'exact' | 'prefix'
     path: string
-    handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+    auth?: 'required' | 'anonymous' | 'deny'
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => void | Promise<void>
   }): () => void
 }
 
 interface ConnectionLike {
   admit?(req: IncomingMessage): { readonly peer: unknown } | { readonly rejection: 401 | 403 | 503 }
   requestRejection?(req: IncomingMessage): number | undefined
+}
+
+/** 校验 WebServer 0.2.3 预准入的第三参数 Peer；未传 peer 返回 null 交由连接栅栏兜底。 */
+function admittedPeerRejection(peer: unknown): 401 | 403 | undefined | null {
+  if (peer === undefined) return null
+  if (typeof peer !== 'object' || peer === null) return 401
+  const record = peer as { principal?: { kind?: unknown }; signal?: { aborted?: unknown } }
+  if (record.signal?.aborted === true) return 401
+  if (record.principal?.kind !== 'owner') return 403
+  return undefined
 }
 
 function connectionRejection(connection: ConnectionLike, req: IncomingMessage): number | undefined {
@@ -100,14 +111,15 @@ function parseOverrideConfig(raw: unknown): ProxyConfig | undefined {
 }
 
 /**
- * Create the HTTP handler for `/dshtrading/api/proxy/*`, gated by the host connection fence.
+ * Create the HTTP handler for `/dshtrading/api/proxy/*`, gated by WebServer `peer` admission or connection fence.
  */
 export function createProxyRouteHandler(options: {
   connection: ConnectionLike
   getProxyService: () => NetworkProxyService | undefined
-}): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  return async (req: IncomingMessage, res: ServerResponse) => {
-    const rejection = connectionRejection(options.connection, req)
+}): (req: IncomingMessage, res: ServerResponse, peer?: unknown) => Promise<void> {
+  return async (req: IncomingMessage, res: ServerResponse, peer?: unknown) => {
+    const peerDecision = admittedPeerRejection(peer)
+    const rejection = peerDecision !== null ? peerDecision : connectionRejection(options.connection, req)
     if (rejection !== undefined) {
       res.writeHead(rejection)
       res.end(rejection === 401 ? 'unauthorized' : rejection === 503 ? 'authentication unavailable' : 'forbidden')
@@ -199,6 +211,7 @@ export function apply(ctx: Context): void {
     const route = {
       kind: 'prefix' as const,
       path: PROXY_API_MOUNT,
+      auth: 'required' as const,
       handler: createProxyRouteHandler({ connection, getProxyService }),
     }
     const registerEffect = (webCtx as unknown as { effect?: typeof ctxLike.effect }).effect ?? ctxLike.effect

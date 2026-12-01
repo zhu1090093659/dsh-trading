@@ -79,6 +79,42 @@ describe('机器人控制台 node 桥路由与鉴权', () => {
     expect(rPeer).toEqual({ status: 200, fetched: true })
   })
 
+  it('访客：WebServer 第三参数 peer 优先准入（connection.admit 抛错仍放行），非 owner 403，已中止 401', async () => {
+    // Given connection.admit 抛 Cordis 未 inject 错误的连接替身与真 fetch 桩
+    let fetched = 0
+    const handler = createRouteHandler(
+      TEST_CONFIG,
+      {
+        admit: () => {
+          throw new Error('cannot get property "connection.authentication" without inject')
+        },
+      },
+      (async () => {
+        fetched += 1
+        return new Response(JSON.stringify({ cards: [] }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }) as typeof globalThis.fetch,
+    )
+    const aborted = new AbortController()
+    aborted.abort()
+
+    const callWithPeer = async (peer: unknown) => {
+      const { res, state } = fakeRes()
+      await handler(fakeReq('GET', '/alpha/cards'), res, peer)
+      return state.status
+    }
+
+    // When 分别以活 owner peer、guest peer 与已中止 peer 调用
+    const ownerStatus = await callWithPeer({ id: 'p-1', principal: { kind: 'owner' }, signal: new AbortController().signal })
+    const guestStatus = await callWithPeer({ id: 'p-2', principal: { kind: 'guest' }, signal: new AbortController().signal })
+    const abortedStatus = await callWithPeer({ id: 'p-3', principal: { kind: 'owner' }, signal: aborted.signal })
+
+    // Then owner peer 正常请求上游，guest 403，已中止 401
+    expect(ownerStatus).toBe(200)
+    expect(fetched).toBe(1)
+    expect(guestStatus).toBe(403)
+    expect(abortedStatus).toBe(401)
+  })
+
   it('用户请求 status 时返回机器人列表与配置状态', async () => {
     // Given: 已配置两台机器人
     const handler = createRouteHandler(TEST_CONFIG)

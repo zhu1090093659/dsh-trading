@@ -7,8 +7,9 @@
  * 与行情指标（tradingIndicators，K 线副图/主图叠加）不同源、不同面，故独立成包。
  *
  * - 路由挂独立前缀（webserver 最长前缀匹配，与行情桥/updater 桥互不改 handler）；
- *   与官方 RPC 通道同款栅栏（connection.admit：Host/Origin fence +
- *   browser auth cookie，兼容旧 requestRejection）——浏览器半同源 fetch 默认携带 cookie。
+ *   主路径使用 WebServer `auth: 'required'` + 第三参数 `peer` 预准入（避免 Cordis 4.2 未
+ *   inject `connection.authentication` 时直调 `connection.admit` 抛错），未传 `peer` 时
+ *   兼容回退 `connection.admit` / `requestRejection`——浏览器半同源 fetch 默认携带 cookie。
  * - 凭据不内置：设置中心 dshtrading.credentials.finance（router getCredential）
  *   → 行配置 password → 环境变量 FINANCE_API_PASSWORD 兜底，逐请求惰性解析。
  * - 固定子路由白名单（非通用代理），查询参数服务端校验；对上游只做 GET。
@@ -60,12 +61,27 @@ export const Config: Schema<Config> = Schema.object({
 })
 
 interface WebServerLike {
-  register(route: { kind: 'exact' | 'prefix'; path: string; handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void> }): () => void
+  register(route: {
+    kind: 'exact' | 'prefix'
+    path: string
+    auth?: 'required' | 'anonymous' | 'deny'
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => void | Promise<void>
+  }): () => void
 }
 
 interface ConnectionLike {
   admit?(req: IncomingMessage): { readonly peer: unknown } | { readonly rejection: 401 | 403 | 503 }
   requestRejection?(req: IncomingMessage): number | undefined
+}
+
+/** 校验 WebServer 0.2.3 预准入的第三参数 Peer；未传 peer 返回 null 交由连接栅栏兜底。 */
+function admittedPeerRejection(peer: unknown): 401 | 403 | undefined | null {
+  if (peer === undefined) return null
+  if (typeof peer !== 'object' || peer === null) return 401
+  const record = peer as { principal?: { kind?: unknown }; signal?: { aborted?: unknown } }
+  if (record.signal?.aborted === true) return 401
+  if (record.principal?.kind !== 'owner') return 403
+  return undefined
 }
 
 function connectionRejection(connection: ConnectionLike, req: IncomingMessage): number | undefined {
@@ -113,11 +129,13 @@ export function createCredentialProviders(ctx: Context, config: Config): { usern
   }
 }
 
-/** 路由 handler（独立导出便于测试）：auth 栅栏 + 白名单子路由 + 错误映射。 */
+/** 路由 handler（独立导出便于测试）：WebServer peer 预准入优先 + auth 栅栏兜底 + 白名单子路由 + 错误映射。 */
 export function createRouteHandler(client: FinanceClient, config: Config, connection: ConnectionLike) {
-  return async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
-    // 同官方 RPC 通道栅栏（updater/行情桥同构）：未认证或能力缺失一律 401/403/503。
-    const rejection = connectionRejection(connection, req)
+  return async (req: IncomingMessage, res: ServerResponse, peer?: unknown): Promise<void> => {
+    // 0.2.3 WebServer `auth: 'required'` 已先走 webserver/authorize 并注入第三参数 peer；
+    // 旧调用未传 peer 时回退 connectionRejection，能力缺失一律 fail-closed 401/403/503。
+    const peerDecision = admittedPeerRejection(peer)
+    const rejection = peerDecision !== null ? peerDecision : connectionRejection(connection, req)
     if (rejection !== undefined) {
       res.writeHead(rejection)
       res.end(rejection === 401 ? 'unauthorized' : rejection === 503 ? 'authentication unavailable' : 'forbidden')
@@ -182,7 +200,7 @@ export function apply(ctx: Context, config: Config): void {
     const connection = webCtx.get('connection') as unknown as ConnectionLike | undefined
     if (webServer === undefined || connection === undefined) return
     const handler = createRouteHandler(client, config, connection)
-    ctx.effect(() => webServer.register({ kind: 'prefix', path: MOUNT, handler }), 'dsh-trading-client-ui-special-indicators: ' + MOUNT + ' route')
+    ctx.effect(() => webServer.register({ kind: 'prefix', path: MOUNT, auth: 'required', handler }), 'dsh-trading-client-ui-special-indicators: ' + MOUNT + ' route')
   })
 
   // agent 工具面：与上面的桥共用同一个 client（同一缓存、同一凭据链、同一白名单）。

@@ -64,7 +64,7 @@ function defaultDshRoot() {
   try {
     const exe = execSync('command -v dsh', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim()
     const real = realpathSync(exe)
-    const m = real.match(/^(.+)\/bin\//)
+    const m = real.match(/^(.+)\/(?:bin|lib)\//)
     if (m) return join(m[1], 'node_modules')
   } catch { /* 无 dsh 可执行文件时回落 */ }
   return '/opt/homebrew/lib/node_modules/@deepseek-ai/dsh/node_modules'

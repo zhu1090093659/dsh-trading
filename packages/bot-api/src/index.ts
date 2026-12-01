@@ -8,8 +8,11 @@
  * 声明依赖——web 宿主等服务就绪后注册路由；headless 宿主永不解析，子 fiber 挂起
  * （无副作用，不崩 profile），与 client-ui-settings 的「空 apply 双宿主安全」同效力。
  *
- * 安全：路由挂在 connection.requestRejection 认证栅栏之后（与 /api 同一 browser
- * auth cookie），未认证一律 401/403。数据面公共端点、无凭证、不缓存（铁律 #5）。
+ * 双宿主挂载：GUI 宿主给官方 webServer + connection 栅栏（webServer 对 `auth: 'required'`
+ * 路由先经 `webserver/authorize` 校验 Host/Origin 与 cookie 并将已准入的 Peer 作为第三参数
+ * 传入 handler，避免 Cordis 4.2 下未 inject `connection.authentication` 时直调
+ * `connection.admit` 抛错）；bot/headless 宿主（`@dshtrading/bot/http` 等不传 peer 的旧调用）
+ * 回退 `connectionRejection`（`connection.admit` / `requestRejection`），缺能力一律 fail-closed 401/403。
  */
 // cordis 的 Context 增强（ctx.inject / ctx.effect）由 @deepseek-ai/cordis-plugin-loader
 // 提供。本包只经结构面用宿主服务，从不直接 import 宿主实现——旧位置（client-ui-trading）
@@ -57,8 +60,13 @@ export * from './tool-gateway.ts'
 
 /** webServer / connection 的最小结构面（避免对本仓未安装的宿主包产生类型依赖）。 */
 interface WebServerLike {
-  /** 宿主 rc.1 语义：register 返回路由注销器（ctx.effect 挂接，插件停止时注销）。 */
-  register(route: { kind: 'exact' | 'prefix'; path: string; handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void> }): () => void
+  /** 宿主 rc.1+/0.2.3 语义：register 返回路由注销器（ctx.effect 挂接，插件停止时注销）。 */
+  register(route: {
+    kind: 'exact' | 'prefix'
+    path: string
+    auth?: 'required' | 'anonymous' | 'deny'
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => void | Promise<void>
+  }): () => void
 }
 
 interface ConnectionLike {
@@ -68,6 +76,16 @@ interface ConnectionLike {
   requestRejection?(req: IncomingMessage): number | undefined
   /** 铸造 in-process Peer（Peer 归读取该服务的 ctx 所有）；老宿主与 botFence 没有这个面。 */
   createPeer?(options: { principal: { kind: 'owner' } }): PeerLike
+}
+
+/** 校验 WebServer 0.2.3 预准入的第三参数 Peer；未传 peer 返回 null 交由连接栅栏兜底。 */
+function admittedPeerRejection(peer: unknown): 401 | 403 | undefined | null {
+  if (peer === undefined) return null
+  if (typeof peer !== 'object' || peer === null) return 401
+  const record = peer as { principal?: { kind?: unknown }; signal?: { aborted?: unknown } }
+  if (record.signal?.aborted === true) return 401
+  if (record.principal?.kind !== 'owner') return 403
+  return undefined
 }
 
 function connectionRejection(connection: ConnectionLike, req: IncomingMessage): number | undefined {
@@ -317,10 +335,12 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
     const route = {
       kind: 'prefix' as const,
       path: '/dshtrading/api',
-      handler: async (req: IncomingMessage, res: ServerResponse) => {
-        // 与官方 RPC 通道同款栅栏（0.2.3 connection.admit；兼容 botFence requestRejection）：
-        // Host/Origin fence + browser auth cookie，未认证或能力缺失一律 fail-closed 401/403/503。
-        const rejection = connectionRejection(connection, req)
+      auth: 'required' as const,
+      handler: async (req: IncomingMessage, res: ServerResponse, peer?: unknown) => {
+        // 0.2.3 WebServer `auth: 'required'` 已先走 webserver/authorize 并注入第三参数 peer；
+        // botHttp/botFence 与旧调用未传 peer 时回退 connectionRejection，能力缺失一律 fail-closed 401/403/503。
+        const peerDecision = admittedPeerRejection(peer)
+        const rejection = peerDecision !== null ? peerDecision : connectionRejection(connection, req)
         if (rejection !== undefined) {
           res.writeHead(rejection)
           res.end(rejection === 401 ? 'unauthorized' : rejection === 503 ? 'authentication unavailable' : 'forbidden')

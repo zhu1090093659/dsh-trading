@@ -22,9 +22,10 @@ Status: implemented
    - 桌面宿主隔离 lockfile：`desktop/runtime/host/package.json` 钉 `@deepseek-ai/dsh@0.2.3-alpha.3`，其 `pnpm-workspace.yaml` 同步全部 377 个 `@deepseek-ai/*` 成员至 `minimumReleaseAgeExclude`（`desktop/scripts/build-runtime.mjs` 的 `REGISTRY_DEPENDENCIES` 同步升至 `0.2.3-alpha.3`）。
    - 桌面 mygo 载荷平台裁剪（`desktop/scripts/prune-mygo-payload.mjs` 与 `verify-prune-mygo-payload.mjs`）：`0.2.3-alpha.3` 引入了只限 OS、不限 CPU 的 `@deepseek-ai/dsh-cua-macos`（`os: ["darwin"]`）与 `@deepseek-ai/dsh-cua-windows`（`os: ["win32", "linux"]`）；`PLATFORM_PACKAGES` 由单一字符串拓展为「单标签或标签数组」，补充上述两项映射（分别对应 `['darwin-arm64', 'darwin-x64']` 与 `['win32-arm64', 'win32-x64']`）并在 `plan()` 中按 `servesTag` 与 `keepSet` 双向校验。
 
-2. **认证栅栏迁移（`dsh-client-connection`）**：
-   - `requestRejection(req)` 在 `0.2.3-alpha.3` 中移除，改为 `connection.admit(req): { peer } | { rejection: 401 | 403 | 503 }`。
-   - `packages/bot-api/src/index.ts`、`packages/client-ui-updater/src/index.ts`（抽出并导出 `createUpdaterRouteHandler`）、`packages/client-ui-bot-gui/src/index.ts`、`packages/client-ui-settings/src/index.ts` 与 `packages/client-ui-special-indicators/src/index.ts` 统一优先调用 `admit(req)`，缺失或异常时 fail-closed 返回 `401`（同时保留对 `requestRejection` 的向后兼容回退）；五处均补齐零 mock BDD 单测。
+2. **认证栅栏迁移（`dsh-host-webserver` + `dsh-client-connection`）**：
+   - `dsh-host-webserver@0.2.3-alpha.3` 对 `webServer.register(...)` 路由默认按 `auth: 'required'` 在入栈前执行 `webserver/authorize`（完成 Host/Origin 校验、`ConnectionAuthentication` 与存活 Peer 检验），并将已准入的 `PeerScope` 作为第三参数传给 `handler(req, res, peer)`。
+   - `@deepseek-ai/dsh-client-connection@0.2.3-alpha.3` 中 `HostConnectionService.admit(req)` 内部读取 `this.authentication`（独立 Cordis 服务 `connection.authentication`）；在 Cordis 4.2 traceable proxy 语义下，仅 `inject: ['webServer', 'connection']` 的插件若在请求处理中直接调用 `connection.admit(req)`，会触发 `cannot get property "connection.authentication" without inject`，被 `dsh-host-webserver` `dispatch().catch()` 捕获并返回空体 `HTTP 400`。
+   - `packages/bot-api/src/index.ts`、`packages/client-ui-updater/src/index.ts`（抽出并导出 `createUpdaterRouteHandler`）、`packages/client-ui-bot-gui/src/index.ts`、`packages/client-ui-settings/src/index.ts` 与 `packages/client-ui-special-indicators/src/index.ts` 在注册 `webServer` 路由时显式声明 `auth: 'required'`，并在 handler 入口优先校验第三参数 `peer`（存活 + `principal.kind === 'owner'` 放行，guest 返回 `403`，aborted 返回 `401`）；仅当第三参数未传入（如 `botHttp`/`botFence` 或未走 `webServer` 预认证的测试/兼容路径）时才回退 `connection.admit(req)` / `requestRejection(req)`，能力缺失时 fail-closed 返回 `401`；五处均补齐零 mock BDD 单测。
 
 3. **可组合工具根注册表与安全注册改造（`dsh-tools` & `dsh-ptc-runtime`）**：
    - `@deepseek-ai/dsh-tools@0.2.3-alpha.3` 移除 `schemas()`、`definitions()`、`setExecutor()`、`resolve()`、`executable()`；查询根注册表未挂载 `setRoot()` 时 `get()` / `getAll()` 抛 `TOOL_REGISTRY_UNAVAILABLE`；`ToolExecutionPipeline(ctx, source)` 必填第二参数 `ToolExecutionSource`。
@@ -40,7 +41,8 @@ Status: implemented
    - `packages/client-ui-bot-gui/src/client/{LazyBotGuiView.tsx,blocks.tsx,BotGuiView.tsx}` 将全局消失的 `JSX.Element` 显式改为 `React.JSX.Element`。
    - 按 `0.2.3-alpha.2` 的 `client-packages-dynamic-plugins` 契约，在 `tsdown.client.preset.mjs` 与独立配置 `packages/client-ui-{trading,bot-gui,special-indicators}/tsdown.client.config.mjs` 的 external 白名单补齐 `@deepseek-ai/dsh-client-ui-{slots,primitives,dockkit}/client`；`packages/client-ui-settings/src/client/index.ts` 将运行时值导入切换为 `@deepseek-ai/dsh-client-ui-slots/client`，避免 Node 测试踩空 host 入口。
    - `.agents/skills/content-insight/SKILL.md`（经 `pnpm sync:skills` 同步至 `packages/base/assets/skills/content-insight.md` 与 `packages/base/assets/skills/content-insight/SKILL.md`）与 `packages/base/cordis.patch.yml` 注释中的旧 `office-docx` / `office-pptx` 描述收敛为官方单技能名 `office`；确认仓库未引用已更名的 `dsh-tool-office` 或 `office_*` 工具名。
-   - `scripts/refresh-profile.sh`（及单测 `scripts/refresh-profile.test.mjs`）：`DEFAULT_HOST_ROOT` 改由 `command -v dsh` 配合 `realpath` 动态解析，消除 Node 次版本路径硬编码。
+   - `scripts/sync-profile-overrides.mjs` 与 `scripts/refresh-profile.sh`（及各自单测）：匹配 `dsh` 可执行文件 realpath 时兼容 `/(?:bin|lib)/`（适配 `@deepseek-ai/dsh@0.2.3-alpha.3` 入口落在 `lib/bin.js` 的布局），消除宿主包目录与 Node 次版本路径硬编码。
+   - `scripts/ui-functional-check.mjs`：Linux 无头 Chrome 传 `--headless=new --no-sandbox --disable-dev-shm-usage --no-proxy-server --disable-extensions --password-store=basic --use-mock-keychain` 并清理子进程环境的 `DBUS_SESSION_BUS_ADDRESS` 与代理变量，避免 Chrome 156 D-Bus/代理阻塞。
 
 ## 官方变更记录（取证方式）
 

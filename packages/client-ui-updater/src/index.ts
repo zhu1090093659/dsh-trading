@@ -4,8 +4,10 @@
  * - 检测面：GET /state（快照）、GET /check?force=1（GitHub /releases/latest +
  *   release notes）、POST /apply（增量更新管线，立即返回运行中快照，UI 轮询）。
  * - 路由挂独立前缀 /dshtrading/api/updater（webserver 最长前缀匹配，天然盖过
- *   行情桥的 /dshtrading/api，互不改对方的 handler）；与官方 RPC 通道同款栅栏
- *   （connection.admit：Host/Origin fence + browser auth cookie，兼容旧 requestRejection）。
+ *   行情桥的 /dshtrading/api，互不改对方的 handler）；主路径使用 WebServer
+ *   `auth: 'required'` + 第三参数 `peer` 预准入（避开 Cordis 4.2 未 inject
+ *   `connection.authentication` 时直调 `connection.admit` 抛错），未传 `peer`
+ *   时兼容回退 `connection.admit` / `requestRejection`。
  * - headless 宿主无 webServer/connection：ctx.inject 子插件挂起，服务定时器
  *   照常（supported=false 时 auto-check 自关闭），profile 零副作用。
  *
@@ -25,12 +27,27 @@ export const inject: readonly string[] = []
 export const UPDATE_REPO = 'zhu1090093659/dsh-trading'
 
 interface WebServerLike {
-  register(route: { kind: 'exact' | 'prefix'; path: string; handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void> }): () => void
+  register(route: {
+    kind: 'exact' | 'prefix'
+    path: string
+    auth?: 'required' | 'anonymous' | 'deny'
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => void | Promise<void>
+  }): () => void
 }
 
 interface ConnectionLike {
   admit?(req: IncomingMessage): { readonly peer: unknown } | { readonly rejection: 401 | 403 | 503 }
   requestRejection?(req: IncomingMessage): number | undefined
+}
+
+/** 校验 WebServer 0.2.3 预准入的第三参数 Peer；未传 peer 返回 null 交由连接栅栏兜底。 */
+function admittedPeerRejection(peer: unknown): 401 | 403 | undefined | null {
+  if (peer === undefined) return null
+  if (typeof peer !== 'object' || peer === null) return 401
+  const record = peer as { principal?: { kind?: unknown }; signal?: { aborted?: unknown } }
+  if (record.signal?.aborted === true) return 401
+  if (record.principal?.kind !== 'owner') return 403
+  return undefined
 }
 
 function connectionRejection(connection: ConnectionLike, req: IncomingMessage): number | undefined {
@@ -59,15 +76,17 @@ function repoSlug(): string {
 }
 
 /**
- * Create the HTTP handler for `/dshtrading/api/updater/*`, gated by the host connection fence.
+ * Create the HTTP handler for `/dshtrading/api/updater/*`, gated by WebServer `peer` admission or connection fence.
  */
 export function createUpdaterRouteHandler(
   service: UpdaterService,
   connection: ConnectionLike,
-): (req: IncomingMessage, res: ServerResponse) => Promise<void> {
-  return async (req: IncomingMessage, res: ServerResponse) => {
-    // 同官方 RPC 通道栅栏（行情桥同构）：未认证或能力缺失一律 401/403/503。
-    const rejection = connectionRejection(connection, req)
+): (req: IncomingMessage, res: ServerResponse, peer?: unknown) => Promise<void> {
+  return async (req: IncomingMessage, res: ServerResponse, peer?: unknown) => {
+    // 0.2.3 WebServer `auth: 'required'` 已先走 webserver/authorize 并注入第三参数 peer；
+    // 旧调用未传 peer 时回退 connectionRejection，能力缺失一律 fail-closed 401/403/503。
+    const peerDecision = admittedPeerRejection(peer)
+    const rejection = peerDecision !== null ? peerDecision : connectionRejection(connection, req)
     if (rejection !== undefined) {
       res.writeHead(rejection)
       res.end(rejection === 401 ? 'unauthorized' : rejection === 503 ? 'authentication unavailable' : 'forbidden')
@@ -136,6 +155,7 @@ export function apply(ctx: Context): void {
     const route = {
       kind: 'prefix' as const,
       path: '/dshtrading/api/updater',
+      auth: 'required' as const,
       handler: createUpdaterRouteHandler(service, connection),
     }
     ctx.effect(() => webServer.register(route), 'dsh-trading-client-ui-updater: /dshtrading/api/updater route')

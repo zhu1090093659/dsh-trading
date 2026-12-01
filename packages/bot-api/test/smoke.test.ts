@@ -10,7 +10,8 @@ import { apply } from '../src/index.ts'
 interface Route {
   kind: string
   path: string
-  handler: (req: Partial<IncomingMessage>, res: Partial<ServerResponse>) => Promise<void>
+  auth?: string
+  handler: (req: Partial<IncomingMessage>, res: Partial<ServerResponse>, peer?: unknown) => Promise<void>
 }
 
 function makeCtx(options: {
@@ -69,6 +70,7 @@ describe('@dshtrading/client-ui-trading node half', () => {
     expect(registered).toHaveLength(1)
     expect(registered[0]?.kind).toBe('prefix')
     expect(registered[0]?.path).toBe('/dshtrading/api')
+    expect(registered[0]?.auth).toBe('required')
   })
 
   it('/markets 返回已安装市场 JSON（no-store）', async () => {
@@ -147,5 +149,40 @@ describe('@dshtrading/client-ui-trading node half', () => {
       expect(head).toBe(c.status)
       if (c.expectedBody !== undefined) expect(body).toBe(c.expectedBody)
     }
+  })
+
+  it('访客：WebServer 第三参数 peer 优先准入（即使 connection.admit 抛错），非 owner 403，已中止 peer 401', async () => {
+    // Given connection.admit 模拟 Cordis 4.2 缺 connection.authentication inject 抛错的上下文
+    const { ctx, registered } = makeCtx({
+      admit: () => {
+        throw new Error('cannot get property "connection.authentication" without inject')
+      },
+    })
+    apply(ctx)
+    const route = registered[0] as Route
+    const aborted = new AbortController()
+    aborted.abort()
+
+    const callWithPeer = async (peer: unknown) => {
+      let head: number | undefined
+      let body = ''
+      const res = {
+        writeHead: (status: number) => { head = status },
+        end: (text?: string) => { body = text ?? '' },
+      }
+      await route.handler({ url: '/dshtrading/api/markets', method: 'GET' } as IncomingMessage, res as unknown as ServerResponse, peer)
+      return { head, body }
+    }
+
+    // When 分别传入活 owner peer、非 owner peer 与已中止 peer
+    const liveOwner = await callWithPeer({ id: 'p-1', principal: { kind: 'owner' }, signal: new AbortController().signal })
+    const guestPeer = await callWithPeer({ id: 'p-2', principal: { kind: 'guest' }, signal: new AbortController().signal })
+    const abortedPeer = await callWithPeer({ id: 'p-3', principal: { kind: 'owner' }, signal: aborted.signal })
+
+    // Then owner peer 直接放行（不触及 connection.admit），非 owner 返回 403，已中止返回 401
+    expect(liveOwner.head).toBe(200)
+    expect(JSON.parse(liveOwner.body)).toEqual({ markets: [{ id: 'crypto' }] })
+    expect(guestPeer).toEqual({ head: 403, body: 'forbidden' })
+    expect(abortedPeer).toEqual({ head: 401, body: 'unauthorized' })
   })
 })

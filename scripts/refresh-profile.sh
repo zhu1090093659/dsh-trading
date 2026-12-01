@@ -118,7 +118,7 @@ if [ -z "$HOST_ROOT_FLAG" ] && [ -z "${DSH_TRADING_HOST_ROOT:-}" ]; then
     const fs = require("node:fs"), path = require("node:path");
     try {
       const real = fs.realpathSync(process.argv[1]);
-      const m = real.match(/^(.+)\/bin\//);
+      const m = real.match(/^(.+)\/(?:bin|lib)\//);
       if (m) {
         const candidate = path.join(m[1], "node_modules", "@deepseek-ai");
         if (fs.existsSync(candidate)) process.stdout.write(candidate);

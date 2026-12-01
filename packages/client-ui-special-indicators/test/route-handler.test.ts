@@ -104,6 +104,44 @@ describe('特殊指标桥路由栅栏', () => {
     expect(state.status).toBe(200)
   })
 
+  it('访客：WebServer 第三参数 peer 优先准入（connection.admit 抛错仍放行），非 owner 403，已中止 401', async () => {
+    // Given connection.admit 抛 Cordis 未 inject 错误的连接替身与真 FinanceClient
+    const calls: string[] = []
+    const client = new FinanceClient({
+      baseUrl: BASE_CONFIG.baseUrl,
+      username: () => 'api',
+      password: () => 'secret',
+      fetchImpl: (async (input: string | URL | Request) => {
+        calls.push(String(input))
+        return new Response(JSON.stringify({ ready: true }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }) as typeof globalThis.fetch,
+    })
+    const handler = createRouteHandler(client, BASE_CONFIG, {
+      admit: () => {
+        throw new Error('cannot get property "connection.authentication" without inject')
+      },
+    })
+    const aborted = new AbortController()
+    aborted.abort()
+
+    const callWithPeer = async (pathSub: string, peer: unknown) => {
+      const { res, state } = fakeRes()
+      await handler(fakeReq('GET', pathSub), res, peer)
+      return state.status
+    }
+
+    // When 分别以活 owner peer、guest peer 与已中止 peer 调用
+    const ownerStatus = await callWithPeer('/basis/snapshot', { id: 'p-1', principal: { kind: 'owner' }, signal: new AbortController().signal })
+    const guestStatus = await callWithPeer('/basis/snapshot', { id: 'p-2', principal: { kind: 'guest' }, signal: new AbortController().signal })
+    const abortedStatus = await callWithPeer('/basis/snapshot', { id: 'p-3', principal: { kind: 'owner' }, signal: aborted.signal })
+
+    // Then owner peer 正常请求上游，guest 403 且零触网，已中止 401
+    expect(ownerStatus).toBe(200)
+    expect(calls.length).toBe(1)
+    expect(guestStatus).toBe(403)
+    expect(abortedStatus).toBe(401)
+  })
+
   it('用户访问白名单外路径得到 404 业务码', async () => {
     // Given: 已通过栅栏
     const { handler } = makeHandler({ rejection: undefined })

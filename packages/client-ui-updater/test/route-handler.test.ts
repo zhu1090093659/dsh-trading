@@ -65,4 +65,34 @@ describe('/dshtrading/api/updater 认证栅栏与路由', () => {
     expect(JSON.parse(allowedRes.read().body).environment.familyVersion).toBe('0.9.1')
     service.dispose()
   })
+
+  it('访客：WebServer 第三参数 peer 优先准入（connection.admit 抛错仍放行），非 owner 403，已中止 401', async () => {
+    // Given connection.admit 抛 Cordis 未 inject 错误的连接替身与真 UpdaterService
+    const service = makeService()
+    const handler = createUpdaterRouteHandler(service, {
+      admit: () => {
+        throw new Error('cannot get property "connection.authentication" without inject')
+      },
+    })
+    const aborted = new AbortController()
+    aborted.abort()
+
+    const callWithPeer = async (peer: unknown) => {
+      const r = fakeRes()
+      await handler({ method: 'GET', url: '/dshtrading/api/updater/state', headers: {} } as IncomingMessage, r.res, peer)
+      return r.read()
+    }
+
+    // When 分别以活 owner peer、guest peer 与已中止 peer 调用
+    const okOut = await callWithPeer({ id: 'p-1', principal: { kind: 'owner' }, signal: new AbortController().signal })
+    const guestOut = await callWithPeer({ id: 'p-2', principal: { kind: 'guest' }, signal: new AbortController().signal })
+    const abortedOut = await callWithPeer({ id: 'p-3', principal: { kind: 'owner' }, signal: aborted.signal })
+
+    // Then owner peer 放行返回 200，非 owner 403，已中止 401
+    expect(okOut.status).toBe(200)
+    expect(JSON.parse(okOut.body).environment.familyVersion).toBe('0.9.1')
+    expect(guestOut).toEqual({ status: 403, body: 'forbidden' })
+    expect(abortedOut).toEqual({ status: 401, body: 'unauthorized' })
+    service.dispose()
+  })
 })

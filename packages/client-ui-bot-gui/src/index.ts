@@ -6,7 +6,7 @@
  * - 插件 config 为机器人列表 [{name, baseUrl, deviceId, secret}]。
  * - node 半按名称路由代理：/dshtrading/api/bot-gui/:bot/cards 以及 /dshtrading/api/bot-gui/:bot/commands。
  * - 路由挂在独立前缀 /dshtrading/api/bot-gui。
- * - 鉴权栅栏与官方 RPC 通道同款（connection.admit，兼容旧 requestRejection）。
+ * - 鉴权主路径走 WebServer `auth: 'required'` + 第三参数 `peer` 预准入（避免 Cordis 4.2 未 inject `connection.authentication` 时直调 `connection.admit` 抛错），未传 `peer` 时兼容回退 `connection.admit` / `requestRejection`。
  * - 向上游 edge 发送请求时带上 Authorization: Bearer <deviceId>.<secret>。
  * - 命令面转发 POST /v1/commands 时带上 x-dsht-caps 全 12 动作（ALL_ACTION_CAPS）。
  * - 浏览器半（exports["./client"]）注册中栏「机器人」tab。
@@ -46,13 +46,24 @@ interface WebServerLike {
   register(route: {
     kind: 'exact' | 'prefix'
     path: string
-    handler: (req: IncomingMessage, res: ServerResponse) => void | Promise<void>
+    auth?: 'required' | 'anonymous' | 'deny'
+    handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => void | Promise<void>
   }): () => void
 }
 
 interface ConnectionLike {
   admit?(req: IncomingMessage): { readonly peer: unknown } | { readonly rejection: 401 | 403 | 503 }
   requestRejection?(req: IncomingMessage): number | undefined
+}
+
+/** 校验 WebServer 0.2.3 预准入的第三参数 Peer；未传 peer 返回 null 交由连接栅栏兜底。 */
+function admittedPeerRejection(peer: unknown): 401 | 403 | undefined | null {
+  if (peer === undefined) return null
+  if (typeof peer !== 'object' || peer === null) return 401
+  const record = peer as { principal?: { kind?: unknown }; signal?: { aborted?: unknown } }
+  if (record.signal?.aborted === true) return 401
+  if (record.principal?.kind !== 'owner') return 403
+  return undefined
 }
 
 function connectionRejection(connection: ConnectionLike, req: IncomingMessage): number | undefined {
@@ -123,9 +134,15 @@ export function createRouteHandler(
     if (bot.name) botsMap.set(bot.name, bot)
   }
 
-  return async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
-    // 1. 安全栅栏：browser auth cookie + origin / host fence
-    if (connection !== undefined) {
+  return async function handle(req: IncomingMessage, res: ServerResponse, peer?: unknown): Promise<void> {
+    // 1. 安全栅栏：优先采信 WebServer 0.2.3 `auth: 'required'` 第三参数 peer，未传时回退 connectionRejection
+    const peerDecision = admittedPeerRejection(peer)
+    if (peerDecision !== null) {
+      if (peerDecision !== undefined) {
+        sendJson(res, peerDecision, { code: peerDecision === 403 ? 'FORBIDDEN' : 'UNAUTHORIZED', message: 'Host connection rejection' })
+        return
+      }
+    } else if (connection !== undefined) {
       const rejection = connectionRejection(connection, req)
       if (rejection !== undefined) {
         sendJson(res, rejection, { code: 'UNAUTHORIZED', message: 'Host connection rejection' })
@@ -254,7 +271,7 @@ export function apply(ctx: Context, config: Config): void {
     if (webServer === undefined) return
     const handler = createRouteHandler(config, connection)
     ctx.effect(
-      () => webServer.register({ kind: 'prefix', path: MOUNT, handler }),
+      () => webServer.register({ kind: 'prefix', path: MOUNT, auth: 'required', handler }),
       'dsh-trading-client-ui-bot-gui: ' + MOUNT + ' route',
     )
   })

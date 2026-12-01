@@ -6,7 +6,7 @@
  * preflight 报死路径并中止刷新。脚本必须删掉这种"本仓域名但仓库已无此包"的行，
  * 同时不影响 @deepseek-ai/* 行与仍在的 @dshtrading/* 行。
  */
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { spawnSync } from 'node:child_process'
@@ -71,5 +71,35 @@ describe('sync-profile-overrides', () => {
     expect(result.status).toBe(0)
     expect(readFileSync(file, 'utf8')).toContain('@dshtrading/base')
     expect(result.stdout).not.toMatch(/removed stale repo package row/)
+  })
+
+  it('管理员：dsh 真实路径落在 lib/bin.js（0.2.3 布局）时自动解析出宿主 node_modules', () => {
+    // Given: PATH 上的 dsh 指向 <pkg>/lib/bin.js 且不存在 --dsh 传参
+    const root = mkdtempSync(join(tmpdir(), 'sync-dsh-layout-'))
+    dirs.push(root)
+    const pathBin = join(root, 'bin')
+    const pkgDir = join(root, 'global', '@deepseek-ai', 'dsh')
+    const pkgLib = join(pkgDir, 'lib')
+    const sdkTools = join(pkgDir, 'node_modules', '@deepseek-ai', 'dsh-tools')
+    mkdirSync(pathBin, { recursive: true })
+    mkdirSync(pkgLib, { recursive: true })
+    mkdirSync(sdkTools, { recursive: true })
+    writeFileSync(join(pkgLib, 'bin.js'), '#!/usr/bin/env node' + NL)
+    chmodSync(join(pkgLib, 'bin.js'), 0o755)
+    symlinkSync(join(pkgLib, 'bin.js'), join(pathBin, 'dsh'))
+    const expectedTools = join(realpathSync(pkgDir), 'node_modules', '@deepseek-ai', 'dsh-tools')
+
+    const { home, file } = fixtureHome([
+      "  '@deepseek-ai/dsh-tools': 'file:/nonexistent/old/dsh-tools'",
+    ])
+    // When: 不传 --dsh 运行 sync-profile-overrides
+    const result = spawnSync(process.execPath, ['scripts/sync-profile-overrides.mjs', '--profile', 'fixture', '--dsh-home', home], {
+      cwd: ROOT,
+      encoding: 'utf8',
+      env: { ...process.env, PATH: `${pathBin}:${process.env.PATH ?? ''}` },
+    })
+    // Then: dsh-tools override 被修复到 <pkg>/node_modules/@deepseek-ai/dsh-tools
+    expect(result.status).toBe(0)
+    expect(readFileSync(file, 'utf8')).toContain(`'@deepseek-ai/dsh-tools': 'file:${expectedTools}'`)
   })
 })

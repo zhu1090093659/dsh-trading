@@ -149,6 +149,37 @@ describe('/dshtrading/api/proxy 宿主路由', () => {
     }
   })
 
+  it('用户：WebServer 第三参数 peer 优先准入（connection.admit 抛错仍放行），非 owner 403，已中止 401', async () => {
+    // Given connection.admit 抛 Cordis 未 inject 错误的连接替身与缺服务路由
+    const handler = createProxyRouteHandler({
+      connection: {
+        admit: () => {
+          throw new Error('cannot get property "connection.authentication" without inject')
+        },
+      },
+      getProxyService: () => undefined,
+    })
+    const aborted = new AbortController()
+    aborted.abort()
+
+    const callWithPeer = async (peer: unknown) => {
+      const r = makeFakeRes()
+      await handler(makeFakeReq('GET', '/dshtrading/api/proxy/status'), r.res, peer)
+      return r.done
+    }
+
+    // When 分别传入活 owner peer、guest peer 与已中止 peer
+    const ownerRes = await callWithPeer({ id: 'p-1', principal: { kind: 'owner' }, signal: new AbortController().signal })
+    const guestRes = await callWithPeer({ id: 'p-2', principal: { kind: 'guest' }, signal: new AbortController().signal })
+    const abortedRes = await callWithPeer({ id: 'p-3', principal: { kind: 'owner' }, signal: aborted.signal })
+
+    // Then owner peer 越过栅栏进入路由（无服务返回 503 PROXY_UNAVAILABLE），guest 403，已中止 401
+    expect(ownerRes.status).toBe(503)
+    expect(JSON.parse(ownerRes.body)).toMatchObject({ ok: false, code: 'PROXY_UNAVAILABLE' })
+    expect(guestRes.status).toBe(403)
+    expect(abortedRes.status).toBe(401)
+  })
+
   it('用户：GET /status 与 ?refresh=1 返回脱敏代理状态，POST /test 探测白名单目标并拦非法 target', async () => {
     // Given: 挂载了真实 NetworkProxyService（注入可控系统探测与 fetch）的路由处理器
     let probeCalls = 0
