@@ -1,5 +1,12 @@
 # @dshtrading/connector-tencent
 
+## 0.10.3
+
+### Patch Changes
+
+- @dshtrading/api@0.10.3
+- @dshtrading/authority@0.10.3
+
 ## 0.10.2
 
 ### Patch Changes

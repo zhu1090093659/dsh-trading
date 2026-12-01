@@ -1,5 +1,20 @@
 # @dshtrading/gui
 
+## 0.10.3
+
+### Patch Changes
+
+- Updated dependencies
+  - @dshtrading/client-ui-updater@0.10.3
+  - @dshtrading/client-ui-trading@0.10.3
+  - @dshtrading/client-ui-indicators@0.10.3
+  - @dshtrading/client-ui-knowledge@0.10.3
+  - @dshtrading/client-ui-masters-quotes@0.10.3
+  - @dshtrading/client-ui-settings@0.10.3
+  - @dshtrading/client-ui-strategies@0.10.3
+  - @dshtrading/dsh-i18n@0.10.3
+  - @dshtrading/indicator-supertrend@0.10.3
+
 ## 0.10.2
 
 ### Patch Changes
