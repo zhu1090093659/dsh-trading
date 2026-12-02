@@ -11,13 +11,14 @@ import { useState, useSyncExternalStore } from 'react'
 import type { ComponentType } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { readJson, writeJson } from './store.ts'
-import { stageViews } from './stage-views.ts'
+import { MULTI_QUOTE_STAGE_VIEW_ID, RESERVED_STAGE_VIEW_ID, stageViews } from './stage-views.ts'
 import { QuoteStage } from './QuoteStage.tsx'
+import { MultiQuoteStage } from './MultiQuoteStage.tsx'
 import type { MarketLocaleKey } from './contract.ts'
 import type { ChartState } from './chart-state.ts'
-import type { Observable, SelectionState } from './store.ts'
+import type { Observable, SelectionState, WatchlistGroupsState, Watchlists } from './store.ts'
 import type { IndicatorMarketScope } from '@dshtrading/indicators'
-import type { MarketId } from './types.ts'
+import type { Instrument, MarketId } from './types.ts'
 import type { GuiApprovalContextProps } from './gui-approval.ts'
 import css from './stage.module.css'
 
@@ -70,8 +71,17 @@ export type MiddleStageProps =
   & InjectFace<MiddleStageInjected>
   /** GUI 实盘审批的会话读面（QuotePane 从官方 client context 解出后透传）。 */
   & GuiApprovalContextProps
+  & {
+    useWatchlists?: (<TSelected>(selector: (state: Watchlists) => TSelected) => TSelected) | undefined
+    useWatchlistGroups?: (<TSelected>(selector: (state: WatchlistGroupsState) => TSelected) => TSelected) | undefined
+    selectInstrument?: ((instrument: Instrument) => void) | undefined
+  }
 
-export function MiddleStage({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId }: MiddleStageProps) {
+export function MiddleStage({
+  t, useSelection, useChart, useWatchlists, useWatchlistGroups, selectInstrument,
+  toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible,
+  setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId,
+}: MiddleStageProps) {
   // 名册响应式：registry 版本号驱动 tab 条重渲染；当前视图是普通 state
   // （readStageView 净化 localStorage 脏值）。
   useSyncExternalStore(stageViews.subscribe, stageViews.getVersion)
@@ -80,6 +90,11 @@ export function MiddleStage({ t, useSelection, useChart, toggleIndicator, setInd
   const switchView = (next: string): void => {
     setView(next)
     writeStageView(next)
+  }
+
+  const openSingleQuote = (instrument: Instrument): void => {
+    selectInstrument?.(instrument)
+    switchView(RESERVED_STAGE_VIEW_ID)
   }
 
   return (
@@ -101,10 +116,18 @@ export function MiddleStage({ t, useSelection, useChart, toggleIndicator, setInd
       </div>
       {/* 视图互斥挂载：切走即卸载（图表重建成本 < 双图常驻的内存/重绘成本）。
           prop 面沿用 QuotePane→QuoteStage 的 inject 传递约定（cast 收敛在边界）。
-          quote 视图 = shell 内建（QuoteStage 直引——需要中栏全部指标动作面）；
-          插件视图走 definition.render(props)。 */}
-      {view === 'quote' ? (
+          quote 与 multi-quote 视图 = shell 内建（MiddleStage 直引——需要中栏全局
+          selection/watchlists/指标动作面）；插件视图走 definition.render(props)。 */}
+      {view === RESERVED_STAGE_VIEW_ID ? (
         <QuoteStage {...({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId } as never)} />
+      ) : view === MULTI_QUOTE_STAGE_VIEW_ID ? (
+        <MultiQuoteStage
+          t={t}
+          useSelection={useSelection}
+          useWatchlists={useWatchlists}
+          useWatchlistGroups={useWatchlistGroups}
+          onOpenSingleQuote={openSingleQuote}
+        />
       ) : (
         (() => {
           const definition = stageViews.get(view)

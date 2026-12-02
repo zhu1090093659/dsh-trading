@@ -19,17 +19,20 @@ import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/c
 import { currentSessionId } from './current-session.ts'
 import { MiddleStage } from './MiddleStage.tsx'
 import type { MiddleStageProps } from './MiddleStage.tsx'
-import type { Observable, SelectionState } from './store.ts'
+import type { Observable, SelectionState, WatchlistGroupsState, Watchlists } from './store.ts'
 import type { ChartState } from './chart-state.ts'
 import type { IndicatorMarketScope } from '@dshtrading/indicators'
-import type { MarketId } from './types.ts'
+import type { Instrument, MarketId } from './types.ts'
 import css from './quote-pane.module.css'
 
 export interface QuotePaneInjected {
   hooks: {
     selection: Observable<SelectionState>
     chart: Observable<ChartState>
+    watchlists: Observable<Watchlists>
+    watchlistGroups: Observable<WatchlistGroupsState>
   }
+  selectInstrument: (instrument: Instrument) => void
   toggleIndicator: (id: string) => void
   setIndicatorParams: (id: string, params: Record<string, number>, scopeKey?: string) => void
   /** 删除某标的的参数覆盖（回退全局 params；缺省由调用方忽略）。 */
@@ -69,7 +72,11 @@ function sessionListHookOf(props: QuotePaneProps): SessionListHook {
 }
 
 export function QuotePane(props: QuotePaneProps) {
-  const { t, useSelection, useChart, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator } = props
+  const {
+    t, useSelection, useChart, useWatchlists, useWatchlistGroups, selectInstrument,
+    toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible,
+    setIndicatorScope, removeIndicator, deleteIndicator,
+  } = props
   const [rect, setRect] = useState<Rect | null>(null)
   // 官方标准位（结构读取，见 sessionListHookOf）。
   const useSessions = sessionListHookOf(props)
@@ -176,7 +183,11 @@ export function QuotePane(props: QuotePaneProps) {
     >
       {/* MiddleStage 的 slot 运行时面（viewRequest 等）在面板场景不需要，
           只取 t/两个 store hook 与指标动作。 */}
-      <MiddleStage {...({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId } as MiddleStageProps)} />
+      <MiddleStage {...({
+        t, useSelection, useChart, useWatchlists, useWatchlistGroups, selectInstrument,
+        toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible,
+        setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId,
+      } as MiddleStageProps)} />
     </div>
   )
 }

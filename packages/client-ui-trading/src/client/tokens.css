@@ -42,6 +42,7 @@
   --dsw-futu-accent-subtle: rgba(37, 99, 235, 0.08);
   --dsw-futu-accent-border: rgba(37, 99, 235, 0.25);
   --dsw-futu-accent-text: #2563eb;
+  --dsw-futu-vwap: #d97706;
 
   /* 胶囊与圆角规范 */
   --dsw-futu-radius-xs: 3px;
@@ -85,6 +86,7 @@ body[data-ds-dark-theme],
   --dsw-futu-accent-subtle: rgba(96, 165, 250, 0.15);
   --dsw-futu-accent-border: rgba(96, 165, 250, 0.35);
   --dsw-futu-accent-text: #93c5fd;
+  --dsw-futu-vwap: #fbbf24;
 
   /* 涨跌语义半透明背景与渐变（暗色微调） */
   --dsw-futu-up-bg: rgba(230, 69, 69, 0.16);

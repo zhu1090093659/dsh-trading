@@ -1,0 +1,286 @@
+/**
+ * 多股同列组件交互与网络轮询冒烟测试（jsdom）：
+ * - 集中按市场分组批量轮询 /tickers（global 市场遵守 0 常驻预算，不挂 5s 定时器）；
+ * - 分时模式遇到 TRADING_UNSUPPORTED_INTERVAL 时 1m → 5m 自动降级；
+ * - 布局切换保留 9 槽位状态、换股搜索弹层、侧栏点击联动聚焦格、单格放大与 Esc 还原、详情跳转、底部指标切换。
+ *
+ * @vitest-environment jsdom
+ */
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { presetDefinitions } from '@dshtrading/indicators'
+import type { MarketLocaleKey } from '../src/client/contract.ts'
+import { indicators } from '../src/client/indicator-registry.ts'
+import { MultiQuoteStage } from '../src/client/MultiQuoteStage.tsx'
+import { createMultiQuoteStore } from '../src/client/multi-quote-store.ts'
+import { createObservable, type SelectionState, type WatchlistGroupsState, type Watchlists } from '../src/client/store.ts'
+import type { Instrument } from '../src/client/types.ts'
+
+const t = (key: MarketLocaleKey): string => key
+const originalFetch = globalThis.fetch
+
+function ensurePresetsRegistered(): void {
+  for (const def of presetDefinitions()) {
+    if (indicators.get(def.id) === undefined) indicators.register(def)
+  }
+}
+
+// React useSyncExternalStore 版真实测试 hook（触发重渲染）
+import { useSyncExternalStore } from 'react'
+function useObservableSelector<T, TSelected>(
+  observable: { getSnapshot(): T; subscribe(fn: () => void): () => void },
+  selector: (state: T) => TSelected,
+): TSelected {
+  const snap = useSyncExternalStore(observable.subscribe, observable.getSnapshot)
+  return selector(snap)
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+beforeEach(() => {
+  ensurePresetsRegistered()
+})
+
+afterEach(() => {
+  cleanup()
+  globalThis.fetch = originalFetch
+  vi.useRealTimers()
+})
+
+describe('MultiQuoteStage 交互与批量轮询', () => {
+  it('用户在多股同列挂载跨市场标的时按市场批量轮询 tickers，且 global 市场只按需取一次不挂定时器', async () => {
+    // Given 包含 2 只 A 股、1 只港股与 1 只 global 标的的 2x2 网格，及记录请求的 fetch 替身
+    vi.useFakeTimers()
+    const requests: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input.toString()
+      requests.push(url)
+      if (url.startsWith('/dshtrading/api/markets')) {
+        return jsonResponse({ markets: [{ id: 'cn' }, { id: 'hk' }, { id: 'global' }] })
+      }
+      if (url.startsWith('/dshtrading/api/tickers')) {
+        return jsonResponse({ ok: true, tickers: {} })
+      }
+      if (url.startsWith('/dshtrading/api/klines')) {
+        return jsonResponse({ ok: true, klines: [] })
+      }
+      return jsonResponse({})
+    }) as typeof fetch
+
+    const store = createMultiQuoteStore([
+      { id: 'slot-0', instrument: { market: 'cn', symbol: '001201.SZ', name: '东瑞股份' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+      { id: 'slot-1', instrument: { market: 'cn', symbol: '002714.SZ', name: '牧原股份' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+      { id: 'slot-2', instrument: { market: 'hk', symbol: '00700.HK', name: '腾讯控股' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+      { id: 'slot-3', instrument: { market: 'global', symbol: 'XAUUSD', name: '现货黄金' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+    ])
+    store.setLayout('2x2')
+
+    const selection = createObservable<SelectionState>({ instrument: { market: 'cn', symbol: '001201.SZ' } })
+    const watchlists = createObservable<Watchlists>({})
+    const groups = createObservable<WatchlistGroupsState>({ groups: [], activeGroupId: null, pinned: [] })
+
+    // When 挂载并推进 10 秒（两轮 5s 常驻轮询）
+    render(
+      <MultiQuoteStage
+        t={t}
+        store={store}
+        useSelection={sel => useObservableSelector(selection, sel)}
+        useWatchlists={sel => useObservableSelector(watchlists, sel)}
+        useWatchlistGroups={sel => useObservableSelector(groups, sel)}
+        onOpenSingleQuote={() => {}}
+      />,
+    )
+    await act(async () => { await Promise.resolve(); await vi.advanceTimersByTimeAsync(10_500) })
+
+    // Then A 股两只标的合并在同一个批量 tickers 请求内发出（3 轮共 3 次），而 global 仅首帧拉 1 次
+    const cnTickerReqs = requests.filter(r => r.includes('/dshtrading/api/tickers') && r.includes('market=cn'))
+    const hkTickerReqs = requests.filter(r => r.includes('/dshtrading/api/tickers') && r.includes('market=hk'))
+    const globalTickerReqs = requests.filter(r => r.includes('/dshtrading/api/tickers') && r.includes('market=global'))
+    const globalKlineReqs = requests.filter(r => r.includes('/dshtrading/api/klines') && r.includes('market=global'))
+
+    expect(cnTickerReqs.length).toBe(3)
+    expect(cnTickerReqs[0]).toContain('001201.SZ')
+    expect(cnTickerReqs[0]).toContain('002714.SZ')
+    expect(hkTickerReqs.length).toBe(3)
+    expect(globalTickerReqs.length).toBe(1)
+    expect(globalKlineReqs.length).toBe(1)
+  })
+
+  it('用户在分时模式遇到数据源不支持 1m 时自动降级请求 5m 序列', async () => {
+    // Given A 股分时 1m 返回 TRADING_UNSUPPORTED_INTERVAL、5m 返回空数组的接口
+    const klineCalls: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/dshtrading/api/klines')) {
+        klineCalls.push(url)
+        if (url.includes('interval=1m')) {
+          return jsonResponse({ ok: false, code: 'TRADING_UNSUPPORTED_INTERVAL', message: '1m unsupported' }, 400)
+        }
+        return jsonResponse({ ok: true, klines: [] })
+      }
+      if (url.startsWith('/dshtrading/api/markets')) {
+        return jsonResponse({ markets: [{ id: 'cn' }] })
+      }
+      return jsonResponse({ ok: true, tickers: {} })
+    }) as typeof fetch
+
+    const store = createMultiQuoteStore([
+      { id: 'slot-0', instrument: { market: 'cn', symbol: '001201.SZ', name: '东瑞股份' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+    ])
+    store.setLayout('1x2')
+    store.setCellInstrument(1, null)
+
+    const selection = createObservable<SelectionState>({ instrument: null })
+
+    // When 挂载多股同列
+    render(
+      <MultiQuoteStage
+        t={t}
+        store={store}
+        useSelection={sel => useObservableSelector(selection, sel)}
+        onOpenSingleQuote={() => {}}
+      />,
+    )
+
+    // Then 先试 interval=1m，随后自动退回 interval=5m
+    await waitFor(() => {
+      expect(klineCalls.some(u => u.includes('interval=1m'))).toBe(true)
+      expect(klineCalls.some(u => u.includes('interval=5m'))).toBe(true)
+    })
+  })
+
+  it('用户在左侧自选点击标的时更新当前聚焦格，但初始挂载不会覆盖第 0 格', async () => {
+    // Given 第 0 格是 001201.SZ、第 1 格聚焦且为 AAPL，初始 selection 却是 BTCUSDT
+    globalThis.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/dshtrading/api/markets')) return jsonResponse({ markets: [{ id: 'cn' }, { id: 'us' }, { id: 'crypto' }] })
+      return jsonResponse({ ok: true, tickers: {}, klines: [] })
+    }) as typeof fetch
+
+    const store = createMultiQuoteStore([
+      { id: 'slot-0', instrument: { market: 'cn', symbol: '001201.SZ', name: '东瑞股份' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+      { id: 'slot-1', instrument: { market: 'us', symbol: 'AAPL', name: '苹果' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+    ])
+    store.setLayout('1x2')
+    store.setFocusedIndex(1)
+
+    const selection = createObservable<SelectionState>({ instrument: { market: 'crypto', symbol: 'BTCUSDT', name: 'Bitcoin' } })
+
+    // When 挂载后再把 selection 切为 NVDA
+    render(
+      <MultiQuoteStage
+        t={t}
+        store={store}
+        useSelection={sel => useObservableSelector(selection, sel)}
+        onOpenSingleQuote={() => {}}
+      />,
+    )
+    expect(store.getSnapshot().cells[0]?.instrument?.symbol).toBe('001201.SZ')
+    expect(store.getSnapshot().cells[1]?.instrument?.symbol).toBe('AAPL')
+
+    await act(async () => {
+      selection.set({ instrument: { market: 'us', symbol: 'NVDA', name: '英伟达' } })
+    })
+
+    // Then 第 0 格保持不变，聚焦的第 1 格更新为 NVDA
+    expect(store.getSnapshot().cells[0]?.instrument?.symbol).toBe('001201.SZ')
+    expect(store.getSnapshot().cells[1]?.instrument?.symbol).toBe('NVDA')
+  })
+
+  it('用户可切换布局、打开换股搜索弹层、放大与 Esc 还原并点击详情跳入单股视图', async () => {
+    // Given 2 格多股同列 + 跳转记录数组
+    globalThis.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/dshtrading/api/markets')) return jsonResponse({ markets: [{ id: 'cn' }, { id: 'hk' }, { id: 'us' }] })
+      return jsonResponse({ ok: true, tickers: {}, klines: [] })
+    }) as typeof fetch
+
+    const store = createMultiQuoteStore([
+      { id: 'slot-0', instrument: { market: 'cn', symbol: '001201.SZ', name: '东瑞股份' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+      { id: 'slot-1', instrument: { market: 'hk', symbol: '00700.HK', name: '腾讯控股' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+    ])
+    store.setLayout('1x2')
+
+    const selection = createObservable<SelectionState>({ instrument: null })
+    const opened: Instrument[] = []
+
+    const { container } = render(
+      <MultiQuoteStage
+        t={t}
+        store={store}
+        useSelection={sel => useObservableSelector(selection, sel)}
+        onOpenSingleQuote={inst => { opened.push(inst) }}
+      />,
+    )
+
+    // When 切 2x2 布局、打开第 0 格换股弹层选 AAPL、放大第 0 格后按 Esc 还原、再点详情
+    fireEvent.click(container.querySelector('[data-layout-btn="2x2"]')!)
+    expect(container.querySelectorAll('[data-dshtrading-mq-cell]').length).toBe(4)
+
+    const cell0 = container.querySelector('[data-dshtrading-mq-cell="slot-0"]')!
+    const switchBtn = cell0.querySelector('button[aria-label="multiQuote.cell.switchSymbol"]')!
+    fireEvent.click(switchBtn)
+    const searchInput = screen.getByPlaceholderText('multiQuote.picker.placeholder')
+    fireEvent.change(searchInput, { target: { value: 'AAPL' } })
+    fireEvent.keyDown(searchInput, { key: 'Enter' })
+    expect(store.getSnapshot().cells[0]?.instrument?.symbol).toBe('AAPL')
+
+    const maxBtn = cell0.querySelector('button[aria-label="multiQuote.cell.maximize"]')!
+    fireEvent.click(maxBtn)
+    expect(container.querySelectorAll('[data-dshtrading-mq-cell]').length).toBe(1)
+
+    fireEvent.keyDown(window, { key: 'Escape' })
+    expect(container.querySelectorAll('[data-dshtrading-mq-cell]').length).toBe(4)
+
+    const detailBtn = cell0.querySelector('button')!
+    void detailBtn
+    const detailButtons = screen.getAllByText('multiQuote.cell.detail')
+    fireEvent.click(detailButtons[0]!)
+
+    // Then 成功打开 AAPL 单股详情
+    expect(opened.map(i => i.symbol)).toEqual(['AAPL'])
+  })
+
+  it('用户可在底部指标条切换副图与主图指标并一键同步全部格周期', async () => {
+    // Given 2 格日 K 配置
+    globalThis.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/dshtrading/api/markets')) return jsonResponse({ markets: [{ id: 'cn' }, { id: 'us' }] })
+      return jsonResponse({ ok: true, tickers: {}, klines: [] })
+    }) as typeof fetch
+
+    const store = createMultiQuoteStore([
+      { id: 'slot-0', instrument: { market: 'cn', symbol: '600519.SH', name: '贵州茅台' }, interval: '1d', mainIndicators: [], subIndicator: 'vol' },
+      { id: 'slot-1', instrument: { market: 'us', symbol: 'AAPL', name: '苹果' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+    ])
+    store.setLayout('1x2')
+    const selection = createObservable<SelectionState>({ instrument: null })
+
+    render(
+      <MultiQuoteStage
+        t={t}
+        store={store}
+        useSelection={sel => useObservableSelector(selection, sel)}
+        onOpenSingleQuote={() => {}}
+      />,
+    )
+
+    // When 切换第 0 格主图 MA、副图 MACD，并通过顶部「统一周期」切为周 K
+    fireEvent.click(screen.getAllByRole('button', { name: 'MA' })[0]!)
+    fireEvent.click(screen.getAllByRole('button', { name: 'MACD' })[0]!)
+    expect(store.getSnapshot().cells[0]?.mainIndicators).toEqual(['ma'])
+    expect(store.getSnapshot().cells[0]?.subIndicator).toBe('macd')
+
+    fireEvent.click(screen.getByRole('button', { name: 'multiQuote.syncInterval' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: 'interval.1w' }))
+
+    // Then 两个已填格都切为 1w
+    expect(store.getSnapshot().cells[0]?.interval).toBe('1w')
+    expect(store.getSnapshot().cells[1]?.interval).toBe('1w')
+  })
+})

@@ -347,7 +347,8 @@ export function apply(ctx: ClientContext): void {
     order: 50,
     locale: NS,
     inject: () => ({
-      hooks: { selection, chart },
+      hooks: { selection, chart, watchlists, watchlistGroups },
+      selectInstrument: (instrument: Instrument) => { selection.select(instrument) },
       // 回调参数显式类型：QuotePaneProps 的 InjectFace 是异构 union，注入面在
       // 槽注册处不参与推断（PR #74 合并遗留债，2026-09-07 顺手清偿）。
       toggleIndicator: (id: string) => { chart.togglePreset(id) },

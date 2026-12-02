@@ -259,3 +259,76 @@ export function IconManageList({ size = 14 }: { size?: number }): ReactElement {
     </svg>
   )
 }
+
+/** 搜索/更换标的（放大镜）。 */
+export function IconSearch({ size = 13 }: { size?: number }): ReactElement {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="7" cy="7" r="4.25" />
+      <path d="M10.2 10.2 13.5 13.5" />
+    </svg>
+  )
+}
+
+/** 放大窗口（对角外扩箭头）。 */
+export function IconMaximize({ size = 13 }: { size?: number }): ReactElement {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9.75 2.5h3.75v3.75M13.5 2.5 9.25 6.75" />
+      <path d="M6.25 13.5H2.5V9.75M2.5 13.5 6.75 9.25" />
+    </svg>
+  )
+}
+
+/** 还原窗口（对角内收箭头）。 */
+export function IconMinimize({ size = 13 }: { size?: number }): ReactElement {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M10.25 2.5v3.25h3.25M10.25 5.75 13.5 2.5" />
+      <path d="M5.75 13.5v-3.25H2.5M5.75 10.25 2.5 13.5" />
+    </svg>
+  )
+}
+
+/** 进入单股详情（方框带右上箭头）。 */
+export function IconExternalDetail({ size = 12 }: { size?: number }): ReactElement {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M9.5 2.5h4v4" />
+      <path d="M13.5 2.5 7.5 8.5" />
+      <path d="M7 3.5H3.75A1.25 1.25 0 0 0 2.5 4.75v7.5A1.25 1.25 0 0 0 3.75 13.5h7.5a1.25 1.25 0 0 0 1.25-1.25V9" />
+    </svg>
+  )
+}
+
+/** 多股同列网格预设图标（按 cols × rows 绘制规整小格轮廓）。 */
+export function IconGridPreset({ cols, rows, size = 13 }: { cols: 1 | 2 | 3; rows: 2 | 3; size?: number }): ReactElement {
+  const pad = 2.25
+  const gap = 1.5
+  const total = 16 - pad * 2
+  const cellW = (total - gap * (cols - 1)) / cols
+  const cellH = (total - gap * (rows - 1)) / rows
+  const rects: Array<{ x: number; y: number }> = []
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      rects.push({
+        x: pad + c * (cellW + gap),
+        y: pad + r * (cellH + gap),
+      })
+    }
+  }
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+      {rects.map((rect, idx) => (
+        <rect
+          key={idx}
+          x={Number(rect.x.toFixed(2))}
+          y={Number(rect.y.toFixed(2))}
+          width={Number(cellW.toFixed(2))}
+          height={Number(cellH.toFixed(2))}
+          rx="0.75"
+        />
+      ))}
+    </svg>
+  )
+}

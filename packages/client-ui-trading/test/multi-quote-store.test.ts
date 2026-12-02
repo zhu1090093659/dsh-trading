@@ -1,0 +1,168 @@
+/**
+ * 多股同列状态 Store 与舞台视图注册表单元测试：
+ * 布局切换、9 槽位配置持久化、自选首屏填充、批量载入、坏数据清洗、舞台内建视图保护。
+ */
+import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import {
+  MAX_MULTI_QUOTE_SLOTS,
+  MULTI_QUOTE_STORAGE_KEY,
+  createMultiQuoteStore,
+  seedMultiQuoteCells,
+} from '../src/client/multi-quote-store.ts'
+import {
+  MULTI_QUOTE_STAGE_VIEW_ID,
+  RESERVED_STAGE_VIEW_ID,
+  createStageViewRegistry,
+} from '../src/client/stage-views.ts'
+import type { Watchlists } from '../src/client/store.ts'
+
+function createMemoryStorage(): Storage {
+  const entries = new Map<string, string>()
+  return {
+    get length() { return entries.size },
+    clear() { entries.clear() },
+    getItem(key: string) { return entries.get(key) ?? null },
+    key(index: number) { return Array.from(entries.keys())[index] ?? null },
+    removeItem(key: string) { entries.delete(key) },
+    setItem(key: string, value: string) { entries.set(key, String(value)) },
+  }
+}
+
+const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+const memoryStorage = createMemoryStorage()
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  writable: true,
+  value: memoryStorage,
+})
+
+beforeEach(() => { memoryStorage.clear() })
+
+afterAll(() => {
+  if (originalDescriptor !== undefined) {
+    Object.defineProperty(globalThis, 'localStorage', originalDescriptor)
+  } else {
+    Reflect.deleteProperty(globalThis, 'localStorage')
+  }
+})
+
+describe('multi-quote-store（多股同列网格状态与持久化）', () => {
+  it('用户首次打开多股同列时默认采用 3x2 布局并从选中标的和自选跨市场填充前 6 格', () => {
+    // Given 全新本地存储 + 当前选中标的与多市场自选列表
+    const watchlists: Watchlists = {
+      cn: [
+        { market: 'cn', symbol: '600519', name: '贵州茅台' },
+        { market: 'cn', symbol: '002714', name: '牧原股份' },
+      ],
+      hk: [
+        { market: 'hk', symbol: '00700', name: '腾讯控股' },
+      ],
+      us: [
+        { market: 'us', symbol: 'AAPL', name: '苹果' },
+        { market: 'us', symbol: 'NVDA', name: '英伟达' },
+      ],
+      crypto: [
+        { market: 'crypto', symbol: 'BTCUSDT', name: 'Bitcoin' },
+      ],
+    }
+    const store = createMultiQuoteStore()
+
+    // When 首次按当前自选初始化填充，再重复调用一次
+    store.seedIfUninitialized(watchlists, { instrument: { market: 'us', symbol: 'AAPL', name: '苹果' } }, ['cn', 'hk', 'us', 'crypto'])
+    store.setCellInstrument(0, { market: 'cn', symbol: '001201', name: '东瑞股份' })
+    store.seedIfUninitialized(watchlists, { instrument: { market: 'us', symbol: 'NVDA' } }, ['cn', 'hk', 'us', 'crypto'])
+
+    // Then 布局默认 3x2、首屏 6 格去重填满、二次调用不再覆盖用户定制
+    const snap = store.getSnapshot()
+    expect(snap.layout).toBe('3x2')
+    expect(snap.cells).toHaveLength(MAX_MULTI_QUOTE_SLOTS)
+    expect(snap.cells[0]?.instrument?.symbol).toBe('001201')
+    expect(snap.cells.slice(1, 6).map(c => c.instrument?.symbol)).toEqual(['600519', '002714', '00700', 'NVDA', 'BTCUSDT'])
+    expect(snap.cells[6]?.instrument).toBeNull()
+  })
+
+  it('用户在 3x3 与 1x2 布局之间切换时不丢失隐藏槽位配置，且正确钳位聚焦与放大态', () => {
+    // Given 已在 3x3 填好第 7 格并聚焦/放大第 7 格
+    const store = createMultiQuoteStore()
+    store.setLayout('3x3')
+    store.setCellInstrument(6, { market: 'futures', symbol: 'LH2709', name: '生猪2709' })
+    store.setCellInterval(6, '1d')
+    store.setFocusedIndex(6)
+    store.toggleMaximized('slot-6')
+    expect(store.getSnapshot().maximizedCellId).toBe('slot-6')
+
+    // When 切回 1x2，再重新切回 3x3
+    store.setLayout('1x2')
+    expect(store.getSnapshot().focusedIndex).toBe(1)
+    expect(store.getSnapshot().maximizedCellId).toBeNull()
+    store.setLayout('3x3')
+
+    // Then 第 7 格标的与周期配置完整保留
+    expect(store.getSnapshot().cells[6]?.instrument?.symbol).toBe('LH2709')
+    expect(store.getSnapshot().cells[6]?.interval).toBe('1d')
+  })
+
+  it('用户执行周期同步、指标切换、批量载入与清空操作后可跨重载精确恢复', () => {
+    // Given 一个已填充多股的 store
+    const seeded = seedMultiQuoteCells({ cn: [{ market: 'cn', symbol: '600519' }] }, null, 6, ['cn'])
+    const store = createMultiQuoteStore(seeded)
+
+    // When 批量载入两只标的、切换全部周期、开关主副图指标并重载新实例
+    store.loadInstruments([
+      { market: 'cn', symbol: '001201', name: '东瑞股份' },
+      { market: 'hk', symbol: '00700', name: '腾讯控股' },
+    ])
+    store.setAllIntervals('1d')
+    store.toggleCellMainIndicator(0, 'ma')
+    store.setCellSubIndicator(0, 'macd')
+    const reloaded = createMultiQuoteStore()
+
+    // Then 持久化数据完整恢复且超出载入数的原可见槽位被清空
+    const snap = reloaded.getSnapshot()
+    expect(snap.cells[0]?.instrument?.symbol).toBe('001201')
+    expect(snap.cells[0]?.interval).toBe('1d')
+    expect(snap.cells[0]?.mainIndicators).toEqual(['ma'])
+    expect(snap.cells[0]?.subIndicator).toBe('macd')
+    expect(snap.cells[1]?.instrument?.symbol).toBe('00700')
+    expect(snap.cells[2]?.instrument).toBeNull()
+  })
+
+  it('用户遇到损坏的 localStorage 快照时自动回落合法默认值而不崩溃', () => {
+    // Given 本地存储写入非法 layout、非法 market 与越界聚焦下标
+    memoryStorage.setItem(MULTI_QUOTE_STORAGE_KEY, JSON.stringify({
+      initialized: true,
+      layout: '9x9',
+      focusedIndex: 99,
+      maximizedCellId: 'slot-99',
+      cells: [{ instrument: { market: 'mars', symbol: 'AAPL' }, interval: '', mainIndicators: [123, 'ma'] }],
+    }))
+
+    // When 构造 store
+    const snap = createMultiQuoteStore().getSnapshot()
+
+    // Then layout 回落 3x2，focusedIndex 钳位在 0..5，AAPL 自动纠偏为 us 市场
+    expect(snap.layout).toBe('3x2')
+    expect(snap.focusedIndex).toBe(5)
+    expect(snap.maximizedCellId).toBeNull()
+    expect(snap.cells[0]?.instrument).toEqual({ market: 'us', symbol: 'AAPL' })
+    expect(snap.cells[0]?.interval).toBe('intraday')
+    expect(snap.cells[0]?.mainIndicators).toEqual(['ma'])
+  })
+})
+
+describe('stage-views（多股同列内建视图注册与保留 id 保护）', () => {
+  it('用户在舞台注册表可见内建的行情与多股同列页签且拒绝第三方覆写保留 id', () => {
+    // Given 新建的舞台注册表
+    const registry = createStageViewRegistry()
+
+    // When 查询已注册视图顺序并尝试注册保留 id multi-quote
+    const ids = registry.list().map(v => v.id)
+    const registerReserved = (): void => {
+      registry.register({ id: MULTI_QUOTE_STAGE_VIEW_ID, titleKey: 'stage.quote', render: () => null })
+    }
+
+    // Then 默认包含 quote 与紧随其后的 multi-quote，第三方覆写抛出异常
+    expect(ids).toEqual([RESERVED_STAGE_VIEW_ID, MULTI_QUOTE_STAGE_VIEW_ID])
+    expect(registerReserved).toThrow()
+  })
+})

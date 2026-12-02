@@ -53,8 +53,10 @@ export interface StageViewRegistry {
   getVersion(): number
 }
 
-/** shell 保留 id：行情视图是 registry 的内建种子条目，第三方不得占用。 */
+/** shell 保留 id：行情与多股同列视图是 registry 的内建种子条目，第三方不得占用。 */
 export const RESERVED_STAGE_VIEW_ID = 'quote'
+export const MULTI_QUOTE_STAGE_VIEW_ID = 'multi-quote'
+const RESERVED_STAGE_VIEW_IDS: ReadonlySet<string> = new Set([RESERVED_STAGE_VIEW_ID, MULTI_QUOTE_STAGE_VIEW_ID])
 
 export function createStageViewRegistry(): StageViewRegistry {
   /** 注册序号 = 次级排序键（order 相同时先到先得）。 */
@@ -63,9 +65,8 @@ export function createStageViewRegistry(): StageViewRegistry {
   let version = 0
   let seq = 0
 
-  // 内建种子：quote 视图（tab 条从名册统一渲染；render 不会被调用——
-  // MiddleStage 对 quote 走 QuoteStage 直引面）。种子在工厂内写入，
-  // 绕过公开 register 的保留 id 检查。
+  // 内建种子：quote 与 multi-quote 视图（tab 条从名册统一渲染；render 不会被调用——
+  // MiddleStage 对两者走直引面）。种子在工厂内写入，绕过公开 register 的保留 id 检查。
   entries.set(RESERVED_STAGE_VIEW_ID, {
     definition: {
       id: RESERVED_STAGE_VIEW_ID,
@@ -75,11 +76,20 @@ export function createStageViewRegistry(): StageViewRegistry {
     },
     seq: seq++,
   })
+  entries.set(MULTI_QUOTE_STAGE_VIEW_ID, {
+    definition: {
+      id: MULTI_QUOTE_STAGE_VIEW_ID,
+      titleKey: 'stage.multiQuote',
+      order: 2,
+      render: () => { throw new Error('multi-quote view is built into the shell (MiddleStage direct mount)') },
+    },
+    seq: seq++,
+  })
 
   return {
     register(definition) {
-      if (definition.id === RESERVED_STAGE_VIEW_ID) {
-        throw new Error(`stage view id "${RESERVED_STAGE_VIEW_ID}" is reserved for the shell quote view`)
+      if (RESERVED_STAGE_VIEW_IDS.has(definition.id)) {
+        throw new Error(`stage view id "${definition.id}" is reserved for a built-in shell view`)
       }
       entries.set(definition.id, { definition, seq: seq++ })
       version += 1

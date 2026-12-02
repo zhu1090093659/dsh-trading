@@ -22,7 +22,7 @@ import {
   AreaSeries, CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
 } from 'lightweight-charts'
 import type {
-  Coordinate, IChartApi, ISeriesApi, ISeriesMarkersPluginApi, Logical, LogicalRange, MouseEventParams, SeriesType, Time, UTCTimestamp,
+  AutoscaleInfo, Coordinate, IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, Logical, LogicalRange, MouseEventParams, SeriesType, Time, UTCTimestamp,
 } from 'lightweight-charts'
 import type { BarPrice, PriceFormatCustom } from 'lightweight-charts'
 import { fmtAxis, priceDigits } from './format.ts'
@@ -32,6 +32,7 @@ import { resolveHistogramBarColor, resolveOutputColor } from './indicator-color.
 import { isDarkTheme, useDarkTheme } from './theme-mode.ts'
 import { chartXToContainerX, containerXToChartX, visibleDayMarkXs } from './chart-coordinate.ts'
 import { fiveDayWheelStep, viewportResetStrategy } from './five-day-series.ts'
+import { computeSymmetricBounds } from './multi-quote-intraday.ts'
 import type { IndicatorOutput } from '@dshtrading/indicators'
 import type { Kline } from './types.ts'
 
@@ -163,6 +164,18 @@ export interface TvChartProps {
    * 换级别后数据在途的那一瞬滚轮会退回缩放。
    */
   onFiveDayWheel?: ((delta: -1 | 1) => void) | undefined
+  /**
+   * 图表类型：'candles'（默认，蜡烛图）或 'intraday'（分时面积图，围绕 percentRef 对称纵轴）。
+   */
+  chartType?: 'candles' | 'intraday' | undefined
+  /**
+   * 紧凑模式（用于多股同列小格）：收紧右留白与间距，主副图比例调为 3.2:1，副图 legend 字号缩小。
+   */
+  compact?: boolean | undefined
+  /**
+   * 分时右侧未来交易时段的空白时间戳（UTCTimestamp 升序，用于铺满完整交易时段横轴）。
+   */
+  whitespaceTimes?: readonly UTCTimestamp[] | undefined
 }
 
 export function IndicatorPaneTitle(props: { title?: string | undefined; live?: true | undefined; liveText?: string | undefined }): React.JSX.Element {
@@ -357,11 +370,15 @@ export function getChartThemeOptions(dark: boolean) {
 
 function TvChartImpl(props: TvChartProps): React.JSX.Element {
   const { bars, dataKey, mainOverlays, subIndicators, readoutIndex } = props
+  const isIntradayChart = props.chartType === 'intraday'
+  const isCompact = props.compact === true
 
   const dark = useDarkTheme()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
-  const candleRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
+  const candleRef = useRef<ISeriesApi<'Candlestick' | 'Area'> | null>(null)
+  const prevCloseLineRef = useRef<IPriceLine | null>(null)
+  const prevRef = useRef<{ key: string; bars: readonly TvBar[]; isIntradayChart: boolean } | null>(null)
   const markerPluginRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
   /** 当前图上标记的元数据（命中检测用；与 markerPlugin 的 markers 同步重建）。 */
   const markerMetaRef = useRef<MarkerMeta[]>([])
@@ -397,6 +414,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
   const scheduleMirrorFormatRefresh = (): void => {
     cancelAnimationFrame(mirrorFormatRafRef.current)
     mirrorFormatRafRef.current = requestAnimationFrame(() => {
+      if (chartRef.current === null) return
       const format = mirrorPercentFormat(refPriceRef)
       for (const series of [mirrorTopRef.current, mirrorBottomRef.current, mirrorCloseRef.current]) {
         series?.applyOptions({ priceFormat: format })
@@ -404,13 +422,27 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     })
   }
 
-  // ---- 图表生命周期（仅挂载/卸载各一次） ----
+  /** 分时视窗契约：从开盘第一分钟（0）铺满至收盘最后留白槽（total - 1）。 */
+  const fitIntradaySession = (chart: IChartApi): void => {
+    const total = propsRef.current.bars.length + (propsRef.current.whitespaceTimes?.length ?? 0)
+    if (total <= 0) return
+    chart.timeScale().setVisibleLogicalRange({
+      from: 0 as Logical,
+      to: Math.max(0, total - 1) as Logical,
+    })
+  }
+
+  // ---- 图表生命周期（仅挂载/卸载各一次；chartType / compact 变化时重建主序列与布局） ----
   useEffect(() => {
     const container = containerRef.current
     if (container === null) return
-    const initialTheme = getChartThemeOptions(isDarkTheme())
+    const darkNow = isDarkTheme()
+    const initialTheme = getChartThemeOptions(darkNow)
     const chart = createChart(container, {
       ...initialTheme,
+      ...(isCompact ? {
+        layout: { ...initialTheme.layout, fontSize: 10, attributionLogo: false },
+      } : {}),
       localization: {
         timeFormatter: (time: Time): string => {
           const ms = Number(time) * 1000
@@ -419,6 +451,11 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       },
       timeScale: {
         ...initialTheme.timeScale,
+        ...(isIntradayChart
+          ? { rightOffset: 0, barSpacing: 6, minBarSpacing: 0.2, fixLeftEdge: true, fixRightEdge: false }
+          : isCompact
+            ? { rightOffset: 2, barSpacing: 6, minBarSpacing: 0.2, fixLeftEdge: false, fixRightEdge: true }
+            : {}),
         // 五日级别：日界处显示日期（MM-DD HH:mm），其余刻度只显示时刻——跨 5 个
         // 交易日的横轴没有日期锚点就分不清哪根是哪天。
         tickMarkFormatter: (time: Time): string => {
@@ -430,21 +467,44 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     chartRef.current = chart
 
     const initialPalette = getColorPalette(propsRef.current.colorMode)
-    const candles = chart.addSeries(CandlestickSeries, {
-      // 左轴承载价格（蜡烛 + 主图叠加指标都在 left）；右轴留给百分比镜像序列。
-      priceScaleId: 'left',
-      upColor: initialPalette.upColor,
-      downColor: initialPalette.downColor,
-      borderUpColor: initialPalette.upColor,
-      borderDownColor: initialPalette.downColor,
-      wickUpColor: initialPalette.upColor,
-      wickDownColor: initialPalette.downColor,
-      priceLineVisible: true,
-      priceLineWidth: 1,
-      priceLineStyle: LineStyle.Dashed,
-      lastValueVisible: true,
-    })
-    candleRef.current = candles
+    const mainSeries = isIntradayChart
+      ? chart.addSeries(AreaSeries, {
+          priceScaleId: 'left',
+          lineColor: darkNow ? '#60a5fa' : '#2563eb',
+          topColor: darkNow ? 'rgba(96, 165, 250, 0.22)' : 'rgba(37, 99, 235, 0.18)',
+          bottomColor: darkNow ? 'rgba(96, 165, 250, 0.02)' : 'rgba(37, 99, 235, 0.01)',
+          lineWidth: 2,
+          priceLineVisible: true,
+          priceLineWidth: 1,
+          priceLineStyle: LineStyle.Dashed,
+          lastValueVisible: true,
+          crosshairMarkerVisible: true,
+          autoscaleInfoProvider: (original: () => AutoscaleInfo | null): AutoscaleInfo | null => {
+            const base = original()
+            const ref = percentAxisRef(propsRef.current.percentRef)
+            const sym = computeSymmetricBounds(propsRef.current.bars, propsRef.current.mainOverlays, ref)
+            if (sym === null) return base
+            return {
+              priceRange: { minValue: sym.minValue, maxValue: sym.maxValue },
+              ...(base?.margins !== undefined ? { margins: base.margins } : {}),
+            }
+          },
+        })
+      : chart.addSeries(CandlestickSeries, {
+          // 左轴承载价格（蜡烛 + 主图叠加指标都在 left）；右轴留给百分比镜像序列。
+          priceScaleId: 'left',
+          upColor: initialPalette.upColor,
+          downColor: initialPalette.downColor,
+          borderUpColor: initialPalette.upColor,
+          borderDownColor: initialPalette.downColor,
+          wickUpColor: initialPalette.upColor,
+          wickDownColor: initialPalette.downColor,
+          priceLineVisible: true,
+          priceLineWidth: 1,
+          priceLineStyle: LineStyle.Dashed,
+          lastValueVisible: true,
+        })
+    candleRef.current = mainSeries
 
     // 右轴镜像序列（主图 pane）：三根透明 LineSeries 把右轴数值范围钉在与左轴
     // 完全相同的价位集合上（最高/最低包络对齐蜡烛+主图指标的 autoscale 范围，
@@ -486,57 +546,92 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     chart.timeScale().subscribeVisibleLogicalRangeChange(syncRefPrice)
     syncRefPrice()
 
-    applyStretch(chart)
+    applyStretch(chart, isCompact)
 
     const onCrosshair = (param: MouseEventParams): void => {
-      if (param.logical === undefined || param.time === undefined) {
+      if (
+        param.logical === undefined
+        || param.time === undefined
+        || param.logical < 0
+        || Math.round(param.logical) >= propsRef.current.bars.length
+      ) {
         propsRef.current.onHoverIndex(null)
         propsRef.current.onMarkerHover?.(null)
         return
       }
       propsRef.current.onHoverIndex(param.logical)
-      propsRef.current.onMarkerHover?.(hitTestMarker(param, propsRef, chart, candles, container, markerMetaRef))
+      propsRef.current.onMarkerHover?.(hitTestMarker(param, propsRef, chart, mainSeries, container, markerMetaRef))
     }
     chart.subscribeCrosshairMove(onCrosshair)
 
     return () => {
+      cancelAnimationFrame(mirrorFormatRafRef.current)
       chart.unsubscribeCrosshairMove(onCrosshair)
-      mainRefs.current.clear()
-      subRefs.current.clear()
-      chart.remove()
-      chartRef.current = null
-      candleRef.current = null
+      chart.timeScale().unsubscribeVisibleLogicalRangeChange(syncRefPrice)
       markerPluginRef.current?.detach()
       markerPluginRef.current = null
       markerMetaRef.current = []
+      mainRefs.current.clear()
+      subRefs.current.clear()
+      prevCloseLineRef.current = null
+      prevRef.current = null
+      rightAxisMinWidthRef.current = 0
+      chart.remove()
+      chartRef.current = null
+      candleRef.current = null
       mirrorTopRef.current = null
       mirrorBottomRef.current = null
       mirrorCloseRef.current = null
       refPriceRef.current = null
       syncRefPriceRef.current = null
-      cancelAnimationFrame(mirrorFormatRafRef.current)
     }
-  }, [])
+  }, [isIntradayChart, isCompact])
 
-  // 右轴锚点变化（进出五日级别、换标的换昨收）：立刻按新口径重设参考价，不等下一次可视区
-  // 事件——否则退出五日级别后右轴会停在昨收口径上，锚点换了也不立刻生效。
+  // 右轴锚点变化（进出五日级别、分时昨收变化、换标的换昨收）：立刻按新口径重设参考价，
+  // 不等下一次可视区事件——否则退出五日级别后右轴会停在昨收口径上，锚点换了也不立刻生效。
   useEffect(() => {
     syncRefPriceRef.current?.()
-  }, [fixedPercentRef])
+  }, [fixedPercentRef, isIntradayChart])
+
+  // 分时昨收水平虚线（仅 intraday 模式且有有效昨收时挂载）。
+  useEffect(() => {
+    const mainSeries = candleRef.current
+    if (prevCloseLineRef.current !== null && mainSeries !== null) {
+      mainSeries.removePriceLine(prevCloseLineRef.current)
+      prevCloseLineRef.current = null
+    }
+    if (!isIntradayChart || mainSeries === null || fixedPercentRef === null) return
+    prevCloseLineRef.current = mainSeries.createPriceLine({
+      price: fixedPercentRef,
+      color: dark ? '#64748b' : '#94a3b8',
+      lineWidth: 1,
+      lineStyle: LineStyle.Dashed,
+      axisLabelVisible: false,
+      title: '',
+    })
+  }, [isIntradayChart, fixedPercentRef, dark])
 
   // 主题热切换（浅色 ↔ 深色动态 applyOptions）：只重放随主题变化的视觉选项。时轴几何与
   // autoSize 是创建期结构键，重放会让库重排可见范围 / 重新量测容器 = 清掉缩放与平移。
   useEffect(() => {
     const chart = chartRef.current
     if (chart === null) return
-    chart.applyOptions(getChartThemeVisualOptions(dark))
-  }, [dark])
+    const visual = getChartThemeVisualOptions(dark)
+    chart.applyOptions(isCompact ? { ...visual, layout: { ...visual.layout, fontSize: 10, attributionLogo: false } } : visual)
+    if (isIntradayChart) {
+      ;(candleRef.current as ISeriesApi<'Area'> | null)?.applyOptions({
+        lineColor: dark ? '#60a5fa' : '#2563eb',
+        topColor: dark ? 'rgba(96, 165, 250, 0.22)' : 'rgba(37, 99, 235, 0.18)',
+        bottomColor: dark ? 'rgba(96, 165, 250, 0.02)' : 'rgba(37, 99, 235, 0.01)',
+      })
+    }
+  }, [dark, isIntradayChart, isCompact])
 
-  // 涨跌配色热切换：蜡烛换色（成交量由 `vol` 指标按自己的语义色渲染，不随
-  // 红涨绿跌设置走，图表侧不再整表重着色）。
+  // 涨跌配色热切换：蜡烛换色（分时线主色不随红涨绿跌变化；成交量由 `vol` 指标按自己的语义色渲染）。
   useEffect(() => {
+    if (isIntradayChart) return
     const palette = getColorPalette(props.colorMode)
-    candleRef.current?.applyOptions({
+    ;(candleRef.current as ISeriesApi<'Candlestick'> | null)?.applyOptions({
       upColor: palette.upColor,
       downColor: palette.downColor,
       borderUpColor: palette.upColor,
@@ -544,27 +639,59 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       wickUpColor: palette.upColor,
       wickDownColor: palette.downColor,
     })
-  }, [props.colorMode])
+  }, [props.colorMode, isIntradayChart])
 
-  // ---- 蜡烛：dataKey 变化全量重置，否则尾部增量 ----
-  const prevRef = useRef<{ key: string; bars: readonly TvBar[] } | null>(null)
+  // ---- 主序列数据：分时使用 AreaSeries + whitespaceTimes；蜡烛使用 dataKey 重置或尾部增量 ----
   useEffect(() => {
-    const candles = candleRef.current
+    const mainSeries = candleRef.current
     const chart = chartRef.current
-    if (candles === null || chart === null) return
+    if (mainSeries === null || chart === null) return
     const prev = prevRef.current
-    prevRef.current = { key: dataKey, bars }
+    prevRef.current = { key: dataKey, bars, isIntradayChart }
 
     const last = bars[bars.length - 1]
-    const up = last !== undefined ? last.close >= last.open : true
     const palette = getColorPalette(props.colorMode)
     const priceFormat = { type: 'price' as const, precision: priceDigits(last?.close), minMove: 1 / 10 ** priceDigits(last?.close) }
+
+    if (isIntradayChart) {
+      const refAnchor = fixedPercentRef ?? bars[0]?.close ?? last?.open
+      const up = last !== undefined && refAnchor !== undefined ? last.close >= refAnchor : true
+      const areaSeries = mainSeries as ISeriesApi<'Area'>
+      areaSeries.applyOptions({
+        priceFormat,
+        priceLineColor: up ? palette.upColor : palette.downColor,
+      })
+      const areaData: Array<{ time: UTCTimestamp; value?: number }> = bars.map(bar => ({
+        time: bar.time,
+        value: bar.close,
+      }))
+      if (props.whitespaceTimes !== undefined && props.whitespaceTimes.length > 0) {
+        for (const ts of props.whitespaceTimes) {
+          areaData.push({ time: ts })
+        }
+      }
+      areaSeries.setData(areaData as Parameters<ISeriesApi<'Area'>['setData']>[0])
+      const isReset = prev === null || prev.key !== dataKey || prev.bars.length === 0 || !prev.isIntradayChart
+      if (isReset) {
+        fitIntradaySession(chart)
+      }
+      return
+    }
+
+    const up = last !== undefined ? last.close >= last.open : true
+    const candles = mainSeries as ISeriesApi<'Candlestick'>
     candles.applyOptions({
       priceFormat,
       priceLineColor: up ? palette.upColor : palette.downColor,
     })
 
-    if (prev === null || prev.key !== dataKey || bars.length < prev.bars.length || firstTimeDiffers(prev.bars, bars)) {
+    if (
+      prev === null
+      || prev.key !== dataKey
+      || prev.isIntradayChart
+      || bars.length < prev.bars.length
+      || firstTimeDiffers(prev.bars, bars)
+    ) {
       candles.setData(bars as TvBar[])
       if (viewportResetStrategy(props.fiveDay !== undefined) === 'fit-window') {
         // 五日级别：默认铺满整个 5 日窗口（5 段拼接 + 4 条日界可见）。主题设了
@@ -581,7 +708,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     for (let index = Math.max(prev.bars.length - 1, 0); index < bars.length; index++) {
       candles.update(bars[index] as TvBar)
     }
-  }, [bars, dataKey, props.colorMode, props.fiveDay])
+  }, [bars, dataKey, props.colorMode, props.fiveDay, props.whitespaceTimes, isIntradayChart, isCompact, fixedPercentRef])
 
   // ---- 五日级别日界竖线：日界时刻 → 容器 x 坐标（滚动/缩放/换数据都要重算） ----
   const [dayMarks, setDayMarks] = useState<number[]>([])
@@ -611,7 +738,9 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     const observer = container !== null ? new ResizeObserver(schedule) : null
     if (container !== null) observer?.observe(container)
     return () => {
-      chart.timeScale().unsubscribeVisibleLogicalRangeChange(schedule)
+      if (chartRef.current === chart) {
+        chart.timeScale().unsubscribeVisibleLogicalRangeChange(schedule)
+      }
       observer?.disconnect()
       cancelAnimationFrame(dayMarkRafRef.current)
     }
@@ -637,7 +766,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     }
     // 标记消失（切标的/关开关）后悬停详情立即清场。
     if (meta.length === 0) propsRef.current.onMarkerHover?.(null)
-  }, [props.signalMarkers, props.knowledgeMarkers, mainOverlays, bars, dark, props.markerTexts])
+  }, [props.signalMarkers, props.knowledgeMarkers, mainOverlays, bars, dark, props.markerTexts, isIntradayChart, isCompact])
 
   // ---- 右轴镜像数据：top/bottom 包络 = 蜡烛高低 ∪ 主图指标输出（与左轴
   // autoscale 范围完全一致，两轴刻度行对齐的前提），close 序列驱动百分比徽标。
@@ -647,9 +776,9 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     const bottom = mirrorBottomRef.current
     const badge = mirrorCloseRef.current
     if (top === null || bottom === null || badge === null) return
-    const topData: Array<{ time: UTCTimestamp; value: number }> = []
-    const bottomData: Array<{ time: UTCTimestamp; value: number }> = []
-    const closeData: Array<{ time: UTCTimestamp; value: number }> = []
+    const topData: Array<{ time: UTCTimestamp; value?: number }> = []
+    const bottomData: Array<{ time: UTCTimestamp; value?: number }> = []
+    const closeData: Array<{ time: UTCTimestamp; value?: number }> = []
     // 包络与收盘极值：右轴宽度下限的输入（见下）。可视区无关，只随数据变化。
     let minPrice = Number.POSITIVE_INFINITY
     let maxPrice = Number.NEGATIVE_INFINITY
@@ -677,9 +806,31 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       bottomData.push({ time: bar.time, value: low })
       closeData.push({ time: bar.time, value: bar.close })
     }
-    top.setData(topData)
-    bottom.setData(bottomData)
-    badge.setData(closeData)
+    const sym = isIntradayChart
+      ? computeSymmetricBounds(bars, mainOverlays, fixedPercentRef)
+      : null
+    if (sym !== null && topData.length > 0 && bottomData.length > 0) {
+      const firstTop = topData[0]
+      const firstBottom = bottomData[0]
+      if (firstTop !== undefined && firstTop.value !== undefined) {
+        topData[0] = { time: firstTop.time, value: Math.max(firstTop.value, sym.maxValue) }
+      }
+      if (firstBottom !== undefined && firstBottom.value !== undefined) {
+        bottomData[0] = { time: firstBottom.time, value: Math.min(firstBottom.value, sym.minValue) }
+      }
+      minPrice = Math.min(minPrice, sym.minValue)
+      maxPrice = Math.max(maxPrice, sym.maxValue)
+    }
+    if (isIntradayChart && props.whitespaceTimes !== undefined && props.whitespaceTimes.length > 0) {
+      for (const ts of props.whitespaceTimes) {
+        topData.push({ time: ts })
+        bottomData.push({ time: ts })
+        closeData.push({ time: ts })
+      }
+    }
+    top.setData(topData as Parameters<ISeriesApi<'Line'>['setData']>[0])
+    bottom.setData(bottomData as Parameters<ISeriesApi<'Line'>['setData']>[0])
+    badge.setData(closeData as Parameters<ISeriesApi<'Line'>['setData']>[0])
     // 右轴宽度下限：轴宽 = 最宽刻度标签宽度，百分号标签正数不带号、量级跨 10/100
     // 各差一个字符，宽度随可视区在 5/6/7 字符间跳 → 绘图区宽 → 可视 K 线 → 自缩放
     // → 标签 → 轴宽 正反馈（实测 625px 容器宽下无限抖动）。按数据极值给出的最宽
@@ -697,11 +848,17 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     // 徽标底色跟随最新一根K线方向（与左轴价格徽标同款着色逻辑）。
     const last = bars[bars.length - 1]
     const prev = bars[bars.length - 2]
-    if (last !== undefined && prev !== undefined) {
+    if (isIntradayChart) {
+      const refAnchor = fixedPercentRef ?? bars[0]?.close ?? last?.open
+      if (last !== undefined && refAnchor !== undefined) {
+        const palette = getColorPalette(propsRef.current.colorMode)
+        badge.applyOptions({ priceLineColor: last.close >= refAnchor ? palette.upColor : palette.downColor })
+      }
+    } else if (last !== undefined && prev !== undefined) {
       const palette = getColorPalette(propsRef.current.colorMode)
       badge.applyOptions({ priceLineColor: last.close >= prev.close ? palette.upColor : palette.downColor })
     }
-  }, [bars, mainOverlays, props.colorMode])
+  }, [bars, mainOverlays, props.colorMode, props.whitespaceTimes, isIntradayChart, isCompact, fixedPercentRef])
 
   // ---- 指标序列：结构 diff + 数据同步 ----
   useEffect(() => {
@@ -710,8 +867,50 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     const timeAxis = bars.map(bar => bar.time)
     syncIndicators(chart, mainRefs.current, mainOverlays, timeAxis, false, 0, dark)
     syncIndicators(chart, subRefs.current, subIndicators, timeAxis, true, subIndicatorPaneIndex(0), dark)
-    applyStretch(chart)
-  }, [mainOverlays, subIndicators, bars, props.colorMode, dark])
+    applyStretch(chart, isCompact)
+  }, [mainOverlays, subIndicators, bars, props.colorMode, dark, isIntradayChart, isCompact])
+
+  const intradayFitStateRef = useRef<{ key: string; total: number; hadBars: boolean; isCompact: boolean } | null>(null)
+
+  // ---- 分时全时段视角对齐：syncIndicators / applyStretch 之后铺满开盘到收盘；容器宽变化时同步重铺 ----
+  useEffect(() => {
+    const chart = chartRef.current
+    const container = containerRef.current
+    if (!isIntradayChart || chart === null || container === null) {
+      intradayFitStateRef.current = null
+      return
+    }
+    const total = bars.length + (props.whitespaceTimes?.length ?? 0)
+    const prev = intradayFitStateRef.current
+    const hadBars = bars.length > 0
+    if (
+      prev === null
+      || prev.key !== dataKey
+      || prev.total !== total
+      || prev.isCompact !== isCompact
+      || (!prev.hadBars && hadBars)
+    ) {
+      fitIntradaySession(chart)
+    }
+    intradayFitStateRef.current = { key: dataKey, total, hadBars, isCompact }
+
+    let lastWidth = container.clientWidth
+    let raf = 0
+    const observer = new ResizeObserver(() => {
+      const nextWidth = container.clientWidth
+      if (nextWidth <= 0 || nextWidth === lastWidth) return
+      lastWidth = nextWidth
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(() => {
+        if (chartRef.current === chart) fitIntradaySession(chart)
+      })
+    })
+    observer.observe(container)
+    return () => {
+      cancelAnimationFrame(raf)
+      observer.disconnect()
+    }
+  }, [isIntradayChart, dataKey, bars.length, props.whitespaceTimes?.length, isCompact])
 
   // ---- pane 几何测量：legend overlay 定位用 ----
   // pane 高度随指标增删 / 容器 resize / 分隔线拖拽变化。v5 无 pane DOM 入口，
@@ -722,6 +921,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     const chart = chartRef.current
     if (container === null || chart === null) return
     const measure = (): void => {
+      if (chartRef.current !== chart) return
       const panes = chart.panes()
       if (panes.length === 0) {
         setPaneTops([])
@@ -754,7 +954,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       observer.disconnect()
       container.removeEventListener('pointerup', measure)
     }
-  }, [mainOverlays, subIndicators, bars, props.colorMode])
+  }, [mainOverlays, subIndicators, bars, props.colorMode, isIntradayChart, isCompact])
 
   // ---- 图表交互开关的唯一一处：框选模式全关；五日级别只关滚轮（滚轮改作换档，
   // 拖拽平移保留）。传完整对象而非布尔，库的布尔展开会把滚轮一起带走。 ----
@@ -777,7 +977,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
         axisDoubleClickReset: { time: !selecting, price: !selecting },
       },
     })
-  }, [props.rangeSelectionMode, fiveDayActive])
+  }, [props.rangeSelectionMode, fiveDayActive, isIntradayChart, isCompact])
 
   // ---- 五日级别滚轮换档：库的滚轮缩放已关，滚轮事件全归这里。触控板一次两指滑动
   // 是一串小 delta，攒格判定交给 fiveDayWheelStep；回调经 propsRef 现取，
@@ -953,9 +1153,26 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       {subIndicators.map((group, groupIndex) => {
         const top = paneTops[subIndicatorPaneIndex(groupIndex)]
         if (top === undefined) return null
+        const legendStyle = {
+          position: 'absolute' as const,
+          left: isCompact ? 6 : 8,
+          top: top + (isCompact ? 2 : 4),
+          zIndex: 2,
+          pointerEvents: 'none' as const,
+          fontSize: isCompact ? 9.5 : 10.5,
+          fontFamily: monoFont,
+          display: 'flex',
+          gap: isCompact ? 6 : 8,
+          ...(isCompact ? {
+            maxWidth: 'calc(100% - 12px)',
+            whiteSpace: 'nowrap' as const,
+            overflow: 'hidden' as const,
+            textOverflow: 'ellipsis' as const,
+          } : {}),
+        }
         if (isPlaceholderGroup(group)) {
           return (
-            <div key={group.key} style={{ position: 'absolute', left: 8, top: top + 4, zIndex: 2, pointerEvents: 'none', fontSize: 10.5, fontFamily: monoFont, display: 'flex', gap: 8 }}>
+            <div key={group.key} style={legendStyle}>
               <IndicatorPaneTitle title={group.title} />
               <span style={{ color: 'var(--dsw-futu-text-tertiary, #8a919c)', fontWeight: 500 }}>{group.emptyNotice}</span>
             </div>
@@ -963,7 +1180,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
         }
         if (readoutIndex === null) return null
         return (
-          <div key={group.key} style={{ position: 'absolute', left: 8, top: top + 4, zIndex: 2, pointerEvents: 'none', fontSize: 10.5, fontFamily: monoFont, display: 'flex', gap: 8 }}>
+          <div key={group.key} style={legendStyle}>
             <IndicatorPaneTitle title={group.title} live={group.live} liveText={props.liveText} />
             {group.outputs.map((output) => {
               const value = output.values[readoutIndex]
@@ -1094,7 +1311,7 @@ function hitTestMarker(
   param: MouseEventParams,
   propsRef: { current: TvChartProps },
   chart: IChartApi,
-  candles: ISeriesApi<'Candlestick'>,
+  candles: ISeriesApi<'Candlestick' | 'Area'>,
   container: HTMLDivElement,
   metaRef: { current: readonly MarkerMeta[] },
 ): MarkerHoverInfo | null {
@@ -1355,9 +1572,9 @@ export function toHistogramData(output: IndicatorOutput, timeAxis: readonly UTCT
   return data
 }
 
-function applyStretch(chart: IChartApi): void {
+function applyStretch(chart: IChartApi, compact = false): void {
   const panes = chart.panes()
-  if (panes[0] !== undefined) panes[0].setStretchFactor(4)
+  if (panes[0] !== undefined) panes[0].setStretchFactor(compact ? 3.2 : 4)
   for (let index = 1; index < panes.length; index++) {
     panes[index]?.setStretchFactor(1)
   }
