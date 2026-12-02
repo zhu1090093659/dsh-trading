@@ -3,12 +3,18 @@
  * 对称包络坐标与市场周期选项。
  */
 import { describe, expect, it } from 'vitest'
+import type { UTCTimestamp } from 'lightweight-charts'
 import {
   INTRADAY_VIEW_INTERVAL,
   buildIntradayWhitespace,
   cellIntervalOptions,
+  computeIntradayColorTicks,
   computeIntradayVwap,
   computeSymmetricBounds,
+  intradaySessionBreaks,
+  intradayVisibleLogicalRange,
+  intervalToleranceSec,
+  matchSyncedBarIndex,
   resolveCellIntervalForMarket,
   selectIntradayKlines,
 } from '../src/client/multi-quote-intraday.ts'
@@ -113,5 +119,45 @@ describe('multi-quote-intraday（分时纯计算与周期选项）', () => {
     expect(cnOpts.more).toContain('5d')
     expect(resolvedGlobal).toBe(INTRADAY_VIEW_INTERVAL)
     expect(resolvedCn).toBe('5d')
+  })
+
+  it('用户在分时图计算右槽逻辑范围、5 档分色刻度、午休分界线与跨格十字线时间匹配', () => {
+    // Given A 股上午盘中序列 + 午后留白、美股连续序列、以及 5 分钟粒度 bars
+    const openCn = Date.UTC(2026, 11, 2, 1, 30) // 09:30 CST
+    const midCn = Date.UTC(2026, 11, 2, 3, 28) // 11:28 CST
+    const cnBars = [barAt(openCn, 10, 10.2, 9.8, 10, 100), barAt(midCn, 10, 10.3, 9.9, 10.1, 200)]
+    const cnWs = buildIntradayWhitespace('cn', cnBars, 1)
+    const cnBreaks = intradaySessionBreaks('cn', cnBars, cnWs)
+
+    const usOpen = Date.UTC(2026, 11, 2, 14, 30) // 09:30 NY
+    const usBars = [barAt(usOpen, 200, 201, 199, 200.5, 500)]
+    const usBreaks = intradaySessionBreaks('us', usBars, buildIntradayWhitespace('us', usBars, 1))
+
+    const range = intradayVisibleLogicalRange(242, 360)
+    const ticks = computeIntradayColorTicks({ minValue: 96, maxValue: 104 }, 100)
+
+    const seriesBars = [
+      { time: 1000 as UTCTimestamp },
+      { time: 1300 as UTCTimestamp },
+      { time: 1600 as UTCTimestamp },
+    ]
+
+    // When 对对齐与超出容差的时间做二分查找
+    const matched = matchSyncedBarIndex(seriesBars, 1250 as UTCTimestamp, intervalToleranceSec('5m'))
+    const miss = matchSyncedBarIndex(seriesBars, 2400 as UTCTimestamp, intervalToleranceSec('intraday'))
+
+    // Then 右槽留白范围含 +13 根、5 档分色方向对称、A 股午休落在 13:00 CST、美股无午休、跨格二分匹配精确
+    expect(range).toEqual({ from: 0, to: 254 })
+    expect(ticks.map(t => ({ price: t.price, dir: t.direction }))).toEqual([
+      { price: 104, dir: 'up' },
+      { price: 102, dir: 'up' },
+      { price: 100, dir: 'flat' },
+      { price: 98, dir: 'down' },
+      { price: 96, dir: 'down' },
+    ])
+    expect(cnBreaks).toEqual([Math.floor(Date.UTC(2026, 11, 2, 5, 0) / 1000)])
+    expect(usBreaks).toEqual([])
+    expect(matched).toBe(1)
+    expect(miss).toBeNull()
   })
 })

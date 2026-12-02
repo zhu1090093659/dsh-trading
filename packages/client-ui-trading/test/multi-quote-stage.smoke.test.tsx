@@ -283,4 +283,86 @@ describe('MultiQuoteStage 交互与批量轮询', () => {
     expect(store.getSnapshot().cells[0]?.interval).toBe('1w')
     expect(store.getSnapshot().cells[1]?.interval).toBe('1w')
   })
+
+  it('用户可在自选翻页器切下一页、切换十字线联动、拖拽格头互换并手动刷新 global 格', async () => {
+    // Given 8 只跨市场自选股、初始 3x2 载入前 6 只且第 0 格为 global 标的
+    const requests: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input.toString()
+      requests.push(url)
+      if (url.startsWith('/dshtrading/api/markets')) {
+        return jsonResponse({ markets: [{ id: 'global' }, { id: 'cn' }, { id: 'us' }] })
+      }
+      return jsonResponse({ ok: true, tickers: {}, klines: [] })
+    }) as typeof fetch
+
+    const store = createMultiQuoteStore()
+    const selection = createObservable<SelectionState>({
+      instrument: { market: 'global', symbol: 'XAUUSD', name: '现货黄金' },
+    })
+    const watchlists = createObservable<Watchlists>({
+      global: [{ market: 'global', symbol: 'XAUUSD', name: '现货黄金' }],
+      cn: [
+        { market: 'cn', symbol: '001201.SZ', name: '东瑞股份' },
+        { market: 'cn', symbol: '002714.SZ', name: '牧原股份' },
+        { market: 'cn', symbol: '600519.SH', name: '贵州茅台' },
+        { market: 'cn', symbol: '000688.SH', name: '科创50' },
+        { market: 'cn', symbol: '300750.SZ', name: '宁德时代' },
+      ],
+      us: [
+        { market: 'us', symbol: 'AAPL', name: '苹果' },
+        { market: 'us', symbol: 'NVDA', name: '英伟达' },
+      ],
+    })
+    const groups = createObservable<WatchlistGroupsState>({ groups: [], activeGroupId: null, pinned: [] })
+
+    const { container } = render(
+      <MultiQuoteStage
+        t={t}
+        store={store}
+        useSelection={sel => useObservableSelector(selection, sel)}
+        useWatchlists={sel => useObservableSelector(watchlists, sel)}
+        useWatchlistGroups={sel => useObservableSelector(groups, sel)}
+        onOpenSingleQuote={() => {}}
+      />,
+    )
+
+    await waitFor(() => {
+      expect(container.querySelector('[data-mq-pager]')).not.toBeNull()
+      expect(requests.some(r => r.includes('/dshtrading/api/tickers') && r.includes('market=global'))).toBe(true)
+    })
+
+    // When 1) 点击第 0 格（global）手动刷新按钮；2) 关闭再开启十字线联动；3) 拖拽格 0 与格 1 互换；4) 翻到自选下一页
+    const refreshBtn = container.querySelector('[data-dshtrading-mq-cell="slot-0"] button[aria-label="multiQuote.cell.refresh"]')!
+    const beforeGlobalTickers = requests.filter(r => r.includes('/dshtrading/api/tickers') && r.includes('market=global')).length
+    fireEvent.click(refreshBtn)
+    await waitFor(() => {
+      const afterGlobalTickers = requests.filter(r => r.includes('/dshtrading/api/tickers') && r.includes('market=global')).length
+      expect(afterGlobalTickers).toBe(beforeGlobalTickers + 1)
+    })
+
+    const syncBtn = container.querySelector('[data-sync-crosshair-btn]')!
+    expect(syncBtn.getAttribute('aria-pressed')).toBe('true')
+    fireEvent.click(syncBtn)
+    expect(store.getSnapshot().syncCrosshair).toBe(false)
+    fireEvent.click(syncBtn)
+    expect(store.getSnapshot().syncCrosshair).toBe(true)
+
+    const head0 = container.querySelector('[data-dshtrading-mq-cell="slot-0"] [data-draggable="true"]')!
+    const cell1 = container.querySelector('[data-dshtrading-mq-cell="slot-1"]')!
+    fireEvent.dragStart(head0)
+    fireEvent.dragOver(cell1)
+    fireEvent.drop(cell1)
+    fireEvent.dragEnd(head0)
+    expect(store.getSnapshot().cells[0]?.instrument?.symbol).toBe('001201.SZ')
+    expect(store.getSnapshot().cells[1]?.instrument?.symbol).toBe('XAUUSD')
+
+    const nextBtn = container.querySelector('[data-mq-pager] button[aria-label="multiQuote.pager.next"]')!
+    fireEvent.click(nextBtn)
+
+    // Then 下一页填满后 2 只自选（AAPL、NVDA）并清空余下可视格
+    expect(store.getSnapshot().cells[0]?.instrument?.symbol).toBe('AAPL')
+    expect(store.getSnapshot().cells[1]?.instrument?.symbol).toBe('NVDA')
+    expect(store.getSnapshot().cells[2]?.instrument).toBeNull()
+  })
 })

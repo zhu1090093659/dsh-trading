@@ -148,6 +148,31 @@ describe('multi-quote-store（多股同列网格状态与持久化）', () => {
     expect(snap.cells[0]?.interval).toBe('intraday')
     expect(snap.cells[0]?.mainIndicators).toEqual(['ma'])
   })
+
+  it('用户拖拽互换格位或开关十字线联动时保持槽位 id 不变并持久化状态', () => {
+    // Given 已初始化两只不同标的与周期的网格
+    const store = createMultiQuoteStore([
+      { id: 'slot-0', instrument: { market: 'cn', symbol: '001201.SZ', name: '东瑞股份' }, interval: 'intraday', mainIndicators: ['ma'], subIndicator: 'vol' },
+      { id: 'slot-1', instrument: { market: 'hk', symbol: '00700.HK', name: '腾讯控股' }, interval: '1d', mainIndicators: ['ema'], subIndicator: 'macd' },
+    ])
+    expect(store.getSnapshot().syncCrosshair).toBe(true)
+
+    // When 互换第 0 格与第 1 格并关闭十字线联动，再重建 store 实例
+    store.swapCells(0, 1)
+    store.toggleSyncCrosshair()
+    const reloaded = createMultiQuoteStore().getSnapshot()
+
+    // Then 槽位内容与偏好互换且 slot-0/slot-1 id 不变，syncCrosshair=false 持久化恢复
+    expect(reloaded.cells[0]?.id).toBe('slot-0')
+    expect(reloaded.cells[0]?.instrument?.symbol).toBe('00700.HK')
+    expect(reloaded.cells[0]?.interval).toBe('1d')
+    expect(reloaded.cells[0]?.subIndicator).toBe('macd')
+    expect(reloaded.cells[1]?.id).toBe('slot-1')
+    expect(reloaded.cells[1]?.instrument?.symbol).toBe('001201.SZ')
+    expect(reloaded.cells[1]?.interval).toBe('intraday')
+    expect(reloaded.focusedIndex).toBe(1)
+    expect(reloaded.syncCrosshair).toBe(false)
+  })
 })
 
 describe('stage-views（多股同列内建视图注册与保留 id 保护）', () => {

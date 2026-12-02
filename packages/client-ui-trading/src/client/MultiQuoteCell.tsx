@@ -3,7 +3,8 @@
  * 格头（名称/代码/实时涨跌/换股·放大·清空）+ 二级周期条（分时/日K/周K/更多 + 详情）+
  * 单行读数条 + 复用 TvChart（分时 AreaSeries 对称轴 / K 线 CandlestickSeries）+ 底部快捷指标切换。
  */
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type DragEvent } from 'react'
+import type { UTCTimestamp } from 'lightweight-charts'
 import { BridgeError, fetchKlines, fetchKlinesFrom } from './api.ts'
 import type { ColorMode } from './color-mode.ts'
 import type { MarketLocaleKey } from './contract.ts'
@@ -15,7 +16,7 @@ import {
   INTRADAY_INTERVALS, changePercent, directionColor, fmtChange, fmtCompact, fmtPercent, fmtPrice, scaleLocaleOf,
 } from './format.ts'
 import {
-  IconChevronDown, IconClose, IconExternalDetail, IconMaximize, IconMinimize, IconPlus, IconSearch,
+  IconChevronDown, IconClose, IconExternalDetail, IconMaximize, IconMinimize, IconPlus, IconRefresh, IconSearch,
 } from './icons.tsx'
 import { availableDefinitions, dispatchIndicatorGroups } from './indicator-dispatch.ts'
 import { indicators } from './indicator-registry.ts'
@@ -25,11 +26,12 @@ import { intradayCandidates, intradayRequest } from './intraday-series.ts'
 import { MARKET_TIMEZONE, marketLocalDay } from './market-time.ts'
 import {
   INTRADAY_VIEW_INTERVAL, buildIntradayWhitespace, cellIntervalOptions, computeIntradayVwap,
-  resolveCellIntervalForMarket, selectIntradayKlines,
+  intradaySessionBreaks, intervalToleranceSec, matchSyncedBarIndex, resolveCellIntervalForMarket,
+  selectIntradayKlines,
 } from './multi-quote-intraday.ts'
 import type { MultiQuoteCellConfig } from './multi-quote-store.ts'
 import { MultiQuoteSymbolPicker } from './MultiQuoteSymbolPicker.tsx'
-import { residentPollMs } from './quote-budget.ts'
+import { isResidentPollMarket, residentPollMs } from './quote-budget.ts'
 import type { Watchlists } from './store.ts'
 import { withTickerBar } from './ticker-bar.ts'
 import { TvChart, toBar, type TvIndicatorGroup } from './TvChart.tsx'
@@ -81,11 +83,21 @@ export interface MultiQuoteCellProps {
   onSetSubIndicator: (id: string | null) => void
   onToggleMaximize: () => void
   onOpenDetail: (instrument: Instrument) => void
+  syncedHoverTime?: UTCTimestamp | null | undefined
+  onHoverTimeChange?: ((time: UTCTimestamp | null) => void) | undefined
+  onRefreshTicker?: ((instrument: Instrument) => void) | undefined
+  dragging?: boolean | undefined
+  dropTarget?: boolean | undefined
+  onDragStartCell?: ((index: number) => void) | undefined
+  onDragOverCell?: ((index: number) => void) | undefined
+  onDropOnCell?: ((index: number) => void) | undefined
+  onDragEndCell?: (() => void) | undefined
 }
 
 export function MultiQuoteCell({
   t,
   cell,
+  index,
   focused,
   maximized,
   colIndex,
@@ -103,6 +115,15 @@ export function MultiQuoteCell({
   onSetSubIndicator,
   onToggleMaximize,
   onOpenDetail,
+  syncedHoverTime,
+  onHoverTimeChange,
+  onRefreshTicker,
+  dragging,
+  dropTarget,
+  onDragStartCell,
+  onDragOverCell,
+  onDropOnCell,
+  onDragEndCell,
 }: MultiQuoteCellProps) {
   const instrument = cell.instrument
   const market = instrument?.market
@@ -316,6 +337,13 @@ export function MultiQuoteCell({
     [isIntraday, market, seriesKlines, intradayStepMin],
   )
 
+  const sessionBreakTimes = useMemo(
+    () => (isIntraday && market !== undefined && seriesKlines !== null
+      ? intradaySessionBreaks(market, seriesKlines, whitespaceTimes)
+      : []),
+    [isIntraday, market, seriesKlines, whitespaceTimes],
+  )
+
   // 可用非 aux 指标列表（排除声明了 aux 的指标，避免多格并发触发辅助序列请求）
   const availableNonAux = useMemo(() => {
     void rosterVersion
@@ -405,12 +433,29 @@ export function MultiQuoteCell({
   )
 
   const bars = useMemo(() => seriesKlines?.map(toBar) ?? [], [seriesKlines])
-  const readoutIndex = hoverIndex !== null && seriesKlines !== null && hoverIndex < seriesKlines.length
-    ? hoverIndex
+  const externalHoverIndex = useMemo(() => {
+    if (hoverIndex !== null || syncedHoverTime === null || syncedHoverTime === undefined) return null
+    return matchSyncedBarIndex(bars, syncedHoverTime, intervalToleranceSec(activeInterval))
+  }, [hoverIndex, syncedHoverTime, bars, activeInterval])
+  const effectiveHoverIndex = hoverIndex ?? externalHoverIndex
+  const roundedHoverIndex = effectiveHoverIndex !== null ? Math.round(effectiveHoverIndex) : null
+  const readoutIndex = roundedHoverIndex !== null && seriesKlines !== null && roundedHoverIndex >= 0 && roundedHoverIndex < seriesKlines.length
+    ? roundedHoverIndex
     : seriesKlines !== null && seriesKlines.length > 0
       ? seriesKlines.length - 1
       : null
   const readoutCandle = seriesKlines !== null && readoutIndex !== null ? seriesKlines[readoutIndex] : undefined
+
+  const handleChartHover = (next: number | null): void => {
+    setHoverIndex(next)
+    if (onHoverTimeChange === undefined) return
+    if (next === null) {
+      onHoverTimeChange(null)
+      return
+    }
+    const idx = Math.round(next)
+    onHoverTimeChange(bars[idx]?.time ?? null)
+  }
 
   const headerPrice = ticker?.price ?? seriesKlines?.[seriesKlines.length - 1]?.close
   const headerChange = headerPrice !== undefined && prevClose !== undefined ? headerPrice - prevClose : undefined
@@ -487,16 +532,44 @@ export function MultiQuoteCell({
     )
   }
 
+  const topReadoutNode = renderReadout()
+
   return (
     <section
       className={css.cell}
       data-dshtrading-mq-cell={cell.id}
       data-focused={focused ? 'true' : undefined}
+      data-dragging={dragging ? 'true' : undefined}
+      data-drop-target={dropTarget ? 'true' : undefined}
       onMouseDown={onFocus}
+      onDragOver={(event: DragEvent<HTMLElement>) => {
+        if (maximized || onDragOverCell === undefined) return
+        event.preventDefault()
+        onDragOverCell(index)
+      }}
+      onDrop={(event: DragEvent<HTMLElement>) => {
+        if (maximized || onDropOnCell === undefined) return
+        event.preventDefault()
+        onDropOnCell(index)
+      }}
     >
       {/* 格头 */}
       <div
         className={css.cellHead}
+        data-draggable={!maximized ? 'true' : undefined}
+        draggable={!maximized}
+        title={!maximized ? t('multiQuote.cell.dragHint') : undefined}
+        onDragStart={(event: DragEvent<HTMLDivElement>) => {
+          if (maximized || onDragStartCell === undefined) return
+          const target = event.target as HTMLElement | null
+          if (target?.closest('button') !== null) {
+            event.preventDefault()
+            return
+          }
+          event.dataTransfer?.setData('text/plain', String(index))
+          onDragStartCell(index)
+        }}
+        onDragEnd={() => { onDragEndCell?.() }}
         onDoubleClick={() => { if (instrument !== null) onOpenDetail(instrument) }}
       >
         <div className={css.cellIdent}>
@@ -513,6 +586,24 @@ export function MultiQuoteCell({
           )}
         </div>
         <div className={css.cellActions}>
+          {instrument !== null && (
+            <button
+              type="button"
+              className={`${css.cellActionBtn} ${!isResidentPollMarket(instrument.market) ? css.cellActionAlwaysVisible : ''}`}
+              aria-label={t('multiQuote.cell.refresh')}
+              title={t('multiQuote.cell.refresh')}
+              onClick={(event) => {
+                event.stopPropagation()
+                onFocus()
+                setReloadNonce(n => n + 1)
+                onRefreshTicker?.(instrument)
+              }}
+            >
+              <span className={loading ? css.iconSpin : undefined} style={{ display: 'inline-flex' }}>
+                <IconRefresh size={12} />
+              </span>
+            </button>
+          )}
           <button
             type="button"
             className={css.cellActionBtn}
@@ -652,10 +743,7 @@ export function MultiQuoteCell({
             </button>
           </div>
 
-          {/* 固定高度单行读数条 */}
-          <div className={css.cellReadout}>{renderReadout()}</div>
-
-          {/* 图表本体 */}
+          {/* 图表本体（单行读数以 topReadout 浮在主图左上留空区） */}
           <div className={css.cellChart}>
             {bars.length > 0 && market !== undefined ? (
               <TvChart
@@ -665,13 +753,17 @@ export function MultiQuoteCell({
                 chartType={isIntraday ? 'intraday' : 'candles'}
                 compact
                 whitespaceTimes={isIntraday ? whitespaceTimes : undefined}
+                sessionBreakTimes={isIntraday ? sessionBreakTimes : undefined}
+                topReadout={topReadoutNode !== null ? <span className={css.floatingReadout}>{topReadoutNode}</span> : undefined}
+                externalHoverIndex={hoverIndex === null ? externalHoverIndex : null}
+                volumeLocale={numLocale}
                 {...((isIntraday || fiveDayProps !== undefined) && prevClose !== undefined ? { percentRef: prevClose } : {})}
                 {...(fiveDayProps !== undefined ? { fiveDay: fiveDayProps } : {})}
                 colorMode={colorMode}
                 mainOverlays={mainOverlays}
                 subIndicators={subIndicators}
                 readoutIndex={readoutIndex}
-                onHoverIndex={setHoverIndex}
+                onHoverIndex={handleChartHover}
                 liveText={t('indicator.live')}
               />
             ) : loading ? (

@@ -748,6 +748,13 @@ export type MarketLocaleKey =
   | 'multiQuote.picker.results'
   | 'multiQuote.picker.empty'
   | 'multiQuote.indicator.off'
+  | 'multiQuote.syncCrosshair'
+  | 'multiQuote.syncCrosshairTitle'
+  | 'multiQuote.cell.refresh'
+  | 'multiQuote.cell.dragHint'
+  | 'multiQuote.pager.prev'
+  | 'multiQuote.pager.next'
+  | 'multiQuote.pager.range'
 
 declare module '@deepseek-ai/dsh-client-ui-slots' {
   interface LocaleNamespaceMap {

@@ -332,3 +332,32 @@ export function IconGridPreset({ cols, rows, size = 13 }: { cols: 1 | 2 | 3; row
     </svg>
   )
 }
+
+/** 刷新行情数据（环形箭头）。 */
+export function IconRefresh({ size = 12 }: { size?: number }): ReactElement {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.6" />
+      <path d="M13.5 2.75v2.75h-2.75" />
+    </svg>
+  )
+}
+
+/** 联动十字线（准星交叉）。 */
+export function IconCrosshair({ size = 12 }: { size?: number }): ReactElement {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="8" cy="8" r="3" />
+      <path d="M8 2v2.5M8 11.5V14M2 8h2.5M11.5 8H14" />
+    </svg>
+  )
+}
+
+/** 左翻页/折叠箭头。 */
+export function IconChevronLeft({ size = 11 }: { size?: number }): ReactElement {
+  return (
+    <svg viewBox="0 0 12 12" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M7.5 2.5 4 6l3.5 3.5" />
+    </svg>
+  )
+}

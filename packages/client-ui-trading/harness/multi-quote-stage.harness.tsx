@@ -110,6 +110,28 @@ const SPECS: readonly MockSpec[] = [
     drift: -40,
     volBase: 110,
   },
+  {
+    instrument: { market: 'us', symbol: 'AAPL', name: '苹果' },
+    prevClose: 229.5,
+    lastPrice: 232.1,
+    startHourUtc: 14, // 09:30 NY
+    startMinute: 30,
+    barsCount: 80,
+    amp: 0.7,
+    drift: 2.6,
+    volBase: 18000,
+  },
+  {
+    instrument: { market: 'crypto', symbol: 'BTC/USDT', name: 'Bitcoin' },
+    prevClose: 95400,
+    lastPrice: 96280,
+    startHourUtc: 1,
+    startMinute: 0,
+    barsCount: 90,
+    amp: 260,
+    drift: 880,
+    volBase: 420,
+  },
 ]
 
 function buildIntradayKlines(spec: MockSpec, seedIdx: number): Kline[] {
@@ -244,6 +266,8 @@ const watchlists = createObservable<Watchlists>({
   cn: [SPECS[0]!.instrument, SPECS[1]!.instrument, SPECS[4]!.instrument],
   hk: [SPECS[2]!.instrument, SPECS[3]!.instrument],
   futures: [SPECS[5]!.instrument],
+  us: [SPECS[6]!.instrument],
+  crypto: [SPECS[7]!.instrument],
 })
 const groups = createObservable<WatchlistGroupsState>({
   groups: [{ id: 'g1', name: '养殖与权重', createdAt: 1 }],
@@ -323,9 +347,14 @@ window.__uiHarness = {
         const col2X = Math.abs(rects[2].x - rects[5].x) <= 1;
         const noHorzOverflow = document.documentElement.scrollWidth <= document.documentElement.clientWidth;
         const canvases = [...document.querySelectorAll('[data-dshtrading-mq-cell] canvas')].filter(c => c.getBoundingClientRect().width > 50 && c.getBoundingClientRect().height > 20);
+        const colorTicks = document.querySelectorAll('[data-dshtrading-mq-color-tick]').length;
+        const breaks = document.querySelectorAll('[data-dshtrading-mq-break]').length;
+        const readouts = document.querySelectorAll('[data-dshtrading-mq-readout]').length;
+        const pagerText = document.querySelector('[data-mq-pager]')?.textContent || '';
+        const syncPressed = document.querySelector('[data-sync-crosshair-btn]')?.getAttribute('aria-pressed') === 'true';
         return {
-          ok: row0Y && row1Y && col0X && col1X && col2X && noHorzOverflow && canvases.length >= 6,
-          detail: 'cells=' + rects.length + ' aligned=' + (row0Y && row1Y && col0X && col1X && col2X) + ' noOverflow=' + noHorzOverflow + ' canvases=' + canvases.length,
+          ok: row0Y && row1Y && col0X && col1X && col2X && noHorzOverflow && canvases.length >= 6 && colorTicks >= 6 && breaks >= 6 && readouts === 6 && pagerText.includes('1-6 / 8') && syncPressed,
+          detail: 'cells=' + rects.length + ' aligned=' + (row0Y && row1Y && col0X && col1X && col2X) + ' noOverflow=' + noHorzOverflow + ' colorTicks=' + colorTicks + ' breaks=' + breaks + ' readouts=' + readouts + ' pager=' + pagerText + ' sync=' + syncPressed,
         };
       })()`,
     },
@@ -389,7 +418,9 @@ window.__uiHarness = {
         document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
         await new Promise(r => setTimeout(r, 100));
         document.querySelector('[data-layout-btn="2x2"]')?.click();
-        await new Promise(r => setTimeout(r, 250));
+        await new Promise(r => setTimeout(r, 200));
+        document.querySelector('[data-mq-pager] button[aria-label="下一页"]')?.click();
+        await new Promise(r => setTimeout(r, 350));
       })()`,
       expect: `(() => {
         const rects = window.__mqH.cellRects();
@@ -398,12 +429,17 @@ window.__uiHarness = {
           && Math.abs(rects[2].y - rects[3].y) <= 1
           && Math.abs(rects[0].x - rects[2].x) <= 1
           && Math.abs(rects[1].x - rects[3].x) <= 1;
-        return { ok: aligned, detail: 'cells=' + rects.length + ' aligned2x2=' + aligned };
+        const pagerText = document.querySelector('[data-mq-pager]')?.textContent || '';
+        const text = document.body.textContent || '';
+        const hasPage2 = pagerText.includes('5-8 / 8') && text.includes('AAPL') && text.includes('BTC/USDT');
+        return { ok: aligned && hasPage2, detail: 'cells=' + rects.length + ' aligned2x2=' + aligned + ' pager=' + pagerText };
       })()`,
     },
     {
       name: 'maximized-cell',
       run: `(async () => {
+        document.querySelector('[data-mq-pager] button[aria-label="上一页"]')?.click();
+        await new Promise(r => setTimeout(r, 250));
         const cell0 = document.querySelector('[data-dshtrading-mq-cell="slot-0"]');
         cell0.querySelector('button[aria-label="放大窗口"]')?.click();
         await new Promise(r => setTimeout(r, 250));

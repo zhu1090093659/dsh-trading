@@ -39,6 +39,7 @@ export interface MultiQuoteState {
   layout: MultiQuoteLayout
   focusedIndex: number
   maximizedCellId: string | null
+  syncCrosshair: boolean
   cells: MultiQuoteCellConfig[]
 }
 
@@ -52,6 +53,8 @@ export interface MultiQuoteStore extends WritableObservable<MultiQuoteState> {
   setFocusedIndex(index: number): void
   toggleMaximized(cellId: string): void
   exitMaximized(): void
+  toggleSyncCrosshair(): void
+  swapCells(indexA: number, indexB: number): void
   loadInstruments(instruments: readonly Instrument[]): void
   seedIfUninitialized(watchlists: Watchlists, selection?: SelectionState | null, markets?: readonly MarketId[]): void
 }
@@ -104,6 +107,7 @@ function sanitizeState(raw: unknown): MultiQuoteState {
       layout: '3x2',
       focusedIndex: 0,
       maximizedCellId: null,
+      syncCrosshair: true,
       cells: emptyCells,
     }
   }
@@ -138,6 +142,7 @@ function sanitizeState(raw: unknown): MultiQuoteState {
     layout,
     focusedIndex,
     maximizedCellId: maxId,
+    syncCrosshair: obj.syncCrosshair !== false,
     cells,
   }
 }
@@ -284,6 +289,51 @@ export function createMultiQuoteStore(initialSeed?: MultiQuoteCellConfig[]): Mul
       const current = store.getSnapshot()
       if (current.maximizedCellId === null) return
       commit({ ...current, maximizedCellId: null })
+    },
+    toggleSyncCrosshair() {
+      const current = store.getSnapshot()
+      commit({ ...current, syncCrosshair: !current.syncCrosshair })
+    },
+    swapCells(indexA, indexB) {
+      if (
+        indexA < 0
+        || indexA >= MAX_MULTI_QUOTE_SLOTS
+        || indexB < 0
+        || indexB >= MAX_MULTI_QUOTE_SLOTS
+        || indexA === indexB
+      ) return
+      const current = store.getSnapshot()
+      const a = current.cells[indexA]
+      const b = current.cells[indexB]
+      if (a === undefined || b === undefined) return
+      const cells = current.cells.map((cell, i) => {
+        if (i === indexA) {
+          return {
+            id: cell.id,
+            instrument: b.instrument,
+            interval: b.interval,
+            mainIndicators: [...b.mainIndicators],
+            subIndicator: b.subIndicator,
+          }
+        }
+        if (i === indexB) {
+          return {
+            id: cell.id,
+            instrument: a.instrument,
+            interval: a.interval,
+            mainIndicators: [...a.mainIndicators],
+            subIndicator: a.subIndicator,
+          }
+        }
+        return cell
+      })
+      const visibleCount = MULTI_QUOTE_LAYOUTS[current.layout].count
+      commit({
+        ...current,
+        initialized: true,
+        focusedIndex: Math.max(0, Math.min(visibleCount - 1, indexB)),
+        cells,
+      })
     },
     loadInstruments(instruments) {
       const current = store.getSnapshot()

@@ -75,6 +75,7 @@
 
 .layoutBtn:focus-visible,
 .toolbarBtn:focus-visible,
+.pagerBtn:focus-visible,
 .cellActionBtn:focus-visible,
 .cellIntervalBtn:focus-visible,
 .cellDetailBtn:focus-visible,
@@ -119,6 +120,51 @@
   border-color: var(--dsw-futu-accent-border);
   background: var(--dsw-futu-accent-subtle);
   color: var(--dsw-futu-accent-text);
+}
+
+.pagerGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  height: 26px;
+  padding: 0 4px;
+  border-radius: var(--dsw-futu-radius-md);
+  border: 1px solid var(--dsw-futu-border-default);
+  background: var(--dsw-futu-bg-base);
+}
+
+.pagerBtn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--dsw-futu-text-secondary);
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: var(--dsw-futu-radius-xs);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s;
+}
+
+.pagerBtn:hover:not(:disabled) {
+  color: var(--dsw-futu-text-primary);
+  background: var(--dsw-futu-bg-surface-hover);
+}
+
+.pagerBtn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+.pagerLabel {
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-futu-text-secondary);
+  padding: 0 4px;
+  white-space: nowrap;
 }
 
 .menuPanel {
@@ -236,13 +282,21 @@
 }
 
 .cell[data-focused='true'] {
-  box-shadow: inset 0 0 0 1.5px var(--dsw-futu-border-active);
+  box-shadow: inset 0 2px 0 0 var(--dsw-futu-border-active);
+}
+
+.cell[data-dragging='true'] {
+  opacity: 0.55;
+}
+
+.cell[data-drop-target='true'] {
+  box-shadow: inset 0 0 0 2px var(--dsw-futu-border-active);
 }
 
 /* 格头 */
 .cellHead {
   flex: none;
-  height: 28px;
+  height: 25px;
   padding: 0 8px;
   display: flex;
   align-items: center;
@@ -251,6 +305,14 @@
   border-bottom: 1px solid var(--dsw-futu-border-subtle);
   background: var(--dsw-futu-bg-surface);
   user-select: none;
+}
+
+.cellHead[data-draggable='true'] {
+  cursor: grab;
+}
+
+.cellHead[data-draggable='true']:active {
+  cursor: grabbing;
 }
 
 .cellIdent {
@@ -322,15 +384,23 @@
   border: none;
   background: transparent;
   color: var(--dsw-futu-text-secondary);
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   padding: 0;
   border-radius: var(--dsw-futu-radius-xs);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  transition: background-color 0.12s, color 0.12s;
+  opacity: 0.42;
+  transition: background-color 0.12s, color 0.12s, opacity 0.14s;
+}
+
+.cell:hover .cellActionBtn,
+.cell:focus-within .cellActionBtn,
+.cell[data-focused='true'] .cellActionBtn,
+.cellActionBtn.cellActionAlwaysVisible {
+  opacity: 1;
 }
 
 .cellActionBtn:hover {
@@ -338,10 +408,20 @@
   background: var(--dsw-futu-bg-surface-hover);
 }
 
+@keyframes mqSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.iconSpin {
+  animation: mqSpin 0.8s linear infinite;
+}
+
 /* 二级周期栏 */
 .cellToolbar {
   flex: none;
-  height: 24px;
+  height: 21px;
   padding: 0 8px;
   display: flex;
   align-items: center;
@@ -363,7 +443,7 @@
   border: none;
   background: transparent;
   color: var(--dsw-futu-text-secondary);
-  height: 20px;
+  height: 18px;
   padding: 0 6px;
   border-radius: var(--dsw-futu-radius-xs);
   font-size: 11px;
@@ -392,7 +472,7 @@
   border: none;
   background: transparent;
   color: var(--dsw-futu-text-secondary);
-  height: 20px;
+  height: 18px;
   padding: 0 5px;
   border-radius: var(--dsw-futu-radius-xs);
   font-size: 11px;
@@ -410,18 +490,14 @@
   background: var(--dsw-futu-bg-surface-hover);
 }
 
-/* 单行读数条 */
-.cellReadout {
-  flex: none;
-  height: 18px;
-  padding: 0 8px;
-  display: flex;
-  align-items: center;
+/* 浮层单行读数（叠加在主图上缘留空区） */
+.floatingReadout {
+  display: inline-flex;
+  align-items: baseline;
   gap: 8px;
   font-size: 10.5px;
   font-variant-numeric: tabular-nums;
   color: var(--dsw-futu-text-secondary);
-  overflow: hidden;
   white-space: nowrap;
 }
 
@@ -504,7 +580,7 @@
 /* 底部指标条 */
 .cellIndBar {
   flex: none;
-  height: 22px;
+  height: 20px;
   padding: 0 8px;
   display: flex;
   align-items: center;
@@ -532,7 +608,7 @@
   border: none;
   background: transparent;
   color: var(--dsw-futu-text-muted);
-  height: 18px;
+  height: 16px;
   padding: 0 5px;
   border-radius: var(--dsw-futu-radius-xs);
   font-size: 10.5px;
@@ -557,7 +633,7 @@
 /* 换股搜索弹层 */
 .pickerPopover {
   position: absolute;
-  top: 30px;
+  top: 27px;
   left: 8px;
   z-index: 45;
   width: min(272px, calc(100% - 16px));

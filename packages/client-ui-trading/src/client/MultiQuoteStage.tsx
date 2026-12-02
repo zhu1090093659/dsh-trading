@@ -5,11 +5,14 @@
  * - 左侧自选列表点击联动当前聚焦槽位；单格「详情」或双击格头跳回单股行情
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import type { UTCTimestamp } from 'lightweight-charts'
 import { fetchMarkets, fetchTickers } from './api.ts'
 import { colorModeStore } from './color-mode.ts'
 import type { MarketLocaleKey } from './contract.ts'
 import { TICKERS_CHUNK } from './holdings-store.ts'
-import { IconChevronDown, IconGridPreset, IconMinimize } from './icons.tsx'
+import {
+  IconChevronDown, IconChevronLeft, IconChevronRight, IconCrosshair, IconGridPreset, IconMinimize,
+} from './icons.tsx'
 import { publishMarketProviders, useMarketCapabilities } from './market-providers.ts'
 import { MARKET_TAB_KEY } from './market-vocab.ts'
 import { MultiQuoteCell } from './MultiQuoteCell.tsx'
@@ -63,6 +66,12 @@ function rowKey(market: MarketId, symbol: string): string {
   return `${market}:${symbol}`
 }
 
+type PagerSource =
+  | { readonly kind: 'all' }
+  | { readonly kind: 'pinned' }
+  | { readonly kind: 'group'; readonly id: string }
+  | { readonly kind: 'market'; readonly market: MarketId }
+
 export function MultiQuoteStage({
   t,
   useSelection,
@@ -87,6 +96,11 @@ export function MultiQuoteStage({
   const [tickers, setTickers] = useState<Record<string, Ticker>>({})
   const [syncMenuOpen, setSyncMenuOpen] = useState(false)
   const [loadMenuOpen, setLoadMenuOpen] = useState(false)
+  const [syncedHover, setSyncedHover] = useState<{ cellId: string; time: UTCTimestamp } | null>(null)
+  const [dragSourceIndex, setDragSourceIndex] = useState<number | null>(null)
+  const [dragTargetIndex, setDragTargetIndex] = useState<number | null>(null)
+  const [pagerSource, setPagerSource] = useState<PagerSource>({ kind: 'all' })
+  const [pagerPage, setPagerPage] = useState(0)
   const syncMenuRef = useRef<HTMLDivElement | null>(null)
   const loadMenuRef = useRef<HTMLDivElement | null>(null)
 
@@ -160,6 +174,12 @@ export function MultiQuoteStage({
     ? visibleCells.find(c => c.id === state.maximizedCellId) ?? null
     : null
   const activeCells = maximizedCell !== null ? [maximizedCell] : visibleCells
+
+  useEffect(() => {
+    if (!state.syncCrosshair || maximizedCell !== null) {
+      setSyncedHover(null)
+    }
+  }, [state.syncCrosshair, maximizedCell])
 
   // 将可视格按市场分组为「常驻轮询组」与「按需组（global）」
   const { residentGroups, onDemandGroups, residentKey, onDemandKey } = useMemo(() => {
@@ -258,6 +278,38 @@ export function MultiQuoteStage({
     return out
   }, [allWatchlistInstruments, groupsState.pinned])
 
+  const pagerList = useMemo(() => {
+    if (pagerSource.kind === 'pinned') return pinnedInstruments
+    if (pagerSource.kind === 'group') return allWatchlistInstruments.filter(it => it.groups?.includes(pagerSource.id))
+    if (pagerSource.kind === 'market') return rowsFor(watchlists, pagerSource.market)
+    return allWatchlistInstruments
+  }, [pagerSource, allWatchlistInstruments, pinnedInstruments, watchlists])
+
+  const pageSize = layoutSpec.count
+  const totalPages = Math.max(1, Math.ceil(pagerList.length / pageSize))
+  const safePage = Math.min(pagerPage, totalPages - 1)
+  const pageStart = safePage * pageSize + 1
+  const pageEnd = Math.min(pagerList.length, (safePage + 1) * pageSize)
+
+  const selectPagerAndLoad = (nextSource: PagerSource, list: readonly Instrument[]): void => {
+    setPagerSource(nextSource)
+    setPagerPage(0)
+    store.loadInstruments(list.slice(0, pageSize))
+    setLoadMenuOpen(false)
+  }
+
+  const stepPager = (delta: -1 | 1): void => {
+    const next = Math.max(0, Math.min(totalPages - 1, safePage + delta))
+    if (next === safePage) return
+    setPagerPage(next)
+    store.loadInstruments(pagerList.slice(next * pageSize, (next + 1) * pageSize))
+  }
+
+  const refreshSingleTicker = (instrument: Instrument): void => {
+    const batch = new Map<MarketId, string[]>([[instrument.market, [instrument.symbol]]])
+    void pollBatchGroups(batch)
+  }
+
   return (
     <div className={css.stage} data-dshtrading-multi-quote="">
       {/* 顶部控制栏 */}
@@ -317,6 +369,19 @@ export function MultiQuoteStage({
               </div>
             )}
           </div>
+
+          <button
+            type="button"
+            className={css.toolbarBtn}
+            aria-pressed={state.syncCrosshair}
+            data-active={state.syncCrosshair ? 'true' : undefined}
+            data-sync-crosshair-btn=""
+            title={t('multiQuote.syncCrosshairTitle')}
+            onClick={() => { store.toggleSyncCrosshair() }}
+          >
+            <IconCrosshair size={12} />
+            <span>{t('multiQuote.syncCrosshair')}</span>
+          </button>
         </div>
 
         <div className={css.controlsRight}>
@@ -330,6 +395,34 @@ export function MultiQuoteStage({
               <IconMinimize size={12} />
               <span>{t('multiQuote.exitMaximize')}</span>
             </button>
+          )}
+
+          {pagerList.length > pageSize && maximizedCell === null && (
+            <div className={css.pagerGroup} data-mq-pager="">
+              <button
+                type="button"
+                className={css.pagerBtn}
+                disabled={safePage <= 0}
+                aria-label={t('multiQuote.pager.prev')}
+                title={t('multiQuote.pager.prev')}
+                onClick={() => { stepPager(-1) }}
+              >
+                <IconChevronLeft size={11} />
+              </button>
+              <span className={css.pagerLabel}>
+                {t('multiQuote.pager.range', { start: pageStart, end: pageEnd, total: pagerList.length })}
+              </span>
+              <button
+                type="button"
+                className={css.pagerBtn}
+                disabled={safePage >= totalPages - 1}
+                aria-label={t('multiQuote.pager.next')}
+                title={t('multiQuote.pager.next')}
+                onClick={() => { stepPager(1) }}
+              >
+                <IconChevronRight size={11} />
+              </button>
+            </div>
           )}
 
           <div className={css.menuAnchor} ref={loadMenuRef}>
@@ -352,10 +445,7 @@ export function MultiQuoteStage({
                   type="button"
                   role="menuitem"
                   className={css.menuItem}
-                  onClick={() => {
-                    store.loadInstruments(allWatchlistInstruments)
-                    setLoadMenuOpen(false)
-                  }}
+                  onClick={() => { selectPagerAndLoad({ kind: 'all' }, allWatchlistInstruments) }}
                 >
                   {t('multiQuote.loadAllWatchlist')}
                 </button>
@@ -364,10 +454,7 @@ export function MultiQuoteStage({
                     type="button"
                     role="menuitem"
                     className={css.menuItem}
-                    onClick={() => {
-                      store.loadInstruments(pinnedInstruments)
-                      setLoadMenuOpen(false)
-                    }}
+                    onClick={() => { selectPagerAndLoad({ kind: 'pinned' }, pinnedInstruments) }}
                   >
                     {t('multiQuote.loadPinned')}
                   </button>
@@ -383,8 +470,7 @@ export function MultiQuoteStage({
                         className={css.menuItem}
                         onClick={() => {
                           const groupItems = allWatchlistInstruments.filter(it => it.groups?.includes(group.id))
-                          store.loadInstruments(groupItems)
-                          setLoadMenuOpen(false)
+                          selectPagerAndLoad({ kind: 'group', id: group.id }, groupItems)
                         }}
                       >
                         {group.name}
@@ -400,8 +486,7 @@ export function MultiQuoteStage({
                     role="menuitem"
                     className={css.menuItem}
                     onClick={() => {
-                      store.loadInstruments(rowsFor(watchlists, market))
-                      setLoadMenuOpen(false)
+                      selectPagerAndLoad({ kind: 'market', market }, rowsFor(watchlists, market))
                     }}
                   >
                     {t(MARKET_TAB_KEY[market])}
@@ -430,6 +515,12 @@ export function MultiQuoteStage({
             const ticker = cell.instrument !== null
               ? tickers[rowKey(cell.instrument.market, cell.instrument.symbol)]
               : undefined
+            const syncedHoverTime = state.syncCrosshair
+              && maximizedCell === null
+              && syncedHover !== null
+              && syncedHover.cellId !== cell.id
+              ? syncedHover.time
+              : null
             return (
               <MultiQuoteCell
                 key={cell.id}
@@ -445,6 +536,9 @@ export function MultiQuoteStage({
                 watchlists={watchlists}
                 markets={markets}
                 colorMode={colorMode}
+                syncedHoverTime={syncedHoverTime}
+                dragging={dragSourceIndex === slotIndex}
+                dropTarget={dragSourceIndex !== null && dragSourceIndex !== slotIndex && dragTargetIndex === slotIndex}
                 onFocus={() => { store.setFocusedIndex(slotIndex) }}
                 onSelectInstrument={(inst) => { store.setCellInstrument(slotIndex, inst) }}
                 onClearInstrument={() => { store.setCellInstrument(slotIndex, null) }}
@@ -453,6 +547,35 @@ export function MultiQuoteStage({
                 onSetSubIndicator={(id) => { store.setCellSubIndicator(slotIndex, id) }}
                 onToggleMaximize={() => { store.toggleMaximized(cell.id) }}
                 onOpenDetail={onOpenSingleQuote}
+                onRefreshTicker={refreshSingleTicker}
+                onHoverTimeChange={(time) => {
+                  if (!state.syncCrosshair || maximizedCell !== null) return
+                  if (time !== null) {
+                    setSyncedHover({ cellId: cell.id, time })
+                  } else {
+                    setSyncedHover(prev => (prev?.cellId === cell.id ? null : prev))
+                  }
+                }}
+                onDragStartCell={(idx) => {
+                  setDragSourceIndex(idx)
+                  setDragTargetIndex(null)
+                }}
+                onDragOverCell={(idx) => {
+                  if (dragSourceIndex !== null && dragSourceIndex !== idx) {
+                    setDragTargetIndex(idx)
+                  }
+                }}
+                onDropOnCell={(idx) => {
+                  if (dragSourceIndex !== null && dragSourceIndex !== idx) {
+                    store.swapCells(dragSourceIndex, idx)
+                  }
+                  setDragSourceIndex(null)
+                  setDragTargetIndex(null)
+                }}
+                onDragEndCell={() => {
+                  setDragSourceIndex(null)
+                  setDragTargetIndex(null)
+                }}
               />
             )
           })}

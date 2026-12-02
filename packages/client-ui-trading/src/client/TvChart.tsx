@@ -17,7 +17,7 @@
  * - 当前最新价水平虚线与坐标轴实心价签
  * - 紧凑网格与等宽数字
  */
-import { memo, useEffect, useMemo, useRef, useState } from 'react'
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   AreaSeries, CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart, createSeriesMarkers,
 } from 'lightweight-charts'
@@ -25,14 +25,14 @@ import type {
   AutoscaleInfo, Coordinate, IChartApi, IPriceLine, ISeriesApi, ISeriesMarkersPluginApi, Logical, LogicalRange, MouseEventParams, SeriesType, Time, UTCTimestamp,
 } from 'lightweight-charts'
 import type { BarPrice, PriceFormatCustom } from 'lightweight-charts'
-import { fmtAxis, priceDigits } from './format.ts'
+import { fmtAxis, fmtCompact, priceDigits, type CompactLocale } from './format.ts'
 import { AXIS_FONT_FAMILY, AXIS_FONT_SIZE, AXIS_SCALE_MARGIN, axisMinimumWidth, percentAxisRef, percentLabel, percentLabelCandidates } from './axis-width.ts'
 import { getColorPalette, type ColorMode } from './color-mode.ts'
 import { resolveHistogramBarColor, resolveOutputColor } from './indicator-color.ts'
 import { isDarkTheme, useDarkTheme } from './theme-mode.ts'
 import { chartXToContainerX, containerXToChartX, visibleDayMarkXs } from './chart-coordinate.ts'
 import { fiveDayWheelStep, viewportResetStrategy } from './five-day-series.ts'
-import { computeSymmetricBounds } from './multi-quote-intraday.ts'
+import { computeIntradayColorTicks, computeSymmetricBounds, intradayVisibleLogicalRange } from './multi-quote-intraday.ts'
 import type { IndicatorOutput } from '@dshtrading/indicators'
 import type { Kline } from './types.ts'
 
@@ -176,6 +176,22 @@ export interface TvChartProps {
    * 分时右侧未来交易时段的空白时间戳（UTCTimestamp 升序，用于铺满完整交易时段横轴）。
    */
   whitespaceTimes?: readonly UTCTimestamp[] | undefined
+  /**
+   * 浮于主图左上角的单行读数内容（用于在紧凑网格里替代独立读数栏）。
+   */
+  topReadout?: ReactNode | undefined
+  /**
+   * 午休/休市分界时刻（UTCTimestamp 升序，用于绘制纵向虚分隔线）。
+   */
+  sessionBreakTimes?: readonly UTCTimestamp[] | undefined
+  /**
+   * 外部联动十字线指向的 K 线逻辑下标（null/undefined = 清除）。
+   */
+  externalHoverIndex?: number | null | undefined
+  /**
+   * 成交量紧凑单位口径（zh / en，缺省 'zh'）。
+   */
+  volumeLocale?: CompactLocale | undefined
 }
 
 export function IndicatorPaneTitle(props: { title?: string | undefined; live?: true | undefined; liveText?: string | undefined }): React.JSX.Element {
@@ -400,6 +416,26 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
   const subRefs = useRef(new Map<string, Map<string, ISeriesApi<SeriesType>>>())
   /** 各 pane 顶缘 y 坐标（legend overlay 定位用）；空数组 = 尚未测量。 */
   const [paneTops, setPaneTops] = useState<number[]>([])
+  /** 双轴像素宽与时轴高（浮层读数 / 午休线 / 分色刻度定位复用）。 */
+  const [paneAxes, setPaneAxes] = useState<{ left: number; right: number; timeAxisHeight: number }>({
+    left: 0,
+    right: 0,
+    timeAxisHeight: 0,
+  })
+  /** 分时午休纵向虚线 X 坐标列表（容器坐标系）。 */
+  const [breakXs, setBreakXs] = useState<number[]>([])
+  /** 分时分色双轴刻度与水平引导线快照。 */
+  const [intradayAxes, setIntradayAxes] = useState<{
+    leftWidth: number
+    rightWidth: number
+    pane0Height: number
+    lastY: number | null
+    ticks: Array<{ y: number; priceText: string; pctText: string; direction: 'up' | 'flat' | 'down' }>
+  } | null>(null)
+  /** 本地悬停十字线 y 坐标（避免分色刻度字样压到悬停浮标）。 */
+  const [localCrosshairY, setLocalCrosshairY] = useState<number | null>(null)
+  /** 本地指针是否位于本图内（true 时不让外部联动覆盖本地十字线）。 */
+  const isLocalHoverRef = useRef(false)
   /** 最新 props 快照，供只跑一次的 chart 工厂与事件回调读取。 */
   const propsRef = useRef(props)
   propsRef.current = props
@@ -409,6 +445,8 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
   const dayStartSet = useMemo(() => new Set(dayStarts ?? []), [dayStarts])
   const dayStartSetRef = useRef(dayStartSet)
   dayStartSetRef.current = dayStartSet
+
+  const useColoredIntradayAxes = isIntradayChart && fixedPercentRef !== null
 
   /** 参考价变化后 rAF 去抖刷新镜像 formatter（新 formatter 对象强制轴重绘）。 */
   const scheduleMirrorFormatRefresh = (): void => {
@@ -422,13 +460,19 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     })
   }
 
-  /** 分时视窗契约：从开盘第一分钟（0）铺满至收盘最后留白槽（total - 1）。 */
+  /** 分时视窗契约：从开盘第一分钟（0）铺满至收盘，并按绘图区像素宽留出防裁切右槽。 */
   const fitIntradaySession = (chart: IChartApi): void => {
     const total = propsRef.current.bars.length + (propsRef.current.whitespaceTimes?.length ?? 0)
-    if (total <= 0) return
+    const containerWidth = containerRef.current?.clientWidth ?? 400
+    const leftW = chart.priceScale('left', 0).width()
+    const rightW = chart.priceScale('right', 0).width()
+    const axesW = leftW + rightW > 0 ? leftW + rightW : 96
+    const plotW = Math.max(120, containerWidth - axesW)
+    const range = intradayVisibleLogicalRange(total, plotW)
+    if (range === null) return
     chart.timeScale().setVisibleLogicalRange({
-      from: 0 as Logical,
-      to: Math.max(0, total - 1) as Logical,
+      from: range.from as Logical,
+      to: range.to as Logical,
     })
   }
 
@@ -438,10 +482,28 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     if (container === null) return
     const darkNow = isDarkTheme()
     const initialTheme = getChartThemeOptions(darkNow)
+    const compactMargins = { top: 0.14, bottom: 0.05 }
+    const coloredInit = isIntradayChart && percentAxisRef(propsRef.current.percentRef) !== null
     const chart = createChart(container, {
       ...initialTheme,
       ...(isCompact ? {
         layout: { ...initialTheme.layout, fontSize: 10, attributionLogo: false },
+        leftPriceScale: {
+          ...initialTheme.leftPriceScale,
+          scaleMargins: compactMargins,
+          ...(coloredInit ? { textColor: 'rgba(0,0,0,0)' } : {}),
+        },
+        rightPriceScale: {
+          ...initialTheme.rightPriceScale,
+          scaleMargins: compactMargins,
+          ...(coloredInit ? { textColor: 'rgba(0,0,0,0)' } : {}),
+        },
+      } : coloredInit ? {
+        leftPriceScale: { ...initialTheme.leftPriceScale, textColor: 'rgba(0,0,0,0)' },
+        rightPriceScale: { ...initialTheme.rightPriceScale, textColor: 'rgba(0,0,0,0)' },
+      } : {}),
+      ...(coloredInit ? {
+        grid: { ...initialTheme.grid, horzLines: { ...initialTheme.grid.horzLines, visible: false } },
       } : {}),
       localization: {
         timeFormatter: (time: Time): string => {
@@ -555,9 +617,16 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
         || param.logical < 0
         || Math.round(param.logical) >= propsRef.current.bars.length
       ) {
+        isLocalHoverRef.current = false
+        setLocalCrosshairY(prev => (prev === null ? prev : null))
         propsRef.current.onHoverIndex(null)
         propsRef.current.onMarkerHover?.(null)
         return
+      }
+      isLocalHoverRef.current = true
+      if (isIntradayChart) {
+        const nextY = param.point !== undefined && Number.isFinite(param.point.y) ? param.point.y : null
+        setLocalCrosshairY(prev => (prev !== null && nextY !== null && Math.abs(prev - nextY) < 1 ? prev : nextY))
       }
       propsRef.current.onHoverIndex(param.logical)
       propsRef.current.onMarkerHover?.(hitTestMarker(param, propsRef, chart, mainSeries, container, markerMetaRef))
@@ -566,6 +635,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
 
     return () => {
       cancelAnimationFrame(mirrorFormatRafRef.current)
+      isLocalHoverRef.current = false
       chart.unsubscribeCrosshairMove(onCrosshair)
       chart.timeScale().unsubscribeVisibleLogicalRangeChange(syncRefPrice)
       markerPluginRef.current?.detach()
@@ -611,13 +681,23 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     })
   }, [isIntradayChart, fixedPercentRef, dark])
 
-  // 主题热切换（浅色 ↔ 深色动态 applyOptions）：只重放随主题变化的视觉选项。时轴几何与
-  // autoSize 是创建期结构键，重放会让库重排可见范围 / 重新量测容器 = 清掉缩放与平移。
+  // 主题与分时分色双轴同步（浅色 ↔ 深色及 fixedPercentRef 变化时安全重放视觉选项）。
   useEffect(() => {
     const chart = chartRef.current
     if (chart === null) return
     const visual = getChartThemeVisualOptions(dark)
-    chart.applyOptions(isCompact ? { ...visual, layout: { ...visual.layout, fontSize: 10, attributionLogo: false } } : visual)
+    const margins = isCompact ? { top: 0.14, bottom: 0.05 } : { top: AXIS_SCALE_MARGIN, bottom: AXIS_SCALE_MARGIN }
+    const axisText = useColoredIntradayAxes ? 'rgba(0,0,0,0)' : visual.layout.textColor
+    chart.applyOptions({
+      ...visual,
+      ...(isCompact ? { layout: { ...visual.layout, fontSize: 10, attributionLogo: false } } : {}),
+      grid: {
+        ...visual.grid,
+        horzLines: { ...visual.grid.horzLines, visible: !useColoredIntradayAxes },
+      },
+      leftPriceScale: { ...visual.leftPriceScale, scaleMargins: margins, textColor: axisText },
+      rightPriceScale: { ...visual.rightPriceScale, scaleMargins: margins, textColor: axisText },
+    })
     if (isIntradayChart) {
       ;(candleRef.current as ISeriesApi<'Area'> | null)?.applyOptions({
         lineColor: dark ? '#60a5fa' : '#2563eb',
@@ -625,7 +705,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
         bottomColor: dark ? 'rgba(96, 165, 250, 0.02)' : 'rgba(37, 99, 235, 0.01)',
       })
     }
-  }, [dark, isIntradayChart, isCompact])
+  }, [dark, isIntradayChart, isCompact, useColoredIntradayAxes])
 
   // 涨跌配色热切换：蜡烛换色（分时线主色不随红涨绿跌变化；成交量由 `vol` 指标按自己的语义色渲染）。
   useEffect(() => {
@@ -912,26 +992,27 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     }
   }, [isIntradayChart, dataKey, bars.length, props.whitespaceTimes?.length, isCompact])
 
-  // ---- pane 几何测量：legend overlay 定位用 ----
-  // pane 高度随指标增删 / 容器 resize / 分隔线拖拽变化。v5 无 pane DOM 入口，
-  // 以 getHeight 累加 + 容器高反推分隔条厚度定位。声明在指标同步之后，同一
-  // 提交内先建 pane 再测量；rAF 等 layout 落定。
+  // ---- pane 几何、午休分界线与分时分色双轴坐标测量（与指标/缩放/theme 同源） ----
   useEffect(() => {
     const container = containerRef.current
     const chart = chartRef.current
     if (container === null || chart === null) return
+    let raf = 0
     const measure = (): void => {
       if (chartRef.current !== chart) return
       const panes = chart.panes()
       if (panes.length === 0) {
-        setPaneTops([])
+        setPaneTops(cur => (cur.length === 0 ? cur : []))
+        setBreakXs(cur => (cur.length === 0 ? cur : []))
+        setIntradayAxes(cur => (cur === null ? cur : null))
         return
       }
       const heights = panes.map(pane => pane.getHeight())
       // 容器高 = Σpane 高 + Σ分隔条 + 底部时间轴；先扣时间轴再反推分隔条厚度，
-      // 否则分隔条被高估 timeAxis/(panes-1)，pane 越靠后 legend 下漂越多
-      //（末位 pane 恰好多漂一整条时间轴高度，legend 落进绘图区中段与图形重叠）。
+      // 否则分隔条被高估 timeAxis/(panes-1)，pane 越靠后 legend 下漂越多。
       const timeAxisHeight = chart.timeScale().height()
+      const leftWidth = chart.priceScale('left', 0).width()
+      const rightWidth = chart.priceScale('right', 0).width()
       const gapsTotal = panes.length > 1
         ? Math.max(0, container.clientHeight - heights.reduce((sum, height) => sum + height, 0) - timeAxisHeight)
         : 0
@@ -942,19 +1023,93 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
         tops.push(acc)
         acc += height + separator
       }
-      setPaneTops(tops)
+      setPaneTops(cur => (cur.length === tops.length && cur.every((v, i) => v === tops[i]) ? cur : tops))
+      setPaneAxes(cur => (
+        cur.left === leftWidth && cur.right === rightWidth && cur.timeAxisHeight === timeAxisHeight
+          ? cur
+          : { left: leftWidth, right: rightWidth, timeAxisHeight }
+      ))
+
+      const breaks = propsRef.current.sessionBreakTimes ?? []
+      const nextBreaks: number[] = []
+      const plotRight = Math.max(leftWidth, container.clientWidth - rightWidth)
+      for (const ts of breaks) {
+        const cx = chart.timeScale().timeToCoordinate(ts)
+        if (cx === null) continue
+        const x = leftWidth + Number(cx)
+        if (x > leftWidth + 1 && x < plotRight - 1) nextBreaks.push(Math.round(x))
+      }
+      setBreakXs(cur => (cur.length === nextBreaks.length && cur.every((v, i) => v === nextBreaks[i]) ? cur : nextBreaks))
+
+      const series = candleRef.current
+      const refNow = percentAxisRef(propsRef.current.percentRef)
+      const barsNow = propsRef.current.bars
+      const pane0Height = heights[0] ?? 0
+      if (!isIntradayChart || refNow === null || series === null || barsNow.length === 0 || pane0Height <= 0) {
+        setIntradayAxes(cur => (cur === null ? cur : null))
+        return
+      }
+      const sym = computeSymmetricBounds(barsNow, propsRef.current.mainOverlays, refNow)
+      const rawTicks = computeIntradayColorTicks(sym, refNow)
+      const formatter = series.priceFormatter()
+      const ticks: Array<{ y: number; priceText: string; pctText: string; direction: 'up' | 'flat' | 'down' }> = []
+      for (const tick of rawTicks) {
+        const coord = series.priceToCoordinate(tick.price as BarPrice)
+        if (coord === null) continue
+        const y = Number(coord)
+        if (!Number.isFinite(y) || y < 0 || y > pane0Height) continue
+        ticks.push({
+          y,
+          priceText: formatter.format(tick.price as BarPrice),
+          pctText: percentLabel(tick.price, refNow),
+          direction: tick.direction,
+        })
+      }
+      const lastBar = barsNow[barsNow.length - 1]
+      const rawLastY = lastBar !== undefined ? series.priceToCoordinate(lastBar.close as BarPrice) : null
+      const lastY = rawLastY !== null && Number.isFinite(Number(rawLastY)) ? Number(rawLastY) : null
+      setIntradayAxes({ leftWidth, rightWidth, pane0Height, lastY, ticks })
     }
-    const raf = requestAnimationFrame(measure)
-    const observer = new ResizeObserver(measure)
+    const schedule = (): void => {
+      cancelAnimationFrame(raf)
+      raf = requestAnimationFrame(measure)
+    }
+    schedule()
+    const observer = new ResizeObserver(schedule)
     observer.observe(container)
-    // 分隔线拖拽结束（pointerup）后复测，拖拽过程允许短暂滞后。
-    container.addEventListener('pointerup', measure)
+    chart.timeScale().subscribeVisibleLogicalRangeChange(schedule)
+    container.addEventListener('pointerup', schedule)
     return () => {
       cancelAnimationFrame(raf)
       observer.disconnect()
-      container.removeEventListener('pointerup', measure)
+      if (chartRef.current === chart) {
+        chart.timeScale().unsubscribeVisibleLogicalRangeChange(schedule)
+      }
+      container.removeEventListener('pointerup', schedule)
     }
-  }, [mainOverlays, subIndicators, bars, props.colorMode, isIntradayChart, isCompact])
+  }, [mainOverlays, subIndicators, bars, props.colorMode, props.sessionBreakTimes, props.whitespaceTimes, isIntradayChart, isCompact, fixedPercentRef, dark])
+
+  // ---- 外部联动十字线（多股同列悬停时间同步；本地指针悬停优先） ----
+  useEffect(() => {
+    const chart = chartRef.current
+    const mainSeries = candleRef.current
+    if (chart === null || mainSeries === null || isLocalHoverRef.current) return
+    const idx = props.externalHoverIndex
+    if (idx === null || idx === undefined) {
+      try { chart.clearCrosshairPosition() } catch { /* ignore */ }
+      return
+    }
+    const bar = bars[idx]
+    if (bar === undefined || chart.timeScale().timeToCoordinate(bar.time) === null) {
+      try { chart.clearCrosshairPosition() } catch { /* ignore */ }
+      return
+    }
+    try {
+      chart.setCrosshairPosition(bar.close, bar.time, mainSeries)
+    } catch {
+      /* 图表尚未首帧落定时静默忽略 */
+    }
+  }, [props.externalHoverIndex, bars, isIntradayChart, isCompact])
 
   // ---- 图表交互开关的唯一一处：框选模式全关；五日级别只关滚轮（滚轮改作换档，
   // 拖拽平移保留）。传完整对象而非布尔，库的布尔展开会把滚轮一起带走。 ----
@@ -1095,6 +1250,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
   })()
 
   const monoFont = AXIS_FONT_FAMILY
+  const colorPalette = getColorPalette(props.colorMode)
 
   return (
     <div
@@ -1110,8 +1266,123 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       onPointerMove={handleRangePointerMove}
       onPointerUp={handleRangePointerUp}
       onPointerCancel={handleRangePointerCancel}
+      onPointerLeave={() => {
+        isLocalHoverRef.current = false
+        setLocalCrosshairY(prev => (prev === null ? prev : null))
+      }}
       onContextMenu={handleContextMenu}
     >
+      {/* 浮层单行读数（省出独立读数栏高度给图表） */}
+      {props.topReadout !== undefined && (
+        <div
+          data-dshtrading-mq-readout=""
+          style={{
+            position: 'absolute',
+            top: 2,
+            left: paneAxes.left + 6,
+            right: paneAxes.right + 6,
+            zIndex: 2,
+            pointerEvents: 'none',
+            overflow: 'hidden',
+            whiteSpace: 'nowrap',
+            textOverflow: 'ellipsis',
+            fontSize: 10.5,
+            fontFamily: 'var(--dsw-futu-font-mono)',
+          }}
+        >
+          {props.topReadout}
+        </div>
+      )}
+      {/* 分时午休纵向虚分隔线（A 股/港股 13:00，期货日盘 13:30） */}
+      {breakXs.map((x, index) => (
+        <div
+          key={`brk-${x}-${index}`}
+          data-dshtrading-mq-break=""
+          style={{
+            position: 'absolute',
+            top: 0,
+            bottom: paneAxes.timeAxisHeight,
+            left: x,
+            width: 1,
+            borderLeft: '1px dashed var(--dsw-futu-border-default)',
+            zIndex: 1,
+            pointerEvents: 'none',
+          }}
+        />
+      ))}
+      {/* 分时昨收上下涨跌分色刻度与对称横引导线 */}
+      {intradayAxes !== null && intradayAxes.ticks.map((tick, index) => {
+        const tickColor = tick.direction === 'up'
+          ? colorPalette.upColor
+          : tick.direction === 'down'
+            ? colorPalette.downColor
+            : 'var(--dsw-futu-text-primary)'
+        const hideLabel = (intradayAxes.lastY !== null && Math.abs(tick.y - intradayAxes.lastY) < 16)
+          || (localCrosshairY !== null && Math.abs(tick.y - localCrosshairY) < 16)
+        const labelTop = Math.max(0, Math.min(intradayAxes.pane0Height - 12, Math.round(tick.y - 6)))
+        return (
+          <div key={`caxis-${index}`} style={{ pointerEvents: 'none' }}>
+            {tick.direction !== 'flat' && (
+              <div
+                style={{
+                  position: 'absolute',
+                  top: Math.round(tick.y),
+                  left: intradayAxes.leftWidth,
+                  right: intradayAxes.rightWidth,
+                  height: 1,
+                  background: 'var(--dsw-futu-border-subtle)',
+                  zIndex: 0,
+                }}
+              />
+            )}
+            {!hideLabel && (
+              <>
+                <span
+                  data-dshtrading-mq-color-tick={tick.direction}
+                  style={{
+                    position: 'absolute',
+                    top: labelTop,
+                    left: 0,
+                    width: Math.max(0, intradayAxes.leftWidth - 6),
+                    height: 12,
+                    lineHeight: '12px',
+                    textAlign: 'right',
+                    fontSize: isCompact ? 10 : AXIS_FONT_SIZE,
+                    fontFamily: 'var(--dsw-futu-font-mono)',
+                    fontVariantNumeric: 'tabular-nums',
+                    color: tickColor,
+                    zIndex: 1,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {tick.priceText}
+                </span>
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: labelTop,
+                    right: 2,
+                    width: Math.max(0, intradayAxes.rightWidth - 8),
+                    height: 12,
+                    lineHeight: '12px',
+                    textAlign: 'left',
+                    fontSize: isCompact ? 10 : AXIS_FONT_SIZE,
+                    fontFamily: 'var(--dsw-futu-font-mono)',
+                    fontVariantNumeric: 'tabular-nums',
+                    color: tickColor,
+                    zIndex: 1,
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                  }}
+                >
+                  {tick.pctText}
+                </span>
+              </>
+            )}
+          </div>
+        )
+      })}
       {/* 框选高亮带（拖拽中 / 已提交选区） */}
       {selectionRect !== null && (
         <div
@@ -1155,7 +1426,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
         if (top === undefined) return null
         const legendStyle = {
           position: 'absolute' as const,
-          left: isCompact ? 6 : 8,
+          left: isCompact && paneAxes.left > 0 ? paneAxes.left + 6 : isCompact ? 6 : 8,
           top: top + (isCompact ? 2 : 4),
           zIndex: 2,
           pointerEvents: 'none' as const,
@@ -1164,7 +1435,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
           display: 'flex',
           gap: isCompact ? 6 : 8,
           ...(isCompact ? {
-            maxWidth: 'calc(100% - 12px)',
+            maxWidth: `calc(100% - ${(paneAxes.left > 0 ? paneAxes.left : 6) + (paneAxes.right > 0 ? paneAxes.right : 6) + 12}px)`,
             whiteSpace: 'nowrap' as const,
             overflow: 'hidden' as const,
             textOverflow: 'ellipsis' as const,
@@ -1185,9 +1456,12 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
             {group.outputs.map((output) => {
               const value = output.values[readoutIndex]
               if (value === undefined || !Number.isFinite(value)) return null
+              const formatted = isCompact && (output as PriceFormatField).priceFormat === 'volume'
+                ? fmtCompact(value, props.volumeLocale ?? 'zh')
+                : value.toFixed(output.precision ?? 2)
               return (
                 <span key={output.key} style={{ color: resolveOutputColor(output, dark), fontWeight: 500 }}>
-                  {output.key}: {value.toFixed(output.precision ?? 2)}
+                  {output.key}: {formatted}
                 </span>
               )
             })}
@@ -1577,6 +1851,13 @@ function applyStretch(chart: IChartApi, compact = false): void {
   if (panes[0] !== undefined) panes[0].setStretchFactor(compact ? 3.2 : 4)
   for (let index = 1; index < panes.length; index++) {
     panes[index]?.setStretchFactor(1)
+    if (compact) {
+      try {
+        chart.priceScale('right', index).applyOptions({ scaleMargins: { top: 0.28, bottom: 0.02 } })
+      } catch {
+        /* 副图尚未挂接有效右轴时忽略 */
+      }
+    }
   }
 }
 

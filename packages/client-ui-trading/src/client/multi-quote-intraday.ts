@@ -181,3 +181,139 @@ export function computeSymmetricBounds(
   const maxDelta = Math.max(Math.abs(maxVal - ref), Math.abs(ref - minVal), ref * 0.001)
   return { minValue: ref - maxDelta, maxValue: ref + maxDelta }
 }
+
+/**
+ * 分时逻辑可视范围：开盘首根锚定 left edge（from = 0），右侧预留约 18px 等效逻辑槽，
+ * 避免 15:00 / 16:00 等收盘时间刻度被右轴分隔线裁半。
+ */
+export function intradayVisibleLogicalRange(
+  total: number,
+  plotWidthPx: number,
+): { from: number; to: number } | null {
+  if (!Number.isFinite(total) || total <= 0) return null
+  const safeWidth = Number.isFinite(plotWidthPx) && plotWidthPx > 120 ? plotWidthPx : 360
+  const rightPadBars = Math.min(
+    Math.max(2, Math.ceil((18 * total) / safeWidth)),
+    Math.max(2, Math.ceil(total * 0.12)),
+  )
+  return { from: 0, to: total - 1 + rightPadBars }
+}
+
+export interface IntradayColorTick {
+  readonly price: number
+  readonly direction: 'up' | 'flat' | 'down'
+}
+
+/**
+ * 分时左右双轴 5 档对称分色刻度（+max / +mid / 0.00% / -mid / -max），
+ * 与 computeSymmetricBounds 保持同一套垂直比例。
+ */
+export function computeIntradayColorTicks(
+  bounds: SymmetricPriceBounds | null,
+  ref: number | null | undefined,
+): IntradayColorTick[] {
+  if (bounds === null || ref === null || ref === undefined || !Number.isFinite(ref) || ref <= 0) {
+    return []
+  }
+  const half = Math.max(Math.abs(bounds.maxValue - ref), Math.abs(ref - bounds.minValue))
+  if (!Number.isFinite(half) || half <= 0) return []
+  return [
+    { price: ref + half, direction: 'up' },
+    { price: ref + half * 0.5, direction: 'up' },
+    { price: ref, direction: 'flat' },
+    { price: ref - half * 0.5, direction: 'down' },
+    { price: ref - half, direction: 'down' },
+  ]
+}
+
+/**
+ * 分时午休分界竖线时间点：A 股/港股为 13:00（780 min），国内期货日盘为 13:30（810 min）；
+ * 美股、crypto、global 及期货夜盘无午休分段，返回空数组。
+ */
+export function intradaySessionBreaks(
+  market: MarketId,
+  klines: readonly Kline[],
+  whitespaceTimes: readonly UTCTimestamp[],
+): UTCTimestamp[] {
+  const tz = MARKET_TIMEZONE[market]
+  if (tz === null || klines.length === 0) return []
+  let breakMin: number | null = null
+  if (market === 'cn' || market === 'hk') {
+    breakMin = 780
+  } else if (market === 'futures') {
+    const last = klines[klines.length - 1]
+    if (last === undefined) return []
+    const lastMin = marketLocalMinute(tz, last.openTime)
+    if (lastMin >= 480 && lastMin <= 930) breakMin = 810
+  }
+  if (breakMin === null) return []
+
+  const firstBar = klines[0]
+  if (firstBar === undefined || marketLocalMinute(tz, firstBar.openTime) >= breakMin) return []
+
+  const timeline: UTCTimestamp[] = klines.map(k => Math.floor(k.openTime / 1000) as UTCTimestamp)
+  const seen = new Set<number>(timeline as number[])
+  for (const ts of whitespaceTimes) {
+    if (!seen.has(ts as number)) {
+      seen.add(ts as number)
+      timeline.push(ts)
+    }
+  }
+  for (const ts of timeline) {
+    if (marketLocalMinute(tz, (ts as number) * 1000) >= breakMin) {
+      return [ts]
+    }
+  }
+  return []
+}
+
+const INTERVAL_TOLERANCE_SEC: Record<string, number> = {
+  [INTRADAY_VIEW_INTERVAL]: 60,
+  '1m': 60,
+  '3m': 180,
+  '5m': 300,
+  '10m': 600,
+  '15m': 900,
+  '30m': 1800,
+  '1h': 3600,
+  '4h': 14400,
+  '1d': 86400,
+  '1w': 604800,
+  '1M': 2678400,
+  '5d': 300,
+}
+
+/** 根据周期键推导十字线时间对齐容差（秒）。 */
+export function intervalToleranceSec(interval: string): number {
+  return INTERVAL_TOLERANCE_SEC[interval] ?? 300
+}
+
+/**
+ * 二分查找升序 bars 中与 targetTime 最接近且差值不超过 maxDiffSec 的下标。
+ */
+export function matchSyncedBarIndex(
+  bars: readonly { time: UTCTimestamp }[],
+  targetTime: UTCTimestamp,
+  maxDiffSec: number,
+): number | null {
+  if (bars.length === 0 || !Number.isFinite(maxDiffSec) || maxDiffSec < 0) return null
+  const target = targetTime as number
+  let lo = 0
+  let hi = bars.length
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1
+    if ((bars[mid]!.time as number) < target) lo = mid + 1
+    else hi = mid
+  }
+  let bestIdx: number | null = null
+  let bestDiff = Number.POSITIVE_INFINITY
+  for (const idx of [lo - 1, lo]) {
+    if (idx < 0 || idx >= bars.length) continue
+    const diff = Math.abs((bars[idx]!.time as number) - target)
+    if (diff <= maxDiffSec && diff < bestDiff) {
+      bestDiff = diff
+      bestIdx = idx
+    }
+  }
+  return bestIdx
+}

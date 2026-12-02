@@ -746,6 +746,13 @@ export const zh: Record<MarketLocaleKey, string> = {
       'multiQuote.picker.results': '搜索结果',
       'multiQuote.picker.empty': '无匹配标的',
       'multiQuote.indicator.off': '隐藏副图',
+      'multiQuote.syncCrosshair': '联动十字线',
+      'multiQuote.syncCrosshairTitle': '悬停某格时，其余同周期窗口同步显示该时刻十字线与读数',
+      'multiQuote.cell.refresh': '刷新数据',
+      'multiQuote.cell.dragHint': '拖拽格头可与其他窗口互换位置',
+      'multiQuote.pager.prev': '上一页',
+      'multiQuote.pager.next': '下一页',
+      'multiQuote.pager.range': '{start}-{end} / {total}',
 }
 
 export const en: Record<MarketLocaleKey, string> = {
@@ -1487,4 +1494,11 @@ export const en: Record<MarketLocaleKey, string> = {
       'multiQuote.picker.results': 'Search results',
       'multiQuote.picker.empty': 'No matching symbols',
       'multiQuote.indicator.off': 'Hide sub-pane',
+      'multiQuote.syncCrosshair': 'Sync Crosshair',
+      'multiQuote.syncCrosshairTitle': 'Sync crosshair and readout across cells at the hovered time',
+      'multiQuote.cell.refresh': 'Refresh',
+      'multiQuote.cell.dragHint': 'Drag header to swap position',
+      'multiQuote.pager.prev': 'Previous page',
+      'multiQuote.pager.next': 'Next page',
+      'multiQuote.pager.range': '{start}-{end} / {total}',
 }
