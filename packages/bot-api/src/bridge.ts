@@ -55,6 +55,23 @@ import { createFxService } from '@dshtrading/holdings/fx'
 import { GuiApprovalDeniedError, type GuiApprovalSeat, type GuiLiveAction } from './gui-approval.ts'
 import { TtlCache } from './ttl-cache.ts'
 import { mergeActiveBuyPoints, readActiveBuySnapshots, shanghaiDate, type ActiveBuyWire } from './active-buy.ts'
+import {
+  MAX_MULTI_QUOTE_SLOTS,
+  MULTI_QUOTE_LAYOUT_COUNTS,
+  cloneMultiQuoteRecord,
+  createFileMultiQuoteStore,
+  createMemoryMultiQuoteStore,
+  isValidMultiQuoteLayout,
+  parseAssetClassField,
+  parseFormField,
+  sanitizeMultiQuoteMainIndicators,
+  type MultiQuoteCellRecord,
+  type MultiQuoteLayoutId,
+  type MultiQuoteRecord,
+  type MultiQuoteStore,
+} from './multi-quote-store.ts'
+
+export { createFileMultiQuoteStore, createMemoryMultiQuoteStore, type MultiQuoteRecord, type MultiQuoteStore }
 
 /** 本桥支持的市场（与连接器服务键一一对应）。 */
 export type MarketId = 'crypto' | 'us' | 'cn' | 'hk' | 'futures' | 'global'
@@ -233,6 +250,8 @@ export function createBridgeHost(services: {
   /** 自定义分组注册表 store（issue #82；可选）。 */
   groupsStore?: WatchlistGroupsStore | undefined
   selectionStore?: SelectionStore | undefined
+  /** 多股同列布局/槽位存储（缺席 → 进程内内存兜底）。 */
+  multiQuoteStore?: MultiQuoteStore | undefined
   /** 统一资产台账 store（issue #65；缺席 → 进程内内存兜底）。 */
   holdingsStore?: HoldingsStoreLike | undefined
   /** FX 服务（issue #65；缺席 → 桥内兜底 fetcher，契约 §4 减文件缓存）。 */
@@ -273,6 +292,7 @@ export function createBridgeHost(services: {
     watchlistStore: services.watchlistStore ?? createMemoryWatchlistStore(),
     groupsStore: services.groupsStore ?? createMemoryWatchlistGroupsStore(),
     selectionStore: services.selectionStore ?? createMemorySelectionStore(),
+    multiQuoteStore: services.multiQuoteStore ?? createMemoryMultiQuoteStore(),
     holdingsStore: services.holdingsStore ?? createFallbackHoldingsStore(),
     fetchFxRates: services.fetchFxRates,
     fetchEtfRescue: services.fetchEtfRescue,
@@ -329,6 +349,8 @@ export interface BridgeHost {
   groupsStore?: WatchlistGroupsStore
   /** 选中标的存储（可选，issue #32）。 */
   selectionStore?: SelectionStore
+  /** 多股同列布局/槽位存储（可选）。 */
+  multiQuoteStore?: MultiQuoteStore
   /** 统一资产台账存储（可选，issue #65；createBridgeHost 已兜底内存实现）。 */
   holdingsStore?: HoldingsStoreLike
   /** FX 服务（可选，issue #65；缺席 → 桥内兜底 fetcher）。 */
@@ -2694,6 +2716,22 @@ export class TradingBridge {
     await store.set({ instrument })
     return { ok: true, instrument }
   }
+
+  /** 读取多股同列宿主布局（GET /multi-quote）。 */
+  async multiQuote(): Promise<{ ok: boolean; state: MultiQuoteRecord | null }> {
+    const store = this.host.multiQuoteStore
+    if (store === undefined) return { ok: true, state: null }
+    return { ok: true, state: await store.get() }
+  }
+
+  /** 保存多股同列宿主布局（PUT /multi-quote）。 */
+  async putMultiQuote(body: unknown): Promise<{ ok: boolean; state: MultiQuoteRecord }> {
+    const parsed = parseMultiQuoteBody(body)
+    const store = this.host.multiQuoteStore
+    if (store === undefined) return { ok: true, state: parsed }
+    await store.set(parsed)
+    return { ok: true, state: cloneMultiQuoteRecord(parsed) }
+  }
 }
 
 /* -- 知识卡 bundle 导入（POST /knowledge/import）：请求体闸门 ------------------ */
@@ -2766,31 +2804,72 @@ function parseInstrumentBody(body: unknown): WatchlistInstrument {
   }
 }
 
-/**
- * 形态/资产类别词汇的穷举表（2026-10-08 加密永续与 TradFi 永续落地）：词汇家在
- * `@dshtrading/api`，这里用 `Record<联合, true>` 承接——联合增删字面量时本文件编译不过，
- * 因此不会悄悄落后于契约（不是第二份手写清单）。
- */
-const INSTRUMENT_FORM_MEMBERS: Record<InstrumentForm, true> = { spot: true, perp: true }
-const INSTRUMENT_ASSET_CLASS_MEMBERS: Record<InstrumentAssetClass, true> = {
-  crypto: true,
-  equity: true,
-  commodity: true,
-  index: true,
-}
+/** 多股同列宿主请求体校验与归一（PUT /multi-quote）。 */
+function parseMultiQuoteBody(body: unknown): MultiQuoteRecord {
+  if (body === null || body === undefined || typeof body !== 'object' || Array.isArray(body)) {
+    throw new BridgeProtocolError(400, 'multi-quote body must be a JSON object')
+  }
+  const raw = body as { layout?: unknown; focusedIndex?: unknown; syncCrosshair?: unknown; cells?: unknown }
+  if (!isValidMultiQuoteLayout(raw.layout)) {
+    throw new BridgeProtocolError(400, 'multi-quote body requires layout in 1x2 | 2x2 | 3x2 | 3x3')
+  }
+  const layout: MultiQuoteLayoutId = raw.layout
+  if (!Array.isArray(raw.cells) || raw.cells.length < 1 || raw.cells.length > MAX_MULTI_QUOTE_SLOTS) {
+    throw new BridgeProtocolError(400, `multi-quote body requires cells array (1..${MAX_MULTI_QUOTE_SLOTS})`)
+  }
+  const parsedCells: MultiQuoteCellRecord[] = Array.from({ length: MAX_MULTI_QUOTE_SLOTS }, (_, index) => {
+    if (index >= (raw.cells as unknown[]).length) {
+      return { id: `slot-${index}`, instrument: null, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' }
+    }
+    const entry = (raw.cells as unknown[])[index]
+    if (entry === null || entry === undefined || typeof entry !== 'object' || Array.isArray(entry)) {
+      throw new BridgeProtocolError(400, `multi-quote cells[${index}] must be an object`)
+    }
+    const cell = entry as { instrument?: unknown; interval?: unknown; mainIndicators?: unknown; subIndicator?: unknown }
+    let instrument: MultiQuoteCellRecord['instrument'] = null
+    if (cell.instrument !== undefined && cell.instrument !== null) {
+      if (typeof cell.instrument !== 'object' || Array.isArray(cell.instrument)) {
+        throw new BridgeProtocolError(400, `multi-quote cells[${index}].instrument must be an object or null`)
+      }
+      const inst = cell.instrument as { market?: unknown; symbol?: unknown; name?: unknown; form?: unknown; assetClass?: unknown }
+      const market = typeof inst.market === 'string' ? inst.market.trim() : ''
+      const symbol = typeof inst.symbol === 'string' ? inst.symbol.trim() : ''
+      if (!market || !symbol) {
+        throw new BridgeProtocolError(400, `multi-quote cells[${index}].instrument requires non-empty string market and symbol`)
+      }
+      const form = parseFormField(inst.form)
+      const assetClass = parseAssetClassField(inst.assetClass)
+      instrument = {
+        market,
+        symbol,
+        ...(typeof inst.name === 'string' && inst.name !== '' ? { name: inst.name } : {}),
+        ...(form !== undefined ? { form } : {}),
+        ...(assetClass !== undefined ? { assetClass } : {}),
+      }
+    }
+    const rawInterval = typeof cell.interval === 'string' ? cell.interval.trim() : ''
+    const subIndicator = cell.subIndicator === null
+      ? null
+      : typeof cell.subIndicator === 'string' && cell.subIndicator.trim() !== ''
+        ? cell.subIndicator.trim()
+        : 'vol'
+    return {
+      id: `slot-${index}`,
+      instrument,
+      interval: rawInterval !== '' ? rawInterval : 'intraday',
+      mainIndicators: sanitizeMultiQuoteMainIndicators(cell.mainIndicators),
+      subIndicator,
+    }
+  })
 
-/** 形态字段放行（未知字面量丢弃：展示元数据，不猜、不报错）。 */
-function parseFormField(raw: unknown): InstrumentForm | undefined {
-  return typeof raw === 'string' && Object.prototype.hasOwnProperty.call(INSTRUMENT_FORM_MEMBERS, raw)
-    ? raw as InstrumentForm
-    : undefined
-}
-
-/** 资产类别字段放行（同上；交易所元数据取不到即留空，禁止按符号猜）。 */
-function parseAssetClassField(raw: unknown): InstrumentAssetClass | undefined {
-  return typeof raw === 'string' && Object.prototype.hasOwnProperty.call(INSTRUMENT_ASSET_CLASS_MEMBERS, raw)
-    ? raw as InstrumentAssetClass
-    : undefined
+  const visibleCount = MULTI_QUOTE_LAYOUT_COUNTS[layout]
+  const rawFocus = typeof raw.focusedIndex === 'number' && Number.isInteger(raw.focusedIndex) ? raw.focusedIndex : 0
+  return {
+    layout,
+    focusedIndex: Math.max(0, Math.min(visibleCount - 1, rawFocus)),
+    syncCrosshair: raw.syncCrosshair !== false,
+    cells: parsedCells,
+  }
 }
 
 /** 行上 groups 字段清洗（issue #82）：只收非空字符串 id，去重截断封顶 32。 */
@@ -3038,6 +3117,12 @@ export const BRIDGE_WRITE_ROUTES: readonly BridgeWriteRoute[] = [
     pathname: '/selection',
     invalidates: ['selection'],
     handle: async ({ bridge, body }) => ({ status: 200, payload: await bridge.putSelection(body) }),
+  },
+  {
+    method: 'PUT',
+    pathname: '/multi-quote',
+    invalidates: [],
+    handle: async ({ bridge, body }) => ({ status: 200, payload: await bridge.putMultiQuote(body) }),
   },
   {
     method: 'PUT',
@@ -3322,6 +3407,9 @@ export async function dispatchBridgeRequest(
       }
       case '/selection': {
         return readResult(await bridge.selection())
+      }
+      case '/multi-quote': {
+        return readResult(await bridge.multiQuote())
       }
       default:
         throw new BridgeProtocolError(404, `no such endpoint: ${pathname}`)

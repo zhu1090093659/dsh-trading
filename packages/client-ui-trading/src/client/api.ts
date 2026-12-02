@@ -993,6 +993,51 @@ export async function putHostSelection(instrument: { market: string; symbol: str
   }
 }
 
+export interface HostMultiQuoteCell {
+  id: string
+  instrument: { market: string; symbol: string; name?: string; form?: InstrumentForm; assetClass?: InstrumentAssetClass } | null
+  interval: string
+  mainIndicators: string[]
+  subIndicator: string | null
+}
+
+export interface HostMultiQuoteState {
+  layout: '1x2' | '2x2' | '3x2' | '3x3'
+  focusedIndex: number
+  syncCrosshair: boolean
+  cells: HostMultiQuoteCell[]
+}
+
+/** 读取宿主持久化的多股同列配置（GET /multi-quote；未落盘或桥缺席返回 null）。 */
+export async function fetchHostMultiQuote(): Promise<HostMultiQuoteState | null> {
+  try {
+    const wire = await getJson<{ ok?: boolean; state?: HostMultiQuoteState | null }>('/dshtrading/api/multi-quote')
+    const state = wire.state
+    if (state === null || state === undefined || typeof state !== 'object' || !Array.isArray(state.cells)) {
+      return null
+    }
+    return state
+  } catch {
+    return null
+  }
+}
+
+/** 将多股同列布局/槽位配置原子落盘到宿主（PUT /multi-quote）。 */
+export async function putHostMultiQuote(state: HostMultiQuoteState): Promise<boolean> {
+  try {
+    const response = await fetch('/dshtrading/api/multi-quote', {
+      method: 'PUT',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(state),
+    })
+    if (!response.ok) return false
+    const wire = await response.json() as { ok?: boolean }
+    return wire.ok === true
+  } catch {
+    return false
+  }
+}
+
 /* ------------------------------------------------------------------ */
 /* 自定义分组（issue #82）：注册表 CRUD + 行级 membership                   */
 /* ------------------------------------------------------------------ */

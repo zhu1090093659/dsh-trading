@@ -2,6 +2,7 @@
  * 多股同列状态 Store：网格布局预设（1×2 / 2×2 / 3×2 / 3×3）、9 槽位标的与独立周期/指标配置、
  * 当前聚焦格与单格放大态。纯客户端 localStorage 持久化，不修改后端桥。
  */
+import type { HostMultiQuoteState } from './api.ts'
 import { INTRADAY_VIEW_INTERVAL } from './multi-quote-intraday.ts'
 import { createObservable, inferMarket, readJson, rowsFor, writeJson } from './store.ts'
 import type { SelectionState, Watchlists, WritableObservable } from './store.ts'
@@ -57,6 +58,24 @@ export interface MultiQuoteStore extends WritableObservable<MultiQuoteState> {
   swapCells(indexA: number, indexB: number): void
   loadInstruments(instruments: readonly Instrument[]): void
   seedIfUninitialized(watchlists: Watchlists, selection?: SelectionState | null, markets?: readonly MarketId[]): void
+  applyHost(raw: unknown): void
+  onPersist(listener: (state: MultiQuoteState) => void): () => void
+}
+
+/** 转为宿主持久化载荷（不含临时客户端标记 initialized 与 maximizedCellId）。 */
+export function toHostMultiQuoteState(state: MultiQuoteState): HostMultiQuoteState {
+  return {
+    layout: state.layout,
+    focusedIndex: state.focusedIndex,
+    syncCrosshair: state.syncCrosshair,
+    cells: state.cells.map(cell => ({
+      id: cell.id,
+      instrument: cell.instrument === null ? null : { ...cell.instrument },
+      interval: cell.interval,
+      mainIndicators: [...cell.mainIndicators],
+      subIndicator: cell.subIndicator,
+    })),
+  }
 }
 
 const VALID_MARKETS = new Set<MarketId>(['crypto', 'us', 'cn', 'hk', 'futures', 'global'])
@@ -196,9 +215,15 @@ export function createMultiQuoteStore(initialSeed?: MultiQuoteCellConfig[]): Mul
       : sanitizeState(null)
 
   const store = createObservable<MultiQuoteState>(initial)
-  const commit = (next: MultiQuoteState): void => {
+  const persistListeners = new Set<(state: MultiQuoteState) => void>()
+  const commit = (next: MultiQuoteState, notifyPersist = true): void => {
     store.set(next)
     writeJson(MULTI_QUOTE_STORAGE_KEY, next)
+    if (notifyPersist) {
+      for (const listener of [...persistListeners]) {
+        listener(next)
+      }
+    }
   }
 
   return {
@@ -283,12 +308,12 @@ export function createMultiQuoteStore(initialSeed?: MultiQuoteCellConfig[]): Mul
       commit({
         ...current,
         maximizedCellId: current.maximizedCellId === cellId ? null : cellId,
-      })
+      }, false)
     },
     exitMaximized() {
       const current = store.getSnapshot()
       if (current.maximizedCellId === null) return
-      commit({ ...current, maximizedCellId: null })
+      commit({ ...current, maximizedCellId: null }, false)
     },
     toggleSyncCrosshair() {
       const current = store.getSnapshot()
@@ -376,7 +401,22 @@ export function createMultiQuoteStore(initialSeed?: MultiQuoteCellConfig[]): Mul
         ...current,
         initialized: true,
         cells: seeded,
+      }, false)
+    },
+    applyHost(raw) {
+      const candidate = raw !== null && raw !== undefined && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+      const next = sanitizeState({
+        ...candidate,
+        initialized: true,
+        maximizedCellId: null,
       })
+      commit(next, false)
+    },
+    onPersist(listener) {
+      persistListeners.add(listener)
+      return () => {
+        persistListeners.delete(listener)
+      }
     },
   }
 }

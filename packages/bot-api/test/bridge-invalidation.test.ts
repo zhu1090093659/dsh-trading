@@ -19,6 +19,7 @@ import { createKnowledgeBundle, createMemoryKnowledgeCardStore, type KnowledgeCa
 import { createMemoryBuiltinTombstonesStore, createMemoryCustomScreenerStore, createMemoryCustomStrategyStore } from '@dshtrading/strategies'
 import { createMemoryHoldingsStore } from '@dshtrading/holdings'
 import { createMemorySelectionStore, createMemoryWatchlistGroupsStore, createMemoryWatchlistStore } from '@dshtrading/watchlist'
+import { createMemoryMultiQuoteStore } from '../src/multi-quote-store.ts'
 
 interface Route {
   kind: string
@@ -278,6 +279,32 @@ const CASES: readonly WriteCase[] = [
     },
   },
   {
+    name: 'PUT /multi-quote 保存多股同列布局',
+    method: 'PUT',
+    pathname: '/multi-quote',
+    store: null,
+    readSub: '/multi-quote',
+    run: async (call) => {
+      refusedProtocol(await call('PUT', '/multi-quote', {}), /layout/)
+      refusedProtocol(await call('PUT', '/multi-quote', { layout: 'bad', cells: [] }), /layout/)
+      okWrite(await call('PUT', '/multi-quote', {
+        layout: '2x2',
+        focusedIndex: 1,
+        syncCrosshair: false,
+        cells: [
+          {
+            id: 'slot-0',
+            instrument: { market: 'cn', symbol: '002714.SZ', name: '牧原股份' },
+            interval: 'intraday',
+            mainIndicators: [],
+            subIndicator: 'vol',
+          },
+        ],
+      }))
+      return 1
+    },
+  },
+  {
     name: 'PUT /chart/indicators 挂载图表激活',
     method: 'PUT',
     pathname: '/chart/indicators',
@@ -512,6 +539,7 @@ async function makeWiredCtx(emitted: string[]): Promise<{ registered: Route[] }>
     selection: createMemorySelectionStore(),
     groups: createMemoryWatchlistGroupsStore(),
   })
+  ctx.provide('tradingMultiQuote', { store: createMemoryMultiQuoteStore() })
   ctx.provide('tradingHoldings', { store: createMemoryHoldingsStore() })
   ctx.provide('tradingEvents', { emit: (store: string) => { emitted.push(store) } })
   ctx.provide('webServer', { register: (route: Route) => { registered.push(route) } })

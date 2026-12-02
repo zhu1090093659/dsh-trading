@@ -6,7 +6,7 @@
  */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { UTCTimestamp } from 'lightweight-charts'
-import { fetchMarkets, fetchTickers } from './api.ts'
+import { fetchHostMultiQuote, fetchMarkets, fetchTickers, putHostMultiQuote } from './api.ts'
 import { colorModeStore } from './color-mode.ts'
 import type { MarketLocaleKey } from './contract.ts'
 import { TICKERS_CHUNK } from './holdings-store.ts'
@@ -18,11 +18,12 @@ import { MARKET_TAB_KEY } from './market-vocab.ts'
 import { MultiQuoteCell } from './MultiQuoteCell.tsx'
 import { INTRADAY_VIEW_INTERVAL } from './multi-quote-intraday.ts'
 import {
-  MULTI_QUOTE_LAYOUTS, createMultiQuoteStore, type MultiQuoteLayout, type MultiQuoteStore,
+  MULTI_QUOTE_LAYOUTS, MULTI_QUOTE_STORAGE_KEY, createMultiQuoteStore, toHostMultiQuoteState,
+  type MultiQuoteLayout, type MultiQuoteState, type MultiQuoteStore,
 } from './multi-quote-store.ts'
 import { isResidentPollMarket } from './quote-budget.ts'
 import {
-  rowsFor, type SelectionState, type WatchlistGroupsState, type Watchlists,
+  readJson, rowsFor, type SelectionState, type WatchlistGroupsState, type Watchlists,
 } from './store.ts'
 import type { Instrument, MarketId, Ticker } from './types.ts'
 import { usePoll } from './usePoll.ts'
@@ -102,9 +103,57 @@ export function MultiQuoteStage({
   const [dragTargetIndex, setDragTargetIndex] = useState<number | null>(null)
   const [pagerSource, setPagerSource] = useState<PagerSource>({ kind: 'all' })
   const [pagerPage, setPagerPage] = useState(0)
+  const [hostHydrated, setHostHydrated] = useState(false)
   const syncMenuRef = useRef<HTMLDivElement | null>(null)
   const loadMenuRef = useRef<HTMLDivElement | null>(null)
   const intradayFallbackRef = useRef<Partial<Record<MarketId, { interval: '1m' | '5m'; expiresAt: number }>>>({})
+  const pendingHostSaveRef = useRef<MultiQuoteState | null>(null)
+  const hostSavingRef = useRef(false)
+
+  const queueHostSave = (next: MultiQuoteState): void => {
+    pendingHostSaveRef.current = next
+    if (hostSavingRef.current) return
+    hostSavingRef.current = true
+    void (async () => {
+      try {
+        while (pendingHostSaveRef.current !== null) {
+          const snap = pendingHostSaveRef.current
+          pendingHostSaveRef.current = null
+          await putHostMultiQuote(toHostMultiQuoteState(snap))
+        }
+      } finally {
+        hostSavingRef.current = false
+      }
+    })()
+  }
+
+  // 启动从宿主恢复多股同列布局与槽位；若宿主为空而本地已有持久化缓存，则执行一次性迁移
+  useEffect(() => {
+    let cancelled = false
+    let userMutated = false
+    const unsubPersist = store.onPersist((next) => {
+      userMutated = true
+      queueHostSave(next)
+    })
+    void fetchHostMultiQuote().then((remote) => {
+      if (cancelled) return
+      if (remote !== null && !userMutated) {
+        store.applyHost(remote)
+      } else if (
+        remote === null
+        && !userMutated
+        && store.getSnapshot().initialized
+        && readJson<unknown>(MULTI_QUOTE_STORAGE_KEY, null) !== null
+      ) {
+        queueHostSave(store.getSnapshot())
+      }
+      setHostHydrated(true)
+    })
+    return () => {
+      cancelled = true
+      unsubPersist()
+    }
+  }, [store])
 
   const getPreferredIntraday = (market: MarketId): '1m' | '5m' | undefined => {
     const entry = intradayFallbackRef.current[market]
@@ -140,10 +189,11 @@ export function MultiQuoteStage({
     return () => { cancelled = true }
   }, [])
 
-  // 首次初始化自动填充自选标的
+  // 首次初始化自动填充自选标的（等待宿主水合完成后再按需播种，防止覆盖宿主持久态）
   useEffect(() => {
+    if (!hostHydrated) return
     store.seedIfUninitialized(watchlists, { instrument: selectionInstrument }, markets)
-  }, [store, watchlists, selectionInstrument, markets])
+  }, [hostHydrated, store, watchlists, selectionInstrument, markets])
 
   // 左侧自选点选联动当前聚焦槽位（跳过挂载时的初始快照，避免打开页面即覆盖第 0 格）
   const selectionKey = selectionInstrument !== null ? rowKey(selectionInstrument.market, selectionInstrument.symbol) : ''

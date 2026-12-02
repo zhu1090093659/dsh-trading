@@ -173,6 +173,42 @@ describe('multi-quote-store（多股同列网格状态与持久化）', () => {
     expect(reloaded.focusedIndex).toBe(1)
     expect(reloaded.syncCrosshair).toBe(false)
   })
+
+  it('用户恢复宿主状态与切换临时最大化态不触发宿主持久化回调，显式布局改动才触发', () => {
+    // Given 带 onPersist 监听器的空 store
+    const store = createMultiQuoteStore()
+    const persistedLayouts: string[] = []
+    const unsub = store.onPersist((next) => {
+      persistedLayouts.push(next.layout)
+    })
+
+    // When 1) applyHost 恢复宿主 2x2；2) 临时最大化/退出与重复播种；3) 用户切换 3x3 并互换格位
+    store.applyHost({
+      layout: '2x2',
+      focusedIndex: 1,
+      syncCrosshair: false,
+      cells: [
+        { id: 'slot-0', instrument: { market: 'cn', symbol: '002714.SZ', name: '牧原股份' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+        { id: 'slot-1', instrument: { market: 'us', symbol: 'AAPL', name: '苹果' }, interval: '1d', mainIndicators: ['ma'], subIndicator: 'macd' },
+      ],
+    })
+    store.toggleMaximized('slot-0')
+    store.exitMaximized()
+    store.seedIfUninitialized({ cn: [{ market: 'cn', symbol: '600519.SH' }] })
+    expect(persistedLayouts).toEqual([])
+
+    store.setLayout('3x3')
+    store.swapCells(0, 1)
+    unsub()
+
+    // Then applyHost 与临时 UI 态不触发回调且同步写入 localStorage 镜像，仅显式用户改动触发 2 次
+    expect(persistedLayouts).toEqual(['3x3', '3x3'])
+    const reloaded = createMultiQuoteStore().getSnapshot()
+    expect(reloaded.layout).toBe('3x3')
+    expect(reloaded.syncCrosshair).toBe(false)
+    expect(reloaded.cells[0]?.instrument?.symbol).toBe('AAPL')
+    expect(reloaded.cells[1]?.instrument?.symbol).toBe('002714.SZ')
+  })
 })
 
 describe('stage-views（多股同列内建视图注册与保留 id 保护）', () => {

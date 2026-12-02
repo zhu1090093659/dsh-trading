@@ -41,6 +41,7 @@ import {
   type TradeRegistryLike,
 } from './bridge.ts'
 import { createGuiApprovalSeat, type GuiAgentRegistryLike, type GuiApprovalEventsLike, type GuiApprovalHost, type GuiApprovalSeat } from './gui-approval.ts'
+import { createFileMultiQuoteStore, type MultiQuoteStore } from './multi-quote-store.ts'
 import { attachEventStream } from './sse.ts'
 import { TaskActionError } from './tasks/ledger.ts'
 import { registerTasksTools } from './tasks/tools.ts'
@@ -209,6 +210,11 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
   // （服务缺席的老部署才回退自建，双 store 会互相覆盖整表缓存）。
   const groupsStore = watchlistService?.groups
     ?? createFileWatchlistGroupsStore(path.join(dshHomeDir(), 'watchlist-groups.json'))
+  const multiQuoteService = serviceGet('tradingMultiQuote') as
+    | { store?: MultiQuoteStore }
+    | undefined
+  const multiQuoteStore = multiQuoteService?.store
+    ?? createFileMultiQuoteStore(path.join(dshHomeDir(), 'multi-quote.json'))
 
   // tradingEvents 失效信号源（issue #30）：base patch 行挂载 eventbus 时可用；
   // 缺席（老部署）→ 发布点静默降级为现状（一次性 fetch 客户端行为不变）。
@@ -274,6 +280,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
       watchlistStore,
       groupsStore,
       selectionStore,
+      multiQuoteStore,
       holdingsStore,
       fetchFxRates,
       // 新闻注册表（issue #37）：各 Kit 向 host 面注册表注册 aggregateNews 纯函数。

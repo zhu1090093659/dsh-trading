@@ -465,4 +465,157 @@ describe('MultiQuoteStage 交互与批量轮询', () => {
     expect(klineCalls.some(u => u.includes('interval=1m'))).toBe(true)
     expect(klineCalls.some(u => u.includes('interval=5m'))).toBe(false)
   })
+
+function installMemoryStorage(initialEntries: Array<[string, string]> = []): () => void {
+  const storageMap = new Map<string, string>(initialEntries)
+  const originalDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    writable: true,
+    value: {
+      get length() { return storageMap.size },
+      clear() { storageMap.clear() },
+      getItem(k: string) { return storageMap.get(k) ?? null },
+      key(i: number) { return Array.from(storageMap.keys())[i] ?? null },
+      removeItem(k: string) { storageMap.delete(k) },
+      setItem(k: string, v: string) { storageMap.set(k, String(v)) },
+    } as Storage,
+  })
+  return () => {
+    if (originalDesc !== undefined) {
+      Object.defineProperty(globalThis, 'localStorage', originalDesc)
+    } else {
+      Reflect.deleteProperty(globalThis, 'localStorage')
+    }
+  }
+}
+
+  it('用户重新挂载空 localStorage 舞台时从宿主恢复已保存布局与格序且恢复期间不回写，后续操作立即保存', async () => {
+    // Given 空 localStorage，但宿主 GET /multi-quote 返回用户保存过的 2x2 布局、格序与联动开关
+    const restoreStorage = installMemoryStorage()
+    try {
+      const putBodies: Array<Record<string, unknown>> = []
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const url = typeof input === 'string' ? input : input.toString()
+        if (url === '/dshtrading/api/multi-quote' && (!init?.method || init.method === 'GET')) {
+          return jsonResponse({
+            ok: true,
+            state: {
+              layout: '2x2',
+              focusedIndex: 1,
+              syncCrosshair: false,
+              cells: [
+                { id: 'slot-0', instrument: { market: 'hk', symbol: '00700.HK', name: '腾讯控股' }, interval: '1d', mainIndicators: ['ma'], subIndicator: 'macd' },
+                { id: 'slot-1', instrument: { market: 'cn', symbol: '002714.SZ', name: '牧原股份' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+              ],
+            },
+          })
+        }
+        if (url === '/dshtrading/api/multi-quote' && init?.method === 'PUT') {
+          putBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+          return jsonResponse({ ok: true })
+        }
+        if (url.startsWith('/dshtrading/api/markets')) {
+          return jsonResponse({ markets: [{ id: 'cn' }, { id: 'hk' }, { id: 'us' }] })
+        }
+        return jsonResponse({ ok: true, tickers: {}, klines: [] })
+      }) as typeof fetch
+
+      const store = createMultiQuoteStore()
+      const selection = createObservable<SelectionState>({ instrument: null })
+      const watchlists = createObservable<Watchlists>({
+        cn: [{ market: 'cn', symbol: '600519.SH', name: '贵州茅台' }],
+      })
+      const groups = createObservable<WatchlistGroupsState>({ groups: [], activeGroupId: null, pinned: [] })
+
+      // When 挂载舞台等待宿主水合完成，再点击切换为 3x3 布局
+      const { container } = render(
+        <MultiQuoteStage
+          t={t}
+          store={store}
+          useSelection={sel => useObservableSelector(selection, sel)}
+          useWatchlists={sel => useObservableSelector(watchlists, sel)}
+          useWatchlistGroups={sel => useObservableSelector(groups, sel)}
+          onOpenSingleQuote={() => {}}
+        />,
+      )
+
+      await waitFor(() => {
+        expect(store.getSnapshot().layout).toBe('2x2')
+        expect(store.getSnapshot().cells[0]?.instrument?.symbol).toBe('00700.HK')
+        expect(store.getSnapshot().syncCrosshair).toBe(false)
+      })
+      expect(putBodies).toHaveLength(0)
+
+      fireEvent.click(container.querySelector('[data-layout-btn="3x3"]')!)
+
+      // Then 恢复期间未触发 PUT 回写也未被自选种子覆盖，用户改 3x3 后立即向宿主 PUT 新布局
+      await waitFor(() => {
+        expect(putBodies).toHaveLength(1)
+      })
+      expect(putBodies[0]?.layout).toBe('3x3')
+      expect(putBodies[0]?.syncCrosshair).toBe(false)
+      const cells = putBodies[0]?.cells as Array<{ instrument?: { symbol?: string } | null }>
+      expect(cells[0]?.instrument?.symbol).toBe('00700.HK')
+    } finally {
+      restoreStorage()
+    }
+  })
+
+  it('用户在宿主尚无 multi-quote 存档但本地已有初始化配置时自动执行一次性迁移上传', async () => {
+    // Given 本地 localStorage 存有已初始化的多股布局，宿主 GET /multi-quote 返回 null
+    const restoreStorage = installMemoryStorage([
+      ['dshtrading.multiquote.v1', JSON.stringify({
+        initialized: true,
+        layout: '1x2',
+        focusedIndex: 0,
+        maximizedCellId: null,
+        syncCrosshair: true,
+        cells: [
+          { id: 'slot-0', instrument: { market: 'cn', symbol: '001201.SZ', name: '东瑞股份' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+          { id: 'slot-1', instrument: { market: 'cn', symbol: '002714.SZ', name: '牧原股份' }, interval: '1d', mainIndicators: ['ma'], subIndicator: 'vol' },
+        ],
+      })],
+    ])
+    try {
+      const putBodies: Array<Record<string, unknown>> = []
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const url = typeof input === 'string' ? input : input.toString()
+        if (url === '/dshtrading/api/multi-quote' && (!init?.method || init.method === 'GET')) {
+          return jsonResponse({ ok: true, state: null })
+        }
+        if (url === '/dshtrading/api/multi-quote' && init?.method === 'PUT') {
+          putBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+          return jsonResponse({ ok: true })
+        }
+        if (url.startsWith('/dshtrading/api/markets')) {
+          return jsonResponse({ markets: [{ id: 'cn' }] })
+        }
+        return jsonResponse({ ok: true, tickers: {}, klines: [] })
+      }) as typeof fetch
+
+      const store = createMultiQuoteStore()
+      const selection = createObservable<SelectionState>({ instrument: null })
+
+      // When 挂载多股同列舞台
+      render(
+        <MultiQuoteStage
+          t={t}
+          store={store}
+          useSelection={sel => useObservableSelector(selection, sel)}
+          onOpenSingleQuote={() => {}}
+        />,
+      )
+
+      // Then 自动将既有 1x2 配置一次性 PUT 迁移到宿主
+      await waitFor(() => {
+        expect(putBodies).toHaveLength(1)
+      })
+      expect(putBodies[0]?.layout).toBe('1x2')
+      const cells = putBodies[0]?.cells as Array<{ instrument?: { symbol?: string } | null }>
+      expect(cells[1]?.instrument?.symbol).toBe('002714.SZ')
+    } finally {
+      restoreStorage()
+    }
+  })
 })
