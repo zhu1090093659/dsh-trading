@@ -1,5 +1,17 @@
 # @dshtrading/us
 
+## 0.11.0
+
+### Patch Changes
+
+- @dshtrading/kit-us@0.11.0
+- @dshtrading/connector-alpaca@0.11.0
+- @dshtrading/connector-finnhub@0.11.0
+- @dshtrading/connector-fmp@0.11.0
+- @dshtrading/connector-ibkr@0.11.0
+- @dshtrading/connector-polygon@0.11.0
+- @dshtrading/connector-yahoo@0.11.0
+
 ## 0.10.3
 
 ### Patch Changes

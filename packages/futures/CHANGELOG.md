@@ -1,5 +1,12 @@
 # @dshtrading/futures
 
+## 0.11.0
+
+### Patch Changes
+
+- @dshtrading/kit-futures@0.11.0
+- @dshtrading/connector-hithink@0.11.0
+
 ## 0.10.3
 
 ### Patch Changes

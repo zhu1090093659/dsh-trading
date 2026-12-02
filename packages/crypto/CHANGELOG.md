@@ -1,5 +1,15 @@
 # @dshtrading/crypto
 
+## 0.11.0
+
+### Patch Changes
+
+- @dshtrading/connector-binance@0.11.0
+- @dshtrading/connector-okx@0.11.0
+- @dshtrading/kit-crypto@0.11.0
+- @dshtrading/connector-bybit@0.11.0
+- @dshtrading/connector-ccxt@0.11.0
+
 ## 0.10.3
 
 ### Patch Changes

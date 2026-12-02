@@ -1,5 +1,12 @@
 # @dshtrading/connector-stooq
 
+## 0.11.0
+
+### Patch Changes
+
+- @dshtrading/api@0.11.0
+- @dshtrading/authority@0.11.0
+
 ## 0.10.3
 
 ### Patch Changes
