@@ -32,6 +32,7 @@ export type Translate = (key: MarketLocaleKey, params?: Record<string, unknown>)
 export type UseStoreState<TState> = <TSelected>(selector: (state: TState) => TSelected) => TSelected
 
 const TICKER_POLL_MS = 5000
+const INTRADAY_RUNTIME_FALLBACK_TTL_MS = 60_000
 const FALLBACK_MARKETS: readonly MarketId[] = ['cn', 'hk', 'us', 'crypto', 'futures', 'global']
 const LAYOUT_KEYS: readonly MultiQuoteLayout[] = ['1x2', '2x2', '3x2', '3x3']
 const LAYOUT_LABEL_KEY: Record<MultiQuoteLayout, MarketLocaleKey> = {
@@ -103,6 +104,28 @@ export function MultiQuoteStage({
   const [pagerPage, setPagerPage] = useState(0)
   const syncMenuRef = useRef<HTMLDivElement | null>(null)
   const loadMenuRef = useRef<HTMLDivElement | null>(null)
+  const intradayFallbackRef = useRef<Partial<Record<MarketId, { interval: '1m' | '5m'; expiresAt: number }>>>({})
+
+  const getPreferredIntraday = (market: MarketId): '1m' | '5m' | undefined => {
+    const entry = intradayFallbackRef.current[market]
+    if (entry === undefined) return undefined
+    if (entry.expiresAt <= Date.now()) {
+      delete intradayFallbackRef.current[market]
+      return undefined
+    }
+    return entry.interval
+  }
+
+  const handleIntradayGranularity = (market: MarketId, interval: '1m' | '5m', reason: 'primary' | 'unsupported' | 'runtime'): void => {
+    if (reason === 'primary') {
+      delete intradayFallbackRef.current[market]
+      return
+    }
+    intradayFallbackRef.current[market] = {
+      interval,
+      expiresAt: reason === 'unsupported' ? Number.POSITIVE_INFINITY : Date.now() + INTRADAY_RUNTIME_FALLBACK_TTL_MS,
+    }
+  }
 
   // 拉取已安装市场列表与能力并集
   useEffect(() => {
@@ -548,6 +571,8 @@ export function MultiQuoteStage({
                 onToggleMaximize={() => { store.toggleMaximized(cell.id) }}
                 onOpenDetail={onOpenSingleQuote}
                 onRefreshTicker={refreshSingleTicker}
+                getPreferredIntraday={getPreferredIntraday}
+                onIntradayGranularity={handleIntradayGranularity}
                 onHoverTimeChange={(time) => {
                   if (!state.syncCrosshair || maximizedCell !== null) return
                   if (time !== null) {

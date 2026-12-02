@@ -62,6 +62,18 @@ const INTERVAL_KEY: Record<string, MarketLocaleKey> = {
   [INTRADAY_VIEW_INTERVAL]: 'multiQuote.interval.intraday',
 }
 
+/**
+ * 终止性分时错误：鉴权/标的无效/限流等语义明确拒绝时，不再降级试 5m，直接暴露给用户。
+ */
+function isTerminalIntradayError(error: unknown): boolean {
+  if (!(error instanceof BridgeError)) return false
+  return error.status === 401
+    || error.status === 403
+    || error.code === 'TRADING_SYMBOL_NOT_FOUND'
+    || error.code === 'TRADING_UNSUPPORTED_SYMBOL'
+    || error.code === 'TRADING_RATE_LIMITED'
+}
+
 export interface MultiQuoteCellProps {
   t: Translate
   cell: MultiQuoteCellConfig
@@ -86,6 +98,8 @@ export interface MultiQuoteCellProps {
   syncedHoverTime?: UTCTimestamp | null | undefined
   onHoverTimeChange?: ((time: UTCTimestamp | null) => void) | undefined
   onRefreshTicker?: ((instrument: Instrument) => void) | undefined
+  getPreferredIntraday?: ((market: MarketId) => '1m' | '5m' | undefined) | undefined
+  onIntradayGranularity?: ((market: MarketId, interval: '1m' | '5m', reason: 'primary' | 'unsupported' | 'runtime') => void) | undefined
   dragging?: boolean | undefined
   dropTarget?: boolean | undefined
   onDragStartCell?: ((index: number) => void) | undefined
@@ -118,6 +132,8 @@ export function MultiQuoteCell({
   syncedHoverTime,
   onHoverTimeChange,
   onRefreshTicker,
+  getPreferredIntraday,
+  onIntradayGranularity,
   dragging,
   dropTarget,
   onDragStartCell,
@@ -186,7 +202,7 @@ export function MultiQuoteCell({
     if (!hasLoadedRef.current) setLoading(true)
     try {
       if (isIntraday) {
-        const preferred = intradayGranularityRef.current
+        const preferred = intradayGranularityRef.current ?? getPreferredIntraday?.(market)
         const allCandidates = intradayCandidates(market)
         const order = preferred !== undefined
           ? [preferred, ...allCandidates.filter(iv => iv !== preferred)]
@@ -194,6 +210,8 @@ export function MultiQuoteCell({
         let fetched: Kline[] | null = null
         let usedInterval: '1m' | '5m' = order[0] ?? '1m'
         let lastErr: unknown = null
+        let fallbackReason: 'primary' | 'unsupported' | 'runtime' = 'primary'
+        const primaryInterval = allCandidates[0] ?? '1m'
 
         for (const iv of order) {
           try {
@@ -204,13 +222,24 @@ export function MultiQuoteCell({
             fetched = picked
             usedInterval = iv
             intradayGranularityRef.current = iv
+            if (iv === primaryInterval) {
+              onIntradayGranularity?.(market, iv, 'primary')
+            } else if (fallbackReason !== 'primary') {
+              onIntradayGranularity?.(market, iv, fallbackReason)
+            }
             break
           } catch (error) {
-            if (error instanceof BridgeError && error.code === 'TRADING_UNSUPPORTED_INTERVAL') {
-              lastErr = error
-              continue
+            if (isTerminalIntradayError(error)) {
+              throw error
             }
-            throw error
+            if (error instanceof BridgeError && error.code === 'TRADING_UNSUPPORTED_INTERVAL') {
+              if (fallbackReason !== 'runtime') fallbackReason = 'unsupported'
+              if (lastErr === null) lastErr = error
+            } else {
+              fallbackReason = 'runtime'
+              lastErr = error
+            }
+            continue
           }
         }
         if (klineRequestRef.current !== reqKey) return
@@ -435,8 +464,9 @@ export function MultiQuoteCell({
   const bars = useMemo(() => seriesKlines?.map(toBar) ?? [], [seriesKlines])
   const externalHoverIndex = useMemo(() => {
     if (hoverIndex !== null || syncedHoverTime === null || syncedHoverTime === undefined) return null
-    return matchSyncedBarIndex(bars, syncedHoverTime, intervalToleranceSec(activeInterval))
-  }, [hoverIndex, syncedHoverTime, bars, activeInterval])
+    const tolInterval = isIntraday && intradayStepMin === 5 ? '5m' : activeInterval
+    return matchSyncedBarIndex(bars, syncedHoverTime, intervalToleranceSec(tolInterval))
+  }, [hoverIndex, syncedHoverTime, bars, activeInterval, isIntraday, intradayStepMin])
   const effectiveHoverIndex = hoverIndex ?? externalHoverIndex
   const roundedHoverIndex = effectiveHoverIndex !== null ? Math.round(effectiveHoverIndex) : null
   const readoutIndex = roundedHoverIndex !== null && seriesKlines !== null && roundedHoverIndex >= 0 && roundedHoverIndex < seriesKlines.length

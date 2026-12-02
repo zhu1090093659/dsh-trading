@@ -66,7 +66,7 @@
 | 持仓 | `GET {gatewayUrl}/api/v1/trade/positions?account_id=<acc>` | `src/rest.ts:279` |
 | 下单 | `POST {gatewayUrl}/api/v1/trade/order`，体 `account_id` / `stock_code` / `order_type` / `order_side` / `price` / `order_volume` | `src/rest.ts:303-312` |
 | 撤单 | `POST {gatewayUrl}/api/v1/trade/cancel`，体 `account_id` / `order_id` | `src/rest.ts:341-346` |
-| 行情回退（网关不可用时：连不上 / 非 2xx / 非 JSON / 业务码非 0 / 缺 `data`） | `https://push2.eastmoney.com/api/qt/ulist.np/get?secids=<1 或 0>.<code>&fields=f1,f2,f5,f124`（按行 `f1` 取价）与 `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=<secid>&klt=101&fqt=1`（日线） | `src/rest.ts:156`、`src/rest.ts:221` |
+| 行情回退（网关不可用时：连不上 / 非 2xx / 非 JSON / 业务码非 0 / 缺 `data`） | `https://push2.eastmoney.com/api/qt/ulist.np/get?secids=<1 或 0>.<code>&fields=f1,f2,f5,f124`（按行 `f1` 取价）与 `https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=<secid>&klt=101&fqt=1`（仅日线 `1d` 回退） | `src/rest.ts:156`、`src/rest.ts:224` |
 
 该网关契约不在本仓、也不是官方契约（类头注 `src/index.ts:97-104` 明示），请求体字段按
 「不猜字段」纪律只写实现已用到的键。
@@ -76,7 +76,9 @@
 - **周期词汇**：`INTERVAL_VOCABULARY = ['1m','5m','15m','30m','1h','1d','1w','1M']`（`src/rest.ts:28`），
   同一数组进 `cn_get_klines` 的 `interval` 枚举（`src/index.ts:255`）。
 - **网关路径把 `interval` 原样当 `period` 传**（`src/rest.ts:214`），映射在网关侧；
-  **东财回退路径恒 `klt=101`（日线）**（`src/rest.ts:221`），网关不可用时任何周期都只能拿到日线。
+  **东财 K 线回退仅承接 `interval === '1d'`（`klt=101` 日线）**（`src/rest.ts:220-238`），
+  网关不可用时非日线周期直接 fail-closed 原样上抛网关错误，日线回退遇传输失败 / 非 2xx / 非 JSON
+  同样按 `TRADING_NETWORK` / `TRADING_UPSTREAM_ERROR` / `TRADING_EXCHANGE_ERROR` 映射上抛。
 - **符号形态**（`toQmtCode`，`src/rest.ts:30-37`）：含 `.` 原样；裸码 `6`/`5`→`.SH`，`0`/`3`→`.SZ`，
   `8`/`4`→`.BJ`，其余→`.SH`。
 - **错误映射**：网关非 2xx → `TRADING_UPSTREAM_ERROR`、不可达或响应非 JSON → `TRADING_NETWORK`

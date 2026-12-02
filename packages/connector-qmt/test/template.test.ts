@@ -305,3 +305,70 @@ describe('QmtRestClient.getTicker 网关离线时的东财回退', () => {
     await expect(client.getTicker('600519.SH')).rejects.toMatchObject({ code: 'TRADING_NETWORK' })
   })
 })
+
+describe('QmtRestClient.getKlines 网关离线时的处理', () => {
+  it('用户请求非日线周期且本地网关离线时，fail-closed 原样上抛而不打东财日线回退', async () => {
+    // Given 本地 QMT 网关不可达，东财回退桩虽配置却不应被调用
+    const { impl, urls } = stubFetch([
+      {
+        match: '/api/v1/market/klines',
+        networkError: true,
+      },
+      {
+        match: 'push2his.eastmoney.com',
+        body: { data: { klines: ['2026-12-01,42.0,42.5,42.8,41.9,1000'] } },
+      },
+    ])
+    const client = new QmtRestClient({ fetchImpl: impl })
+
+    // When 用户请求 1m 分钟线
+    // Then 直接抛 TRADING_NETWORK，且仅发过 1 次网关请求、未回落 push2his
+    await expect(client.getKlines('002714.SZ', '1m', 200)).rejects.toMatchObject({ code: 'TRADING_NETWORK' })
+    expect(urls).toHaveLength(1)
+    expect(urls[0]).toContain('/api/v1/market/klines')
+  })
+
+  it('用户请求日线且网关与东财回退均断连时，映射为 TRADING_NETWORK 而不是裸 TypeError', async () => {
+    // Given 网关与 push2his 均返回传输层拒绝
+    const { impl, urls } = stubFetch([
+      { match: '/api/v1/market/klines', networkError: true },
+      { match: 'push2his.eastmoney.com', networkError: true },
+    ])
+    const client = new QmtRestClient({ fetchImpl: impl })
+
+    // When 用户请求 1d 日线
+    // Then 先试网关再试东财 klt=101，均断连后规范映射为 TRADING_NETWORK
+    await expect(client.getKlines('002714.SZ', '1d', 5)).rejects.toMatchObject({ code: 'TRADING_NETWORK' })
+    expect(urls).toHaveLength(2)
+    expect(urls[1]).toContain('push2his.eastmoney.com')
+    expect(urls[1]).toContain('klt=101')
+  })
+
+  it('用户请求日线且网关离线、东财回退返回 200 日线时，正常解析返回 Kline 数组', async () => {
+    // Given 本地网关离线，东财 push2his 返回两天日线 CSV 行
+    const { impl, urls } = stubFetch([
+      { match: '/api/v1/market/klines', networkError: true },
+      {
+        match: 'push2his.eastmoney.com',
+        body: {
+          data: {
+            klines: [
+              '2026-12-01,42.00,42.50,42.80,41.90,10000',
+              '2026-12-02,42.50,42.40,42.75,42.10,12000',
+            ],
+          },
+        },
+      },
+    ])
+    const client = new QmtRestClient({ fetchImpl: impl })
+
+    // When 用户请求 1d 日线
+    const klines = await client.getKlines('002714.SZ', '1d', 5)
+
+    // Then 成功解析 2 根日 K 线
+    expect(urls).toHaveLength(2)
+    expect(urls[1]).toContain('klt=101')
+    expect(klines).toHaveLength(2)
+    expect(klines[1]?.close).toBe(42.4)
+  })
+})

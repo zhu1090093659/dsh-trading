@@ -215,11 +215,37 @@ export class QmtRestClient {
       if (data.code === 0 && Array.isArray(data.data?.klines)) {
         return data.data.klines
       }
-    } catch {
-      // 回退东财
+    } catch (err) {
+      // 东财回退端点仅支持日线（klt=101），非日线周期 fail-closed 原样上抛以让上层继续候选路由
+      if (interval !== '1d') throw err
       const secid = qmtCode.startsWith('6') || qmtCode.startsWith('5') ? `1.${qmtCode.split('.')[0]}` : `0.${qmtCode.split('.')[0]}`
-      const res = await this.fetchImpl(`https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${secid}&klt=101&fqt=1&lmt=${limit}&fields2=f51,f52,f53,f54,f55,f56`)
-      const d = await res.json() as { data?: { klines?: string[] } }
+      let res: Response
+      try {
+        res = await this.fetchImpl(`https://push2his.eastmoney.com/api/qt/stock/kline/get?secid=${secid}&klt=101&fqt=1&lmt=${limit}&fields2=f51,f52,f53,f54,f55,f56`)
+      } catch (fallbackErr) {
+        throw new TradingServiceError(
+          'TRADING_NETWORK',
+          `Eastmoney kline fallback unreachable: ${String(fallbackErr)}`,
+          fallbackErr,
+        )
+      }
+      if (!res.ok) {
+        throw new TradingServiceError(
+          'TRADING_UPSTREAM_ERROR',
+          `Eastmoney kline fallback HTTP ${res.status} ${res.statusText}`,
+          err,
+        )
+      }
+      let d: { data?: { klines?: string[] } }
+      try {
+        d = await res.json() as { data?: { klines?: string[] } }
+      } catch (parseErr) {
+        throw new TradingServiceError(
+          'TRADING_EXCHANGE_ERROR',
+          `Eastmoney kline fallback returned a non-JSON body for ${qmtCode}: ${String(parseErr)}`,
+          err,
+        )
+      }
       if (!d.data?.klines) return []
       return d.data.klines.map((l) => {
         const p = l.split(',')

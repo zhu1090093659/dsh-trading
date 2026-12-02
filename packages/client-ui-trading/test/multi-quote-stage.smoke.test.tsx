@@ -365,4 +365,104 @@ describe('MultiQuoteStage 交互与批量轮询', () => {
     expect(store.getSnapshot().cells[1]?.instrument?.symbol).toBe('NVDA')
     expect(store.getSnapshot().cells[2]?.instrument).toBeNull()
   })
+
+  it('用户在分时 1m 遇到上游运行时取数失败时自动退回 5m，且 60 秒内换股直接复用 5m', async () => {
+    // Given A 股分时 1m 返回 HTTP 200 业务错 TRADING_UNKNOWN: fetch failed，5m 正常返回
+    const klineCalls: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/dshtrading/api/markets')) {
+        return jsonResponse({ markets: [{ id: 'cn' }] })
+      }
+      if (url.startsWith('/dshtrading/api/klines')) {
+        klineCalls.push(url)
+        if (url.includes('interval=1m')) {
+          return jsonResponse({ ok: false, code: 'TRADING_UNKNOWN', message: 'fetch failed' }, 200)
+        }
+        return jsonResponse({ ok: true, klines: [] })
+      }
+      return jsonResponse({ ok: true, tickers: {} })
+    }) as typeof fetch
+
+    const store = createMultiQuoteStore([
+      { id: 'slot-0', instrument: { market: 'cn', symbol: '002714.SZ', name: '牧原股份' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+    ])
+    store.setLayout('1x2')
+    store.setCellInstrument(1, null)
+
+    const selection = createObservable<SelectionState>({ instrument: null })
+
+    const { container } = render(
+      <MultiQuoteStage
+        t={t}
+        store={store}
+        useSelection={sel => useObservableSelector(selection, sel)}
+        onOpenSingleQuote={() => {}}
+      />,
+    )
+
+    // When 首帧请求 1m 失败后退回 5m 并清掉错误，随后在 60s 内将同一格换股为 001201.SZ
+    await waitFor(() => {
+      expect(klineCalls.some(u => u.includes('002714.SZ') && u.includes('interval=1m'))).toBe(true)
+      expect(klineCalls.some(u => u.includes('002714.SZ') && u.includes('interval=5m'))).toBe(true)
+      const cell0Text = container.querySelector('[data-dshtrading-mq-cell="slot-0"]')?.textContent ?? ''
+      expect(cell0Text).toContain('multiQuote.cell.noData')
+      expect(cell0Text).not.toContain('quote.loadFailedColon')
+    })
+
+    await act(async () => {
+      store.setCellInstrument(0, { market: 'cn', symbol: '001201.SZ', name: '东瑞股份' })
+    })
+
+    // Then 换股后的新标的直接在舞台 60s 缓存窗口内复用 5m，不再重复请求 1m
+    await waitFor(() => {
+      expect(klineCalls.some(u => u.includes('001201.SZ') && u.includes('interval=5m'))).toBe(true)
+    })
+    expect(klineCalls.some(u => u.includes('001201.SZ') && u.includes('interval=1m'))).toBe(false)
+  })
+
+  it('用户在分时 1m 遇到 TRADING_SYMBOL_NOT_FOUND 等终止性错误时不退回 5m 并直接展示报错', async () => {
+    // Given A 股分时 1m 返回 TRADING_SYMBOL_NOT_FOUND（即便 5m 桩可响应也不应被调用）
+    const klineCalls: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
+      const url = typeof input === 'string' ? input : input.toString()
+      if (url.startsWith('/dshtrading/api/markets')) {
+        return jsonResponse({ markets: [{ id: 'cn' }] })
+      }
+      if (url.startsWith('/dshtrading/api/klines')) {
+        klineCalls.push(url)
+        if (url.includes('interval=1m')) {
+          return jsonResponse({ ok: false, code: 'TRADING_SYMBOL_NOT_FOUND', message: 'not found' }, 200)
+        }
+        return jsonResponse({ ok: true, klines: [] })
+      }
+      return jsonResponse({ ok: true, tickers: {} })
+    }) as typeof fetch
+
+    const store = createMultiQuoteStore([
+      { id: 'slot-0', instrument: { market: 'cn', symbol: '999999.SZ', name: '无效代码' }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol' },
+    ])
+    store.setLayout('1x2')
+    store.setCellInstrument(1, null)
+
+    const selection = createObservable<SelectionState>({ instrument: null })
+
+    // When 挂载多股同列
+    const { container } = render(
+      <MultiQuoteStage
+        t={t}
+        store={store}
+        useSelection={sel => useObservableSelector(selection, sel)}
+        onOpenSingleQuote={() => {}}
+      />,
+    )
+
+    // Then 单元格直接显示加载失败报错，且未尝试 5m
+    await waitFor(() => {
+      const cell0Text = container.querySelector('[data-dshtrading-mq-cell="slot-0"]')?.textContent ?? ''
+      expect(cell0Text).toContain('quote.loadFailedColon')
+    })
+    expect(klineCalls.some(u => u.includes('interval=1m'))).toBe(true)
+    expect(klineCalls.some(u => u.includes('interval=5m'))).toBe(false)
+  })
 })
