@@ -22,7 +22,7 @@
   },
   "dependencies": {},
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.2.0-alpha.2"
+    "@deepseek-ai/cordis": ">=4.2.0-alpha.3"
   },
   "devDependencies": {
     "tsdown": "^0.22.0",

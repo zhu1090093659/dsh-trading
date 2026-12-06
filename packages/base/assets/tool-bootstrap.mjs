@@ -307,7 +307,12 @@ function resetToControlled(state, session) {
     state.presentationDisposer = undefined
     const agent = session !== undefined ? agentBySession.get(session) : undefined
     if (agent?.ctx && typeof agent.ctx.emit === 'function') {
-      agent.ctx.emit('tools/presentation-changed', { mode: 'native', session: session?.id })
+      try {
+        agent.ctx.emit('tools/presentation-changed', { mode: 'native', session: session?.id })
+      } catch {
+        // Cordis 4.2.0-alpha.3 emit isolates and rethrows sync listener errors as AggregateError;
+        // observer failures must never abort session reset.
+      }
     }
   }
   state.promoted = false
@@ -342,7 +347,12 @@ function applyPresentation(agent, state, policy) {
   // #1128: Broadcast presentation switch so external discipline / analysis
   // plugins decouple presentation mode from tool failure detection.
   if (typeof agent?.ctx?.emit === 'function') {
-    agent.ctx.emit('tools/presentation-changed', { mode: 'code', session: agent.session?.id })
+    try {
+      agent.ctx.emit('tools/presentation-changed', { mode: 'code', session: agent.session?.id })
+    } catch {
+      // Cordis 4.2.0-alpha.3 emit isolates and rethrows sync listener errors as AggregateError;
+      // observer failures must never abort presentation switching.
+    }
   }
 }
 

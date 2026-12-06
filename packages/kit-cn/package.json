@@ -32,10 +32,10 @@
     "fflate": "^0.8.3"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.2.0-alpha.2",
-    "@deepseek-ai/dsh-skill": ">=0.2.3-alpha.3",
-    "@deepseek-ai/dsh-tools": ">=0.2.3-alpha.3",
-    "@deepseek-ai/schemastery": ">=3.20.0-alpha.2"
+    "@deepseek-ai/cordis": ">=4.2.0-alpha.3",
+    "@deepseek-ai/dsh-skill": ">=0.2.3-alpha.4",
+    "@deepseek-ai/dsh-tools": ">=0.2.3-alpha.4",
+    "@deepseek-ai/schemastery": ">=3.20.0-alpha.3"
   },
   "devDependencies": {
     "tsdown": "^0.22.0",

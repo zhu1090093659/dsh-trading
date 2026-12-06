@@ -24,12 +24,12 @@
     "test": "vitest run"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.2.0-alpha.2",
-    "@deepseek-ai/dsh-client-locale": ">=0.2.3-alpha.3"
+    "@deepseek-ai/cordis": ">=4.2.0-alpha.3",
+    "@deepseek-ai/dsh-client-locale": ">=0.2.3-alpha.4"
   },
   "devDependencies": {
-    "@deepseek-ai/cordis": "~4.2.0-alpha.2",
-    "@deepseek-ai/dsh-client-locale": "0.2.3-alpha.3",
+    "@deepseek-ai/cordis": "~4.2.0-alpha.3",
+    "@deepseek-ai/dsh-client-locale": "0.2.3-alpha.4",
     "tsdown": "^0.22.0",
     "vitest": "^3.0.0"
   },

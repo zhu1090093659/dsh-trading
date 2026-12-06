@@ -24,7 +24,7 @@
     "test": "vitest run"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.2.0-alpha.2"
+    "@deepseek-ai/cordis": ">=4.2.0-alpha.3"
   },
   "devDependencies": {
     "@dshtrading/indicators": "workspace:^",

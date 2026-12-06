@@ -18,7 +18,7 @@ import { UpdaterService } from '../src/updater-service.js'
 const CURRENT_VERSION = '0.1.1'
 const TARGET_TAG = 'v0.2.0'
 const TARGET_VERSION = '0.2.0'
-const CURRENT_HOST_VERSION = '0.2.3-alpha.3'
+const CURRENT_HOST_VERSION = '0.2.3-alpha.4'
 const CURRENT_HOST_SPEC = `@deepseek-ai/dsh@${CURRENT_HOST_VERSION}`
 const DEFAULT_STAMP = `see .node-version markers under node-<os>-<cpu> / ${CURRENT_HOST_SPEC} / test-hash`
 
@@ -457,7 +457,7 @@ describe('UpdaterService 的 available 推导（升级之后不再报同一个�
 describe('UpdaterService 的宿主世代兼容门控（防止跨宿主增量更新把界面退回原生）', () => {
   it('用户从桌面 seed stamp 解析出内置宿主版本，无法识别时 fail-closed 返回 undefined', () => {
     // Given real Electron/Mygo seed stamps and a malformed stamp
-    const realStamp = 'see .node-version markers under node-<os>-<cpu> / @deepseek-ai/dsh@0.2.3-alpha.3 / 77a1068d'
+    const realStamp = 'see .node-version markers under node-<os>-<cpu> / @deepseek-ai/dsh@0.2.3-alpha.4 / 77a1068d'
     const badStamp = 'legacy-unknown'
 
     // When extracting the bundled host version
@@ -465,12 +465,12 @@ describe('UpdaterService 的宿主世代兼容门控（防止跨宿主增量更�
     const missingHost = parseHostFromStamp(badStamp)
 
     // Then the exact host version is extracted or undefined on malformed stamps
-    expect(realHost).toBe('0.2.3-alpha.3')
+    expect(realHost).toBe('0.2.3-alpha.4')
     expect(missingHost).toBeUndefined()
   })
 
   it('用户遇到宿主世代升级时，check 标记需要完整安装包并拒绝增量 apply', async () => {
-    // Given a profile running dsh 0.2.3-alpha.3 while the latest release requires 0.2.4-alpha.1
+    // Given a profile running dsh 0.2.3-alpha.4 while the latest release requires 0.2.4-alpha.1
     const harness = makeHarness({
       installed: [{ name: 'base', version: CURRENT_VERSION }],
       targetPackages: [{ name: 'base', version: TARGET_VERSION }],
@@ -856,7 +856,7 @@ describe('UpdaterService 的后台自动下载安装与重启就绪（autoInstal
   })
 
   it('用户面对宿主世代不匹配的发布版时，即使开启 autoInstall 也不下载增量包', async () => {
-    // Given autoInstall=true and a release requiring host 0.2.4-alpha.1 while host is 0.2.3-alpha.3
+    // Given autoInstall=true and a release requiring host 0.2.4-alpha.1 while host is 0.2.3-alpha.4
     const harness = makeHarness({
       installed: [{ name: 'base', version: CURRENT_VERSION }],
       targetPackages: [{ name: 'base', version: TARGET_VERSION }],

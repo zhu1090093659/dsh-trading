@@ -11,7 +11,7 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
-function makeWorkspaceFixture({ hostPin = '0.2.3-alpha.3', runtimeStampHost, pkgVersion = '0.10.2' } = {}) {
+function makeWorkspaceFixture({ hostPin = '0.2.3-alpha.4', runtimeStampHost, pkgVersion = '0.10.2' } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'pack-update-payload-'))
   dirs.push(root)
   const vendorDir = join(root, 'vendor')
@@ -34,7 +34,7 @@ function makeWorkspaceFixture({ hostPin = '0.2.3-alpha.3', runtimeStampHost, pkg
 describe('pack-update-payload', () => {
   it('operator generates schema-2 updates-manifest-v2 with pinned host and matching zip sha256', () => {
     // Given a staged vendor tarball and a matching host pin + runtime VERSION.json
-    const fixture = makeWorkspaceFixture({ hostPin: '0.2.3-alpha.3', runtimeStampHost: '@deepseek-ai/dsh@0.2.3-alpha.3', pkgVersion: '0.10.2' })
+    const fixture = makeWorkspaceFixture({ hostPin: '0.2.3-alpha.4', runtimeStampHost: '@deepseek-ai/dsh@0.2.3-alpha.4', pkgVersion: '0.10.2' })
 
     // When packUpdatePayload builds the incremental release assets for v0.10.2
     const result = packUpdatePayload({
@@ -50,14 +50,14 @@ describe('pack-update-payload', () => {
     const written = JSON.parse(readFileSync(result.manifestPath, 'utf8'))
     const zipBytes = readFileSync(result.payloadPath)
     expect(written.schema).toBe(2)
-    expect(written.host).toBe('@deepseek-ai/dsh@0.2.3-alpha.3')
+    expect(written.host).toBe('@deepseek-ai/dsh@0.2.3-alpha.4')
     expect(written.payload.sha256).toBe(createHash('sha256').update(zipBytes).digest('hex'))
     expect(written.packages).toEqual([{ name: '@dshtrading/base', version: '0.10.2' }])
   })
 
   it('operator fails closed when runtime VERSION.json host drifts from host package pin', () => {
     // Given a runtime VERSION.json whose host disagrees with desktop/runtime/host/package.json
-    const fixture = makeWorkspaceFixture({ hostPin: '0.2.3-alpha.3', runtimeStampHost: '@deepseek-ai/dsh@0.2.2-rc.5', pkgVersion: '0.10.2' })
+    const fixture = makeWorkspaceFixture({ hostPin: '0.2.3-alpha.4', runtimeStampHost: '@deepseek-ai/dsh@0.2.2-rc.5', pkgVersion: '0.10.2' })
 
     // When packUpdatePayload runs
     let message = ''

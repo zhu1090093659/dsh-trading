@@ -6,7 +6,7 @@
 
 ## 1. SDK 与依赖解析前提（最硬的闸门）
 
-> **版本基线（2026-12-01）**：DSH 0.2.3-alpha.3 世代（配套 cordis 4.2.0-alpha.2 / cosmokit 1.10.0-alpha.2 / schemastery 3.20.0-alpha.2 / cordis-plugin-loader 1.2.0-alpha.2）。
+> **版本基线（2026-12-06）**：DSH 0.2.3-alpha.4 世代（配套 cordis 4.2.0-alpha.3 / cosmokit 1.10.0-alpha.3 / schemastery 3.20.0-alpha.3 / cordis-plugin-loader 1.2.0-alpha.3）。
 > 本仓 SDK（`@deepseek-ai/*`）一律以 peerDependencies 声明，运行时由宿主 `dsh` 提供；开发/测试期从 npm 官方源解析该世代，
 > 并由 `pnpm-workspace.yaml` 的 overrides 与 minimumReleaseAgeExclude 精确钉住，保证单一模块实例——该文件是这一事实的唯一家。
 

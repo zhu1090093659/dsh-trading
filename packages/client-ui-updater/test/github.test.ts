@@ -16,9 +16,9 @@ describe('asset naming', () => {
   it('operator normalizes bundled host specifiers and rejects empty or range inputs', () => {
     // Given canonical host strings, bare semver strings, and invalid inputs
     const cases = [
-      ['@deepseek-ai/dsh@0.2.3-alpha.3', '0.2.3-alpha.3'],
-      ['  0.2.3-alpha.3  ', '0.2.3-alpha.3'],
-      ['>=0.2.3-alpha.3', undefined],
+      ['@deepseek-ai/dsh@0.2.3-alpha.4', '0.2.3-alpha.4'],
+      ['  0.2.3-alpha.4  ', '0.2.3-alpha.4'],
+      ['>=0.2.3-alpha.4', undefined],
       ['@deepseek-ai/other@0.2.3', undefined],
       ['', undefined],
     ] as const
@@ -36,7 +36,7 @@ describe('parseUpdateManifest', () => {
     schema: 2,
     version: '0.2.0',
     tag: 'v0.2.0',
-    host: '@deepseek-ai/dsh@0.2.3-alpha.3',
+    host: '@deepseek-ai/dsh@0.2.3-alpha.4',
     generatedAt: '2026-09-04T00:00:00.000Z',
     payload: { file: 'trading-update-v0.2.0.zip', sha256: 'a'.repeat(64), bytes: 1024 },
     packages: [{ name: '@dshtrading/base', version: '0.2.0' }],
@@ -45,7 +45,7 @@ describe('parseUpdateManifest', () => {
   it('accepts a well-formed manifest', () => {
     const manifest = parseUpdateManifest(JSON.stringify(valid))
     expect(manifest.version).toBe('0.2.0')
-    expect(manifest.host).toBe('@deepseek-ai/dsh@0.2.3-alpha.3')
+    expect(manifest.host).toBe('@deepseek-ai/dsh@0.2.3-alpha.4')
     expect(manifest.packages).toHaveLength(1)
     expect(manifest.payload.sha256).toBe('a'.repeat(64))
   })

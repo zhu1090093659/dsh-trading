@@ -16,7 +16,7 @@
  */
 import type { Context } from '@deepseek-ai/cordis'
 import type { ToolCallId } from '@deepseek-ai/dsh-llm'
-import { projectToolSchema, type ToolDefinition, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
+import { projectToolSchema, type ToolCallParent, type ToolDefinition, type ToolExecutionToken } from '@deepseek-ai/dsh-tools'
 import { ToolExecutionPipeline, type ToolExecutionSource } from '@deepseek-ai/dsh-tools/pipeline'
 import { dshHomeDir, writeJsonAtomic } from '@dshtrading/dsh-home'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
@@ -166,8 +166,12 @@ export interface ToolGatewayHandle {
   dispose(): Promise<void>
 }
 
-/** 网关派发使用的透明父令牌，标记为非聊天 Session 的顶层传输子调用。 */
+/** 网关派发使用的透明父令牌，标记为非聊天 Session 的顶层本地传输子调用。 */
 const GATEWAY_PARENT_TOKEN = Symbol('dsh.trading.tool-gateway') as unknown as ToolExecutionToken
+const GATEWAY_PARENT: ToolCallParent = {
+  token: GATEWAY_PARENT_TOKEN,
+  environment: undefined,
+}
 
 export function familyOfTool(toolName: string): string {
   return familyOfToolName(toolName)
@@ -617,7 +621,7 @@ export function createToolGatewayHandler(deps: ToolGatewayDependencies) {
         name: options.name,
         arguments: options.arguments,
         ...(scope === undefined ? {} : { agent: scope as never }),
-        parent: GATEWAY_PARENT_TOKEN,
+        parent: GATEWAY_PARENT,
         signal,
       })
       const dispatched = prepared.kind === 'dispatch'
