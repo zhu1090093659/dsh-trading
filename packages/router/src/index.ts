@@ -138,8 +138,11 @@ abstract class ProviderRegistryService<TService, TReg extends { market: string; 
   register(market: string, provider: string, service: TService): () => void {
     const key = `${market} ${provider}`
     const existing = this.entries.get(key)
-    if (existing !== undefined && existing.service !== service) {
-      throw new Error(`[dsh-trading-market-router] duplicate ${this.label} registration: ${market}/${provider}`)
+    if (existing !== undefined) {
+      if (existing.service !== service) {
+        throw new Error(`[dsh-trading-market-router] duplicate ${this.label} registration: ${market}/${provider}`)
+      }
+      return () => { if (this.entries.get(key) === existing) this.entries.delete(key) }
     }
     const reg = { market, provider, service } as TReg
     this.entries.set(key, reg)
