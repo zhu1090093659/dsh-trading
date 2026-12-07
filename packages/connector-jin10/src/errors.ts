@@ -1,18 +1,15 @@
 import type { TradingErrorCode } from '@dshtrading/api'
+import { TradingServiceError } from '@dshtrading/api/connector-kit'
 
 /** 本连接器的凭证提示（错误消息里必须给出可执行的配置路径 —— BYOK 铁律）。 */
 export const TOKEN_HINT =
   '配置金十 MCP Token：设置中心 dshtrading.credentials.jin10.token，或环境变量 JIN10_MCP_TOKEN。'
 
-/** 错误词汇对齐 @dshtrading/api（本包不做跨包 Error 类基座，与 connector-eastmoney 同款）。 */
-export class Jin10Error extends Error {
-  readonly code: TradingErrorCode
-
+/** 错误词汇对齐 @dshtrading/api（继承 TradingServiceError 共享基类）。 */
+export class Jin10Error extends TradingServiceError {
   constructor(code: TradingErrorCode, message: string, cause?: unknown) {
-    super(message)
+    super(code, message, cause)
     this.name = 'Jin10Error'
-    this.code = code
-    if (cause !== undefined) this.cause = cause
   }
 }
 

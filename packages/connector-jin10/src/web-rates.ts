@@ -14,6 +14,7 @@
  * GUI 读数；利率是数值元数据，无正文再分发问题。interestRate 保留上游原样字符串
  * （"2.5"/"0"），不做数值化——展示诚实优先。
  */
+import { fetchTextWithTimeout, isRecord } from '@dshtrading/api/connector-kit'
 import { Jin10Error } from './errors.js'
 import { regionOfFlagUrl } from './regions.js'
 
@@ -40,10 +41,6 @@ interface RateEntry {
   interestRate?: unknown
   publishTime?: unknown
   fromIndicatorName?: unknown
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 function text(value: unknown): string | undefined {
@@ -80,7 +77,10 @@ export async function fetchJin10Rates(
   fetchImpl: typeof globalThis.fetch,
   config: { timeoutMs: number },
 ): Promise<Jin10RateEntry[]> {
-  const response = await fetchImpl(JIN10_RATES_ENDPOINT, {
+  const bodyText = await fetchTextWithTimeout(JIN10_RATES_ENDPOINT, {
+    provider: 'jin10 rates',
+    fetchImpl,
+    timeoutMs: config.timeoutMs,
     headers: {
       accept: 'application/json',
       'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36',
@@ -88,15 +88,12 @@ export async function fetchJin10Rates(
       'x-version': JIN10_RATES_X_VERSION,
       referer: 'https://rili.jin10.com/',
     },
-    signal: AbortSignal.timeout(config.timeoutMs),
+    mapStatusError: (status, body) =>
+      new Jin10Error('TRADING_EXCHANGE_ERROR', `jin10 rates: HTTP ${status}${body ? ` — ${body.slice(0, 160)}` : ''}`),
   })
-  if (!response.ok) {
-    const body = await response.text().catch(() => '')
-    throw new Jin10Error('TRADING_EXCHANGE_ERROR', `jin10 rates: HTTP ${response.status}${body ? ` — ${body.slice(0, 160)}` : ''}`)
-  }
   let parsed: unknown
   try {
-    parsed = JSON.parse(await response.text())
+    parsed = JSON.parse(bodyText)
   } catch {
     throw new Jin10Error('TRADING_EXCHANGE_ERROR', 'jin10 rates: upstream returned non-JSON body')
   }

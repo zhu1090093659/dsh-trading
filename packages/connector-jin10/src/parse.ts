@@ -8,6 +8,7 @@
  *   - 形状异常抛错而非静默返回空数组（「上游挂了」与「真没有数据」必须可区分）。
  */
 import type { NewsItem } from '@dshtrading/api'
+import { isRecord, toFiniteNumber } from '@dshtrading/api/connector-kit'
 import { Jin10Error } from './errors.js'
 import { regionOfTitle } from './regions.js'
 
@@ -100,23 +101,10 @@ export function parseJin10Time(value: unknown): string | undefined {
   return Number.isFinite(ms) ? new Date(ms).toISOString() : undefined
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
 function text(value: unknown): string | undefined {
   if (typeof value !== 'string') return undefined
   const trimmed = value.trim()
   return trimmed.length > 0 ? trimmed : undefined
-}
-
-function numberValue(value: unknown): number | undefined {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
-  if (typeof value === 'string') {
-    const parsed = Number(value.trim())
-    return value.trim().length > 0 && Number.isFinite(parsed) ? parsed : undefined
-  }
-  return undefined
 }
 
 function payloadItems(data: unknown, context: string): unknown[] {
@@ -202,7 +190,7 @@ export function parseCalendar(data: unknown, limit?: number): Jin10CalendarEntry
     const title = text(entry.title)
     const publishedAt = parseJin10Time(entry.pub_time)
     if (title === undefined || publishedAt === undefined) continue
-    const star = numberValue(entry.star)
+    const star = toFiniteNumber(entry.star)
     const previous = text(entry.previous)
     const consensus = text(entry.consensus)
     const actual = text(entry.actual)
@@ -250,13 +238,13 @@ export function parseQuote(data: unknown): Jin10Quote {
   if (code === undefined) throw new Jin10Error('TRADING_EXCHANGE_ERROR', 'jin10 get_quote: unexpected payload (missing code)')
   const name = text(data.name)
   const time = parseJin10Time(data.time)
-  const open = numberValue(data.open)
-  const close = numberValue(data.close)
-  const high = numberValue(data.high)
-  const low = numberValue(data.low)
-  const volume = numberValue(data.volume)
-  const change = numberValue(data.ups_price)
-  const changePercent = numberValue(data.ups_percent)
+  const open = toFiniteNumber(data.open)
+  const close = toFiniteNumber(data.close)
+  const high = toFiniteNumber(data.high)
+  const low = toFiniteNumber(data.low)
+  const volume = toFiniteNumber(data.volume)
+  const change = toFiniteNumber(data.ups_price)
+  const changePercent = toFiniteNumber(data.ups_percent)
   return {
     code,
     ...(name !== undefined ? { name } : {}),
@@ -279,13 +267,13 @@ export function parseKlines(data: unknown, limit?: number): Jin10Kline[] {
   const klines: Jin10Kline[] = []
   for (const entry of raw) {
     if (!isRecord(entry)) continue
-    const time = numberValue(entry.time)
+    const time = toFiniteNumber(entry.time)
     if (time === undefined) continue
-    const open = numberValue(entry.open)
-    const high = numberValue(entry.high)
-    const low = numberValue(entry.low)
-    const close = numberValue(entry.close)
-    const volume = numberValue(entry.volume)
+    const open = toFiniteNumber(entry.open)
+    const high = toFiniteNumber(entry.high)
+    const low = toFiniteNumber(entry.low)
+    const close = toFiniteNumber(entry.close)
+    const volume = toFiniteNumber(entry.volume)
     if (open === undefined && high === undefined && low === undefined && close === undefined) continue
     klines.push({
       time,

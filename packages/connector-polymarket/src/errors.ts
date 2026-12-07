@@ -1,19 +1,13 @@
 import type { TradingErrorCode } from '@dshtrading/api'
+import { TradingServiceError } from '@dshtrading/api/connector-kit'
 
 /**
- * 错误词汇对齐 @dshtrading/api（本包不做跨包 Error 类基座，与 connector-jin10 同款）。
- *
- * 本连接器**无凭证**（Polymarket gamma 为公开只读 API），故不存在
- * TRADING_CREDENTIALS_MISSING 路径；失败一律落在网络层、准入层或上游契约层。
+ * 错误词汇对齐 @dshtrading/api（继承 TradingServiceError 共享基类）。
  */
-export class PolymarketError extends Error {
-  readonly code: TradingErrorCode
-
+export class PolymarketError extends TradingServiceError {
   constructor(code: TradingErrorCode, message: string, cause?: unknown) {
-    super(message)
+    super(code, message, cause)
     this.name = 'PolymarketError'
-    this.code = code
-    if (cause !== undefined) this.cause = cause
   }
 }
 

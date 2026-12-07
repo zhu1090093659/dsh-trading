@@ -30,6 +30,7 @@
  * 非法读数逐条丢弃（不猜、不插值），除按 `t` 升序排列外不做任何加工。
  */
 import type { PredictionPricePoint } from '@dshtrading/api'
+import { fetchTextWithTimeout, isRecord } from '@dshtrading/api/connector-kit'
 import { PolymarketError, bodySnippet, networkError } from './errors.js'
 import { DEFAULT_TIMEOUT_MS, USER_AGENT } from './gamma.js'
 
@@ -153,26 +154,22 @@ export class ClobClient {
     url.searchParams.set('endTs', String(Math.floor(request.toMs / 1000)))
     url.searchParams.set('fidelity', String(fidelityMinutes))
 
-    const controller = new AbortController()
-    const timer = setTimeout(() => { controller.abort() }, this.timeoutMs)
-    let response: Response
+    let text: string
     try {
-      response = await this.fetchImpl(url, {
+      text = await fetchTextWithTimeout(url.toString(), {
+        provider: `polymarket clob ${url.pathname}`,
+        fetchImpl: this.fetchImpl,
         method: 'GET',
         headers: { 'user-agent': this.userAgent, accept: 'application/json' },
-        signal: controller.signal,
+        timeoutMs: this.timeoutMs,
+        mapStatusError: (status, bodyText) => new PolymarketError(
+          'TRADING_UPSTREAM_ERROR',
+          `polymarket clob ${url.pathname}: HTTP ${status} — ${bodySnippet(bodyText)}`,
+        ),
       })
-    } catch (cause) {
-      throw networkError(`polymarket clob ${url.pathname}`, cause)
-    } finally {
-      clearTimeout(timer)
-    }
-    const text = await response.text()
-    if (!response.ok) {
-      throw new PolymarketError(
-        'TRADING_UPSTREAM_ERROR',
-        `polymarket clob ${url.pathname}: HTTP ${response.status} — ${bodySnippet(text)}`,
-      )
+    } catch (err) {
+      if (err instanceof PolymarketError) throw err
+      throw networkError(`polymarket clob ${url.pathname}`, err instanceof Error && err.cause !== undefined ? err.cause : err)
     }
     let body: unknown
     try {
@@ -180,7 +177,7 @@ export class ClobClient {
     } catch {
       throw new PolymarketError(
         'TRADING_UPSTREAM_ERROR',
-        `polymarket clob ${url.pathname}: HTTP ${response.status} but the body is not JSON — ${bodySnippet(text)}`,
+        `polymarket clob ${url.pathname}: HTTP 200 but the body is not JSON — ${bodySnippet(text)}`,
       )
     }
     return { points: readPoints(url.pathname, body, text) }
@@ -196,9 +193,7 @@ export class ClobClient {
  * - 只按 `t` 升序排列（上游偶有乱序），不做去重/重采样/单位换算。
  */
 function readPoints(pathname: string, body: unknown, text: string): readonly PredictionPricePoint[] {
-  const history = typeof body === 'object' && body !== null
-    ? (body as { history?: unknown }).history
-    : undefined
+  const history = isRecord(body) ? body.history : undefined
   if (!Array.isArray(history)) {
     throw new PolymarketError(
       'TRADING_UPSTREAM_ERROR',
@@ -207,8 +202,8 @@ function readPoints(pathname: string, body: unknown, text: string): readonly Pre
   }
   const points: PredictionPricePoint[] = []
   for (const row of history) {
-    if (typeof row !== 'object' || row === null) continue
-    const { t, p } = row as { t?: unknown; p?: unknown }
+    if (!isRecord(row)) continue
+    const { t, p } = row
     if (typeof t !== 'number' || !Number.isFinite(t)) continue
     // p 是概率（midpoint 口径 0..1）：越界说明这个字段不是概率，丢掉而不是截断。
     if (typeof p !== 'number' || !Number.isFinite(p) || p < 0 || p > 1) continue

@@ -12,6 +12,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { registerToolIfAbsent } from '@dshtrading/api'
+import { resolveMarketRouter } from '@dshtrading/api/connector-kit'
 import { DEFAULT_ENDPOINT, DEFAULT_TIMEOUT_MS, Jin10McpClient } from './mcp.js'
 import { Jin10Service } from './service.js'
 import { createJin10Tools } from './tools.js'
@@ -37,16 +38,9 @@ export const Config: Schema<Config> = Schema.object({
   timeoutMs: Schema.number().default(DEFAULT_TIMEOUT_MS).description('单次 MCP 请求超时（ms）'),
 })
 
-interface RouterLike {
-  getCredential?(provider: string): Record<string, string> | undefined
-}
-
 /** 惰性凭证源：provider 键固定 `jin10`（settings credentials 字典的键）。 */
 export function createTokenProvider(ctx: Context, tokenRef: string): () => string | undefined {
-  return () => {
-    const router = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingMarketRouter', false) as RouterLike | undefined
-    return router?.getCredential?.('jin10')?.token || process.env[tokenRef]
-  }
+  return () => resolveMarketRouter(ctx)?.getCredential?.('jin10')?.token || process.env[tokenRef]
 }
 
 /** 组装取数服务（测试可直接注入 fetchImpl 的 MCP 客户端）。 */

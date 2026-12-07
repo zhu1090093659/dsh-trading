@@ -16,10 +16,11 @@
  * 3. **超时要显式**：上游无 429 证据，但存在 TLS `SSL_ERROR_SYSCALL`（curl 35）
  *    与 DNS/连接超时；用 AbortSignal 超时把它变成 TRADING_NETWORK 而不是悬挂。
  */
+import { DEFAULT_CONNECTOR_TIMEOUT_MS } from '@dshtrading/api/connector-kit'
 import { PolymarketError, bodySnippet, networkError } from './errors.js'
 
 export const GAMMA_BASE_URL = 'https://gamma-api.polymarket.com'
-export const DEFAULT_TIMEOUT_MS = 10_000
+export const DEFAULT_TIMEOUT_MS = DEFAULT_CONNECTOR_TIMEOUT_MS
 
 /**
  * 自有 UA。实测矩阵（raw/connector-live-ua-matrix.txt，2026-10-11T02:00Z）：

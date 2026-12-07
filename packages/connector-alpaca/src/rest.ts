@@ -1,15 +1,6 @@
 /**
  * Alpaca REST 客户端 —— 美股市场 (us) 行情与交易数据面。
  *
- * 数据面端点 (Market Data v2): https://data.alpaca.markets/v2
- * 交易面端点 (Trading API v2):
- *  - Paper (模拟): https://paper-api.alpaca.markets/v2
- *  - Live  (实盘): https://api.alpaca.markets/v2
- *
- * 鉴权头:
- *  - APCA-API-KEY-ID: key
- *  - APCA-API-SECRET-KEY: secret
- *
  * @module @dshtrading/connector-alpaca/rest
  */
 
@@ -22,19 +13,16 @@ import type {
   Position,
   Ticker,
   TradeFill,
-  TradingErrorCode,
 } from '@dshtrading/api'
+import {
+  DEFAULT_CONNECTOR_TIMEOUT_MS,
+  TradingServiceError,
+  fetchTextWithTimeout,
+  isRecord,
+  parseIntervalMs,
+} from '@dshtrading/api/connector-kit'
 
-export class TradingServiceError extends Error {
-  readonly code: TradingErrorCode
-
-  constructor(code: TradingErrorCode, message: string, cause?: unknown) {
-    super(message)
-    this.name = 'TradingServiceError'
-    this.code = code
-    if (cause !== undefined) this.cause = cause
-  }
-}
+export { TradingServiceError }
 
 export interface AlpacaRestOptions {
   dataBaseUrl?: string
@@ -61,18 +49,6 @@ export const INTERVAL_TO_ALPACA: Record<Interval, string> = {
   '1M': '1Month',
 }
 
-const INTERVAL_MS: Record<Interval, number> = {
-  '1m': 60 * 1000,
-  '5m': 5 * 60 * 1000,
-  '15m': 15 * 60 * 1000,
-  '30m': 30 * 60 * 1000,
-  '1h': 60 * 60 * 1000,
-  '4h': 4 * 60 * 60 * 1000,
-  '1d': 24 * 60 * 60 * 1000,
-  '1w': 7 * 24 * 60 * 1000,
-  '1M': 30 * 24 * 60 * 1000,
-}
-
 export const INTERVAL_VOCABULARY = Object.keys(INTERVAL_TO_ALPACA) as Interval[]
 
 export function normalizeUsSymbol(raw: string): string {
@@ -81,6 +57,52 @@ export function normalizeUsSymbol(raw: string): string {
     throw new TradingServiceError('TRADING_UNSUPPORTED_SYMBOL', `Alpaca: malformed US symbol ${JSON.stringify(raw)}`)
   }
   return s
+}
+
+function mapAlpacaStatusError(status: number, bodyText: string): TradingServiceError {
+  let msg = bodyText
+  try {
+    const parsed: unknown = JSON.parse(bodyText)
+    if (isRecord(parsed) && 'message' in parsed) msg = String(parsed.message)
+  } catch {
+    // keep raw text
+  }
+  if (status === 401 || status === 403) {
+    return new TradingServiceError('TRADING_AUTH_FAILED', `Alpaca auth failed (${status}): ${msg}`)
+  }
+  if (status === 429) {
+    return new TradingServiceError('TRADING_RATE_LIMITED', `Alpaca rate limited (429): ${msg}`)
+  }
+  if (status === 404) {
+    return new TradingServiceError('TRADING_UNSUPPORTED_SYMBOL', `Alpaca not found (404): ${msg}`)
+  }
+  if (status === 422) {
+    const code = /insufficient|buying power|balance/i.test(msg)
+      ? 'TRADING_INSUFFICIENT_BALANCE'
+      : 'TRADING_EXCHANGE_ERROR'
+    return new TradingServiceError(code, `Alpaca ${code === 'TRADING_INSUFFICIENT_BALANCE' ? 'balance error' : 'invalid parameters'} (422): ${msg}`)
+  }
+  return new TradingServiceError('TRADING_EXCHANGE_ERROR', `Alpaca HTTP ${status}: ${msg}`)
+}
+
+function parseAlpacaOrder(data: Record<string, unknown>, fallbackId = ''): Order {
+  const rawStatus = String(data.status ?? 'new').toLowerCase()
+  const status: Order['status'] = rawStatus === 'filled' ? 'filled'
+    : rawStatus === 'canceled' ? 'canceled'
+    : rawStatus === 'partially_filled' ? 'partially_filled'
+    : 'new'
+  return {
+    id: String(data.id ?? fallbackId),
+    symbol: normalizeUsSymbol(String(data.symbol ?? '')),
+    side: String(data.side ?? 'buy').toLowerCase() === 'sell' ? 'sell' : 'buy',
+    type: String(data.type ?? 'market').toLowerCase() === 'limit' ? 'limit' : 'market',
+    status,
+    price: data.limit_price !== undefined ? Number(data.limit_price) : undefined,
+    quantity: Number(data.qty ?? 0),
+    filledQuantity: Number(data.filled_qty ?? 0),
+    dryRun: false,
+    timestamp: data.created_at ? new Date(String(data.created_at)).getTime() : Date.now(),
+  }
 }
 
 export class AlpacaRestClient {
@@ -96,18 +118,7 @@ export class AlpacaRestClient {
       : 'https://paper-api.alpaca.markets/v2'
     this.tradingBaseUrl = (options.tradingBaseUrl ?? defaultTrading).replace(/\/+$/, '')
     this.fetchImpl = options.fetchImpl ?? fetch
-    this.timeoutMs = options.timeoutMs ?? 10_000
-  }
-
-  private buildHeaders(credentials?: AlpacaCredentials): Record<string, string> {
-    const headers: Record<string, string> = {
-      accept: 'application/json',
-    }
-    if (credentials?.key && credentials?.secret) {
-      headers['APCA-API-KEY-ID'] = credentials.key
-      headers['APCA-API-SECRET-KEY'] = credentials.secret
-    }
-    return headers
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_CONNECTOR_TIMEOUT_MS
   }
 
   private async request(
@@ -117,41 +128,31 @@ export class AlpacaRestClient {
     credentials?: AlpacaCredentials,
   ): Promise<unknown> {
     const url = baseUrl + (path.startsWith('/') ? path : '/' + path)
-    const headers = { ...this.buildHeaders(credentials), ...(init.headers as Record<string, string>) }
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(new Error(`request timed out after ${this.timeoutMs}ms`)), this.timeoutMs)
+    const headers: Record<string, string> = {
+      accept: 'application/json',
+      ...(credentials?.key && credentials?.secret
+        ? { 'APCA-API-KEY-ID': credentials.key, 'APCA-API-SECRET-KEY': credentials.secret }
+        : {}),
+      ...(init.headers as Record<string, string> | undefined),
+    }
+    const text = await fetchTextWithTimeout(url, {
+      provider: 'Alpaca',
+      fetchImpl: this.fetchImpl,
+      method: init.method ?? 'GET',
+      headers,
+      body: typeof init.body === 'string' ? init.body : undefined,
+      timeoutMs: this.timeoutMs,
+      mapStatusError: mapAlpacaStatusError,
+    })
+    if (text.trim() === '') return undefined
     try {
-      const res = await this.fetchImpl(url, { ...init, headers, signal: controller.signal })
-      if (!res.ok) {
-        let errBody: unknown
-        try { errBody = await res.json() } catch { errBody = await res.text().catch(() => '') }
-        const msg = typeof errBody === 'object' && errBody !== null && 'message' in errBody
-          ? String((errBody as { message: unknown }).message)
-          : String(errBody ?? res.statusText)
-
-        if (res.status === 401 || res.status === 403) {
-          throw new TradingServiceError('TRADING_AUTH_FAILED', `Alpaca auth failed (${res.status}): ${msg}`)
-        }
-        if (res.status === 429) {
-          throw new TradingServiceError('TRADING_RATE_LIMITED', `Alpaca rate limited (429): ${msg}`)
-        }
-        if (res.status === 404) {
-          throw new TradingServiceError('TRADING_UNSUPPORTED_SYMBOL', `Alpaca not found (404): ${msg}`)
-        }
-        if (res.status === 422) {
-          if (/insufficient|buying power|balance/i.test(msg)) {
-            throw new TradingServiceError('TRADING_INSUFFICIENT_BALANCE', `Alpaca balance error (422): ${msg}`)
-          }
-          throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Alpaca invalid parameters (422): ${msg}`)
-        }
-        throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Alpaca HTTP ${res.status}: ${msg}`)
-      }
-      return await res.json()
+      return JSON.parse(text) as unknown
     } catch (error) {
-      if (error instanceof TradingServiceError) throw error
-      throw new TradingServiceError('TRADING_NETWORK', error instanceof Error ? error.message : String(error), error)
-    } finally {
-      clearTimeout(timer)
+      throw new TradingServiceError(
+        'TRADING_NETWORK',
+        error instanceof Error ? error.message : String(error),
+        error,
+      )
     }
   }
 
@@ -161,32 +162,25 @@ export class AlpacaRestClient {
       this.request(this.dataBaseUrl, `/stocks/${sym}/trades/latest?feed=iex`, { method: 'GET' }, credentials),
       this.request(this.dataBaseUrl, `/stocks/${sym}/quotes/latest?feed=iex`, { method: 'GET' }, credentials),
     ])
-
-    if (tradeRes.status === 'rejected' && quoteRes.status === 'rejected') {
-      throw tradeRes.reason
-    }
+    if (tradeRes.status === 'rejected' && quoteRes.status === 'rejected') throw tradeRes.reason
 
     let price = 0
     let timestamp = Date.now()
     if (tradeRes.status === 'fulfilled') {
-      const data = tradeRes.value as { trade?: { p?: number; t?: string } }
-      if (typeof data?.trade?.p === 'number') {
-        price = data.trade.p
-      }
-      if (typeof data?.trade?.t === 'string') {
-        timestamp = new Date(data.trade.t).getTime()
-      }
+      const trade = (tradeRes.value as { trade?: { p?: number; t?: string } })?.trade
+      if (typeof trade?.p === 'number') price = trade.p
+      if (typeof trade?.t === 'string') timestamp = new Date(trade.t).getTime()
     }
 
     let bid: number | undefined
     let ask: number | undefined
     if (quoteRes.status === 'fulfilled') {
-      const data = quoteRes.value as { quote?: { bp?: number; ap?: number; t?: string } }
-      if (typeof data?.quote?.bp === 'number' && data.quote.bp > 0) bid = data.quote.bp
-      if (typeof data?.quote?.ap === 'number' && data.quote.ap > 0) ask = data.quote.ap
+      const quote = (quoteRes.value as { quote?: { bp?: number; ap?: number; t?: string } })?.quote
+      if (typeof quote?.bp === 'number' && quote.bp > 0) bid = quote.bp
+      if (typeof quote?.ap === 'number' && quote.ap > 0) ask = quote.ap
       if (price === 0 && bid !== undefined && ask !== undefined) {
         price = (bid + ask) / 2
-        if (typeof data?.quote?.t === 'string') timestamp = new Date(data.quote.t).getTime()
+        if (typeof quote?.t === 'string') timestamp = new Date(quote.t).getTime()
       }
     }
 
@@ -207,12 +201,11 @@ export class AlpacaRestClient {
     }
     const safeLimit = Math.min(Math.max(Number(limit) || 100, 1), 1000)
     const path = `/stocks/bars?symbols=${sym}&timeframe=${tf}&limit=${safeLimit}&feed=iex&adjustment=split`
-    const body = await this.request(this.dataBaseUrl, path, { method: 'GET' }, credentials) as { bars?: Record<string, Array<{ t: string; o: number; h: number; l: number; c: number; v: number }>> }
-
-    const rawBars = body?.bars?.[sym] ?? []
-    const duration = INTERVAL_MS[interval] ?? 24 * 60 * 60 * 1000
-
-    return rawBars.map((bar) => {
+    const body = await this.request(this.dataBaseUrl, path, { method: 'GET' }, credentials) as {
+      bars?: Record<string, Array<{ t: string; o: number; h: number; l: number; c: number; v: number }>>
+    }
+    const duration = parseIntervalMs(interval, 'Alpaca')
+    return (body?.bars?.[sym] ?? []).map((bar) => {
       const openTime = new Date(bar.t).getTime()
       return {
         openTime,
@@ -227,8 +220,7 @@ export class AlpacaRestClient {
   }
 
   async listInstruments(credentials?: AlpacaCredentials): Promise<Array<{ symbol: string; name?: string }>> {
-    const path = '/assets?status=active&asset_class=us_equity'
-    const body = await this.request(this.tradingBaseUrl, path, { method: 'GET' }, credentials)
+    const body = await this.request(this.tradingBaseUrl, '/assets?status=active&asset_class=us_equity', { method: 'GET' }, credentials)
     if (!Array.isArray(body)) {
       throw new TradingServiceError('TRADING_EXCHANGE_ERROR', 'Alpaca assets: invalid response shape')
     }
@@ -243,20 +235,14 @@ export class AlpacaRestClient {
 
   async getOrderbook(symbol: string, credentials?: AlpacaCredentials): Promise<Orderbook> {
     const sym = normalizeUsSymbol(symbol)
-    const quoteRes = await this.request(this.dataBaseUrl, `/stocks/${sym}/quotes/latest?feed=iex`, { method: 'GET' }, credentials) as { quote?: { bp?: number; ap?: number; bs?: number; as?: number; t?: string } }
+    const quoteRes = await this.request(this.dataBaseUrl, `/stocks/${sym}/quotes/latest?feed=iex`, { method: 'GET' }, credentials) as {
+      quote?: { bp?: number; ap?: number; bs?: number; as?: number; t?: string }
+    }
     const q = quoteRes?.quote
-    const bids: Array<{ price: number; amount: number }> = []
-    const asks: Array<{ price: number; amount: number }> = []
-    if (typeof q?.bp === 'number' && q.bp > 0) {
-      bids.push({ price: q.bp, amount: Number(q.bs ?? 100) })
-    }
-    if (typeof q?.ap === 'number' && q.ap > 0) {
-      asks.push({ price: q.ap, amount: Number(q.as ?? 100) })
-    }
     return {
       symbol: sym,
-      bids,
-      asks,
+      bids: typeof q?.bp === 'number' && q.bp > 0 ? [{ price: q.bp, amount: Number(q.bs ?? 100) }] : [],
+      asks: typeof q?.ap === 'number' && q.ap > 0 ? [{ price: q.ap, amount: Number(q.as ?? 100) }] : [],
       timestamp: q?.t ? new Date(q.t).getTime() : Date.now(),
     }
   }
@@ -265,11 +251,7 @@ export class AlpacaRestClient {
     const data = await this.request(this.tradingBaseUrl, '/account', { method: 'GET' }, credentials) as Record<string, unknown>
     const cash = Number(data.cash ?? data.buying_power ?? 0)
     const total = Number(data.portfolio_value ?? cash)
-    return {
-      asset: String(data.currency ?? 'USD'),
-      free: cash,
-      locked: Math.max(total - cash, 0),
-    }
+    return { asset: String(data.currency ?? 'USD'), free: cash, locked: Math.max(total - cash, 0) }
   }
 
   async getPositions(credentials: AlpacaCredentials): Promise<Position[]> {
@@ -293,22 +275,7 @@ export class AlpacaRestClient {
     const symQuery = symbol ? `&symbols=${normalizeUsSymbol(symbol)}` : ''
     const body = await this.request(this.tradingBaseUrl, `/orders?status=open${symQuery}`, { method: 'GET' }, credentials)
     if (!Array.isArray(body)) return []
-    return body.map((data: Record<string, unknown>) => {
-      const rawStatus = String(data.status ?? 'new').toLowerCase()
-      const status = rawStatus === 'partially_filled' ? 'partially_filled' : 'new'
-      return {
-        id: String(data.id ?? ''),
-        symbol: normalizeUsSymbol(String(data.symbol ?? '')),
-        side: String(data.side ?? 'buy').toLowerCase() === 'sell' ? 'sell' : 'buy',
-        type: String(data.type ?? 'market').toLowerCase() === 'limit' ? 'limit' : 'market',
-        status,
-        price: data.limit_price !== undefined ? Number(data.limit_price) : undefined,
-        quantity: Number(data.qty ?? 0),
-        filledQuantity: Number(data.filled_qty ?? 0),
-        dryRun: false,
-        timestamp: data.created_at ? new Date(String(data.created_at)).getTime() : Date.now(),
-      }
-    })
+    return body.map((data: Record<string, unknown>) => parseAlpacaOrder(data))
   }
 
   async listTradeFills(credentials: AlpacaCredentials, symbol?: string, limit = 50): Promise<TradeFill[]> {
@@ -337,11 +304,6 @@ export class AlpacaRestClient {
     type: 'MARKET' | 'LIMIT'
     quantity: number
     price?: number
-    /**
-     * 客户端订单 id（Alpaca 官方 `client_order_id`，maxLength 48）。由 TradeService 从
-     * `OrderRequest.intentId` 确定性派生；官方只在订单**仍活跃**时拒绝重复 id，
-     * 因此它是第二层防护，不是跨时间 exactly-once。
-     */
     clientOrderId?: string
   }): Promise<Order> {
     const sym = normalizeUsSymbol(req.symbol)
@@ -351,12 +313,8 @@ export class AlpacaRestClient {
       side: req.side.toLowerCase(),
       type: req.type.toLowerCase(),
       time_in_force: 'gtc',
-    }
-    if (req.type === 'LIMIT' && req.price !== undefined) {
-      body.limit_price = String(req.price)
-    }
-    if (req.clientOrderId !== undefined) {
-      body.client_order_id = req.clientOrderId
+      ...(req.type === 'LIMIT' && req.price !== undefined ? { limit_price: String(req.price) } : {}),
+      ...(req.clientOrderId !== undefined ? { client_order_id: req.clientOrderId } : {}),
     }
     const data = await this.request(this.tradingBaseUrl, '/orders', {
       method: 'POST',
@@ -364,9 +322,7 @@ export class AlpacaRestClient {
       body: JSON.stringify(body),
     }, credentials) as Record<string, unknown>
 
-    // 回执缺 id 时**抛错**，绝不自己编一个：编出来的 id 会让「这单在不在 venue 上」
-    // 变成一句假话，而意图台账只接受真实 venue 句柄（issue 43 资金正确性）。
-    const id = typeof data.id === 'string' && data.id.trim() !== '' ? data.id : undefined
+    const id = typeof data?.id === 'string' && data.id.trim() !== '' ? data.id : undefined
     if (id === undefined) {
       throw new TradingServiceError(
         'TRADING_EXCHANGE_ERROR',
@@ -381,7 +337,7 @@ export class AlpacaRestClient {
       type: req.type.toLowerCase() === 'limit' ? 'limit' : 'market',
       quantity: req.quantity,
       ...(req.price !== undefined ? { price: req.price } : {}),
-      status: (String(data.status ?? 'pending') as any),
+      status: String(data.status ?? 'pending') as Order['status'],
       dryRun: false,
       timestamp: Date.now(),
     }
@@ -391,8 +347,6 @@ export class AlpacaRestClient {
     try {
       await this.request(this.tradingBaseUrl, `/orders/${orderId}`, { method: 'DELETE' }, credentials)
     } catch (err) {
-      // 幂等：仅 404（订单不存在/已终态）视作撤销成功；401/429/网络/5xx 等
-      // 一律原样上抛，上层不得误报撤单成功（issue #58）。
       if (err instanceof TradingServiceError && err.code === 'TRADING_UNSUPPORTED_SYMBOL') return
       throw err
     }
@@ -400,23 +354,7 @@ export class AlpacaRestClient {
 
   async getOrder(credentials: AlpacaCredentials, orderId: string): Promise<Order> {
     const data = await this.request(this.tradingBaseUrl, `/orders/${orderId}`, { method: 'GET' }, credentials) as Record<string, unknown>
-    const rawStatus = String(data.status ?? 'new').toLowerCase()
-    const status = rawStatus === 'filled' ? 'filled'
-      : rawStatus === 'canceled' ? 'canceled'
-      : rawStatus === 'partially_filled' ? 'partially_filled'
-      : 'new'
-    return {
-      id: String(data.id ?? orderId),
-      symbol: normalizeUsSymbol(String(data.symbol ?? '')),
-      side: String(data.side ?? 'buy').toLowerCase() === 'sell' ? 'sell' : 'buy',
-      type: String(data.type ?? 'market').toLowerCase() === 'limit' ? 'limit' : 'market',
-      status,
-      price: data.limit_price !== undefined ? Number(data.limit_price) : undefined,
-      quantity: Number(data.qty ?? 0),
-      filledQuantity: Number(data.filled_qty ?? 0),
-      dryRun: false,
-      timestamp: data.created_at ? new Date(String(data.created_at)).getTime() : Date.now(),
-    }
+    return parseAlpacaOrder(data, orderId)
   }
 }
 

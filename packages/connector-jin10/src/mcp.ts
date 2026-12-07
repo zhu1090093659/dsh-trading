@@ -16,6 +16,7 @@
  * `MCP-Protocol-Version` 头；未声明 `tools` / `resources` 能力时对应方法族直接报
  * 结构化契约错误，不发业务请求（不重造宿主 MCP、不升级 SDK）。
  */
+import { isRecord } from '@dshtrading/api/connector-kit'
 import { Jin10Error, Jin10McpContractError, TOKEN_HINT, codeForUpstreamMessage } from './errors.js'
 
 export const DEFAULT_ENDPOINT = 'https://mcp.jin10.com/mcp'
@@ -114,10 +115,6 @@ export function parseMcpBody(text: string): JsonRpcMessage | undefined {
   const message = candidates[candidates.length - 1]
   if (message === undefined) throw new Jin10Error('TRADING_EXCHANGE_ERROR', `jin10 mcp: response is neither JSON nor a JSON-RPC SSE message — ${trimmed.slice(0, 200)}`)
   return message
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /**

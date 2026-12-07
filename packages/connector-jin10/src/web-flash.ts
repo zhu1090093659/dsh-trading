@@ -14,6 +14,7 @@
  * 与 MCP 是两套入口：本接口属网页版公开接口（非官方 MCP 契约），仅用于热度筛选。
  * 铁律 #5：只下发 title/time/url（+ hot 标签），正文 content 不取不再分发。
  */
+import { fetchTextWithTimeout, isRecord } from '@dshtrading/api/connector-kit'
 import { Jin10Error } from './errors.js'
 import { flashTitle, parseJin10Time, type Jin10NewsItem, type Jin10NewsPage } from './parse.js'
 
@@ -50,10 +51,6 @@ interface WebFlashEntry {
   time?: unknown
   hot?: unknown
   data?: { title?: unknown; content?: unknown } | undefined
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 /** 网页版条目 → 本仓 NewsItem 形状（坏形状丢弃，绝不回退「现在」或臆造 url）。 */
@@ -102,7 +99,10 @@ export async function fetchJin10HotFlash(
   if (options.cursor !== undefined && options.cursor.length > 0) params.max_time = options.cursor
   const url = new URL(JIN10_WEB_FLASH_ENDPOINT)
   url.searchParams.set('params', JSON.stringify(params))
-  const response = await fetchImpl(url, {
+  const bodyText = await fetchTextWithTimeout(url.toString(), {
+    provider: 'jin10 hot-flash',
+    fetchImpl,
+    timeoutMs: config.timeoutMs,
     headers: {
       accept: 'application/json',
       'user-agent': 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124 Safari/537.36',
@@ -111,15 +111,12 @@ export async function fetchJin10HotFlash(
       handleError: '1',
       referer: 'https://www.jin10.com/',
     },
-    signal: AbortSignal.timeout(config.timeoutMs),
+    mapStatusError: (status, body) =>
+      new Jin10Error('TRADING_EXCHANGE_ERROR', `jin10 hot-flash: HTTP ${status}${body ? ` — ${body.slice(0, 160)}` : ''}`),
   })
-  if (!response.ok) {
-    const body = await response.text().catch(() => '')
-    throw new Jin10Error('TRADING_EXCHANGE_ERROR', `jin10 hot-flash: HTTP ${response.status}${body ? ` — ${body.slice(0, 160)}` : ''}`)
-  }
   let parsed: unknown
   try {
-    parsed = JSON.parse(await response.text())
+    parsed = JSON.parse(bodyText)
   } catch {
     throw new Jin10Error('TRADING_EXCHANGE_ERROR', 'jin10 hot-flash: upstream returned non-JSON body')
   }
