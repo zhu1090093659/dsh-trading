@@ -1,13 +1,6 @@
 'use strict';
 
-/**
- * Electron desktop proxy bootstrap helpers (pure Node CommonJS, no electron import).
- *
- * Detects OS-level proxy settings and Electron session.resolveProxy results,
- * reads saved `dsh-trading-market-router` proxy preferences from `cordis.patch.yml`,
- * and builds the host child environment overlay so the DSH host and plugins use
- * the system proxy by default even when launched from Dock / Start Menu.
- */
+/** Electron desktop proxy bootstrap helpers (pure Node CommonJS, no electron import). */
 
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');
@@ -17,588 +10,295 @@ const path = require('node:path');
 const LOOPBACK_NO_PROXY = ['localhost', '127.0.0.1', '::1', '[::1]'];
 const DETECT_TIMEOUT_MS = 1500;
 const ROUTER_ENTRY_ID = 'dsh-trading-market-router';
-
-const EXPLICIT_ENV_NAMES = [
-  'http_proxy',
-  'HTTP_PROXY',
-  'https_proxy',
-  'HTTPS_PROXY',
-  'all_proxy',
-  'ALL_PROXY',
+const EXPLICIT_ENV_NAMES = ['http_proxy', 'HTTP_PROXY', 'https_proxy', 'HTTPS_PROXY', 'all_proxy', 'ALL_PROXY'];
+const SOCKS_SCHEMES = new Set(['socks:', 'socks5:', 'socks5h:']);
+const VALID_SCHEMES = new Set(['http:', 'https:', ...SOCKS_SCHEMES]);
+const CHROMIUM_SCHEME = { PROXY: 'http', HTTP: 'http', HTTPS: 'https', SOCKS5: 'socks5', SOCKS: 'socks5' };
+const GSETTINGS_KEYS = [
+  ['httpHost', 'http', 'host'], ['httpPort', 'http', 'port'], ['httpAuth', 'http', 'use-authentication'],
+  ['httpUser', 'http', 'authentication-user'], ['httpPass', 'http', 'authentication-password'],
+  ['httpsHost', 'https', 'host'], ['httpsPort', 'https', 'port'],
+  ['socksHost', 'socks', 'host'], ['socksPort', 'socks', 'port'],
+  ['ignoreHosts', '', 'ignore-hosts'],
 ];
 
+const splitLines = (raw) => String(raw || '').split(/\r?\n/);
+const bracketHost = (h) => (h.includes(':') && !h.startsWith('[') ? `[${h}]` : h);
+const parseUrlSafe = (raw) => { try { return typeof raw === 'string' && raw.trim() ? new URL(raw.trim()) : null; } catch { return null; } };
+const isSocksProxyUrl = (raw) => { const u = parseUrlSafe(raw); return u !== null && SOCKS_SCHEMES.has(u.protocol); };
+const validPort = (raw) => { const n = Number(String(raw || '0').trim()); return Number.isInteger(n) && n > 0 ? String(n) : undefined; };
+
 function formatProxyAuthority(host, port, scheme = 'http') {
-  const cleanHost = String(host || '').trim();
-  if (cleanHost === '') return undefined;
-  const bracketed = cleanHost.includes(':') && !cleanHost.startsWith('[') ? `[${cleanHost}]` : cleanHost;
-  const cleanPort = port === undefined ? '' : String(port).trim();
-  if (cleanPort !== '' && /^\d+$/.test(cleanPort) && Number(cleanPort) > 0) {
-    return `${scheme}://${bracketed}:${cleanPort}`;
-  }
-  return `${scheme}://${bracketed}`;
+  const h = String(host || '').trim();
+  if (!h) return undefined;
+  const p = port === undefined ? '' : String(port).trim();
+  return `${scheme}://${bracketHost(h)}${/^\d+$/.test(p) && Number(p) > 0 ? ':' + p : ''}`;
 }
 
-function ensureScheme(raw, defaultScheme = 'http') {
-  const trimmed = String(raw || '').trim();
-  if (trimmed === '') return undefined;
-  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(trimmed)) return trimmed;
-  return `${defaultScheme}://${trimmed}`;
-}
-
-function isSocksProxyUrl(raw) {
-  if (typeof raw !== 'string' || raw.trim() === '') return false;
-  try {
-    const proto = new URL(raw.trim()).protocol;
-    return proto === 'socks:' || proto === 'socks5:' || proto === 'socks5h:';
-  } catch {
-    return false;
-  }
+function ensureScheme(raw, scheme = 'http') {
+  const t = String(raw || '').trim();
+  return !t ? undefined : (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(t) ? t : `${scheme}://${t}`);
 }
 
 function validateProxyUrl(raw) {
-  const trimmed = typeof raw === 'string' ? raw.trim() : '';
-  if (trimmed === '') return { ok: false, kind: 'empty' };
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.hostname === '') return { ok: false, kind: 'invalid' };
-    if (
-      parsed.protocol === 'http:' ||
-      parsed.protocol === 'https:' ||
-      parsed.protocol === 'socks:' ||
-      parsed.protocol === 'socks5:' ||
-      parsed.protocol === 'socks5h:'
-    ) {
-      return { ok: true, value: trimmed };
-    }
-    return { ok: false, kind: 'unsupported' };
-  } catch {
-    return { ok: false, kind: 'invalid' };
-  }
+  const t = typeof raw === 'string' ? raw.trim() : '';
+  if (!t) return { ok: false, kind: 'empty' };
+  const u = parseUrlSafe(t);
+  if (!u || !u.hostname) return { ok: false, kind: 'invalid' };
+  return VALID_SCHEMES.has(u.protocol) ? { ok: true, value: t } : { ok: false, kind: 'unsupported' };
 }
 
 function redactProxyUrl(raw) {
-  if (typeof raw !== 'string' || raw.trim() === '') return undefined;
-  const trimmed = raw.trim();
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.username !== '' || parsed.password !== '') {
-      const hostPort = parsed.port !== '' ? `${parsed.hostname}:${parsed.port}` : parsed.hostname;
-      return `${parsed.protocol}//***@${hostPort}${parsed.pathname === '/' ? '' : parsed.pathname}`;
-    }
-    return trimmed;
-  } catch {
-    return trimmed.replace(/\/\/[^/@]+@/, '//***@');
-  }
+  if (typeof raw !== 'string' || !raw.trim()) return undefined;
+  const t = raw.trim();
+  const u = parseUrlSafe(t);
+  if (!u) return t.replace(/\/\/[^/@]+@/, '//***@');
+  if (!u.username && !u.password) return t;
+  return `${u.protocol}//***@${u.port ? `${u.hostname}:${u.port}` : u.hostname}${u.pathname === '/' ? '' : u.pathname}`;
 }
 
 function mergeNoProxy(...lists) {
-  const merged = [];
-  const seen = new Set();
+  const merged = [], seen = new Set();
   for (const list of lists) {
-    if (typeof list !== 'string' || list.trim() === '') continue;
+    if (typeof list !== 'string' || !list.trim()) continue;
     for (const raw of list.split(/[,\s;]+/)) {
-      const entry = raw.trim();
-      if (entry === '') continue;
-      if (entry === '*') return '*';
-      const key = entry.toLowerCase();
-      if (!seen.has(key)) {
-        seen.add(key);
-        merged.push(entry);
-      }
+      const e = raw.trim();
+      if (!e) continue;
+      if (e === '*') return '*';
+      const k = e.toLowerCase();
+      if (!seen.has(k)) { seen.add(k); merged.push(e); }
     }
   }
-  for (const loopback of LOOPBACK_NO_PROXY) {
-    if (!seen.has(loopback)) {
-      seen.add(loopback);
-      merged.push(loopback);
-    }
-  }
+  for (const lb of LOOPBACK_NO_PROXY) if (!seen.has(lb)) { seen.add(lb); merged.push(lb); }
   return merged.join(',');
 }
 
-/**
- * Parse Electron `session.resolveProxy(url)` return strings (e.g. `"PROXY 127.0.0.1:7890; DIRECT"`).
- * @param {string} result
- * @returns {string | undefined}
- */
 function parseChromiumProxyResult(result) {
-  if (typeof result !== 'string' || result.trim() === '') return undefined;
-  for (const rawToken of result.split(';')) {
-    const token = rawToken.trim();
-    if (token === '' || /^DIRECT$/i.test(token)) continue;
-    const match = /^(PROXY|HTTP|HTTPS|SOCKS5|SOCKS)\s+(.+)$/i.exec(token);
-    if (match === null) continue;
-    const kind = match[1].toUpperCase();
-    const hostPort = match[2].trim();
-    if (hostPort === '') continue;
-    if (kind === 'PROXY' || kind === 'HTTP') return ensureScheme(hostPort, 'http');
-    if (kind === 'HTTPS') return ensureScheme(hostPort, 'https');
-    if (kind === 'SOCKS5' || kind === 'SOCKS') return ensureScheme(hostPort, 'socks5');
+  if (typeof result !== 'string' || !result.trim()) return undefined;
+  for (const raw of result.split(';')) {
+    const m = /^(PROXY|HTTP|HTTPS|SOCKS5|SOCKS)\s+(.+)$/i.exec(raw.trim());
+    const scheme = m && CHROMIUM_SCHEME[m[1].toUpperCase()];
+    if (scheme && m[2].trim()) return ensureScheme(m[2].trim(), scheme);
   }
   return undefined;
 }
 
-function unquoteYamlScalar(raw) {
-  let value = raw.trim();
-  if (value === '' || value === '~' || value === 'null') return '';
-  if (value.startsWith('"') && value.endsWith('"') && value.length >= 2) {
-    return value.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\');
-  }
-  if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
-    return value.slice(1, -1).replace(/''/g, "'");
-  }
-  const commentIndex = value.indexOf(' #');
-  if (commentIndex !== -1) value = value.slice(0, commentIndex).trim();
-  return value;
+function unquoteScalar(raw, yaml) {
+  const v = typeof raw === 'string' ? raw.trim() : '';
+  if (!v || (yaml && (v === '~' || v === 'null'))) return '';
+  if (v.length >= 2 && v.startsWith('"') && v.endsWith('"')) return yaml ? v.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\') : v.slice(1, -1);
+  if (v.length >= 2 && v.startsWith("'") && v.endsWith("'")) return yaml ? v.slice(1, -1).replace(/''/g, "'") : v.slice(1, -1);
+  if (yaml) { const c = v.indexOf(' #'); if (c !== -1) return v.slice(0, c).trim(); }
+  return v;
 }
 
-/**
- * Extract saved `proxy` config from `$PROFILE/cordis.patch.yml` for `dsh-trading-market-router`
- * without requiring an external YAML dependency inside Electron's asar.
- * @param {string} profileDir
- * @returns {{ mode: 'system' | 'custom' | 'direct', url?: string, noProxy?: string }}
- */
 function readSavedProxyConfig(profileDir) {
-  const fallback = { mode: 'system' };
-  const patchPath = path.join(profileDir, 'cordis.patch.yml');
   let content;
-  try {
-    content = fs.readFileSync(patchPath, 'utf8');
-  } catch {
-    return fallback;
-  }
-
-  const lines = content.split(/\r?\n/);
-  let entryIndent = -1;
-  let configIndent = -1;
-  let proxyIndent = -1;
-  let foundEntry = false;
-  let inConfig = false;
-  let inProxy = false;
+  try { content = fs.readFileSync(path.join(profileDir, 'cordis.patch.yml'), 'utf8'); } catch { return { mode: 'system' }; }
+  let entryI = -1, cfgI = -1, proxyI = -1, found = false, inCfg = false, inProxy = false;
   const raw = {};
-
-  for (const line of lines) {
-    const trimmed = line.trim();
-    if (trimmed === '' || trimmed.startsWith('#')) continue;
-    const indent = line.search(/\S/);
-
-    const idMatch = /^(?:-\s+)?id:\s*(.+)$/.exec(trimmed);
-    if (idMatch !== null) {
-      const idVal = unquoteYamlScalar(idMatch[1]);
-      if (idVal === ROUTER_ENTRY_ID) {
-        foundEntry = true;
-        entryIndent = trimmed.startsWith('-') ? indent + 2 : indent;
-        inConfig = false;
-        inProxy = false;
-        continue;
-      }
-      if (foundEntry && indent <= entryIndent) {
-        break;
-      }
+  for (const line of splitLines(content)) {
+    const t = line.trim();
+    if (!t || t.startsWith('#')) continue;
+    const ind = line.search(/\S/);
+    const idm = /^(?:-\s+)?id:\s*(.+)$/.exec(t);
+    if (idm) {
+      if (unquoteScalar(idm[1], true) === ROUTER_ENTRY_ID) { found = true; entryI = t.startsWith('-') ? ind + 2 : ind; inCfg = inProxy = false; continue; }
+      if (found && ind <= entryI) break;
     }
-
-    if (!foundEntry) continue;
-    if (trimmed.startsWith('- ') && indent < entryIndent) break;
-    if (indent < entryIndent) break;
-
-    if (trimmed === 'config:' && indent >= entryIndent) {
-      inConfig = true;
-      configIndent = indent;
-      inProxy = false;
-      continue;
-    }
-
-    if (inConfig && indent <= configIndent) {
-      inConfig = false;
-      inProxy = false;
-    }
-    if (!inConfig) continue;
-
-    if (trimmed === 'proxy:' && indent > configIndent) {
-      inProxy = true;
-      proxyIndent = indent;
-      continue;
-    }
-
+    if (!found) continue;
+    if (ind < entryI) break;
+    if (t === 'config:' && ind >= entryI) { inCfg = true; cfgI = ind; inProxy = false; continue; }
+    if (inCfg && ind <= cfgI) inCfg = inProxy = false;
+    if (!inCfg) continue;
+    if (t === 'proxy:' && ind > cfgI) { inProxy = true; proxyI = ind; continue; }
     if (inProxy) {
-      if (indent <= proxyIndent) {
-        inProxy = false;
-        continue;
-      }
-      const kv = /^(mode|url|noProxy):\s*(.*)$/.exec(trimmed);
-      if (kv !== null) {
-        raw[kv[1]] = unquoteYamlScalar(kv[2]);
-      }
+      if (ind <= proxyI) { inProxy = false; continue; }
+      const kv = /^(mode|url|noProxy):\s*(.*)$/.exec(t);
+      if (kv) raw[kv[1]] = unquoteScalar(kv[2], true);
     }
   }
-
   const mode = raw.mode === 'custom' || raw.mode === 'direct' || raw.mode === 'system' ? raw.mode : 'system';
+  return { mode, ...(raw.url ? { url: raw.url } : {}), ...(raw.noProxy ? { noProxy: raw.noProxy } : {}) };
+}
+
+function finalizeProxy(source, httpUrl, httpsUrl, socksUrl, noProxy) {
+  const httpProxy = httpUrl ?? (httpsUrl === undefined ? socksUrl : undefined);
+  const httpsProxy = httpsUrl ?? httpUrl ?? socksUrl;
   return {
-    mode,
-    ...(typeof raw.url === 'string' && raw.url !== '' ? { url: raw.url } : {}),
-    ...(typeof raw.noProxy === 'string' && raw.noProxy !== '' ? { noProxy: raw.noProxy } : {}),
+    source: httpProxy !== undefined || httpsProxy !== undefined ? source : 'none',
+    ...(httpProxy !== undefined ? { httpProxy } : {}),
+    ...(httpsProxy !== undefined ? { httpsProxy } : {}),
+    ...(noProxy ? { noProxy } : {}),
   };
 }
 
 function parseMacScutilProxy(output) {
-  const scalars = new Map();
-  const exceptions = [];
-  let inExceptions = false;
-
-  for (const rawLine of String(output || '').split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (inExceptions) {
-      if (line === '}') {
-        inExceptions = false;
-        continue;
-      }
-      const item = /^\d+\s*:\s*(.+)$/.exec(line);
-      if (item !== null) exceptions.push(item[1].trim());
+  const kv = new Map(), exc = [];
+  let inExc = false;
+  for (const rawLine of splitLines(output)) {
+    const l = rawLine.trim();
+    if (inExc) {
+      if (l === '}') { inExc = false; continue; }
+      const item = /^\d+\s*:\s*(.+)$/.exec(l);
+      if (item) exc.push(item[1].trim());
       continue;
     }
-    if (/^ExceptionsList\s*:\s*<array>\s*\{$/i.test(line)) {
-      inExceptions = true;
-      continue;
-    }
-    const kv = /^([A-Za-z0-9_]+)\s*:\s*(.+)$/.exec(line);
-    if (kv !== null) scalars.set(kv[1], kv[2].trim());
+    if (/^ExceptionsList\s*:\s*<array>\s*\{$/i.test(l)) { inExc = true; continue; }
+    const m = /^([A-Za-z0-9_]+)\s*:\s*(.+)$/.exec(l);
+    if (m) kv.set(m[1], m[2].trim());
   }
-
-  const httpUrl = scalars.get('HTTPEnable') === '1'
-    ? formatProxyAuthority(scalars.get('HTTPProxy'), scalars.get('HTTPPort'), 'http')
-    : undefined;
-  const httpsHost = scalars.get('HTTPSProxy') || '';
-  const httpsUrl = scalars.get('HTTPSEnable') === '1'
-    ? (httpsHost.includes('://') ? httpsHost : formatProxyAuthority(httpsHost, scalars.get('HTTPSPort'), 'http'))
-    : undefined;
-  const socksUrl = scalars.get('SOCKSEnable') === '1'
-    ? formatProxyAuthority(scalars.get('SOCKSProxy'), scalars.get('SOCKSPort'), 'socks5')
-    : undefined;
-
-  if (scalars.get('ExcludeSimpleHostnames') === '1') exceptions.push('<local>');
-  const httpProxy = httpUrl ?? (httpsUrl === undefined ? socksUrl : undefined);
-  const httpsProxy = httpsUrl ?? httpUrl ?? socksUrl;
-
-  return {
-    source: httpProxy !== undefined || httpsProxy !== undefined ? 'macos-scutil' : 'none',
-    ...(httpProxy === undefined ? {} : { httpProxy }),
-    ...(httpsProxy === undefined ? {} : { httpsProxy }),
-    ...(exceptions.length === 0 ? {} : { noProxy: exceptions.join(',') }),
-  };
+  const httpUrl = kv.get('HTTPEnable') === '1' ? formatProxyAuthority(kv.get('HTTPProxy'), kv.get('HTTPPort'), 'http') : undefined;
+  const httpsHost = kv.get('HTTPSProxy') || '';
+  const httpsUrl = kv.get('HTTPSEnable') === '1' ? (httpsHost.includes('://') ? httpsHost : formatProxyAuthority(httpsHost, kv.get('HTTPSPort'), 'http')) : undefined;
+  const socksUrl = kv.get('SOCKSEnable') === '1' ? formatProxyAuthority(kv.get('SOCKSProxy'), kv.get('SOCKSPort'), 'socks5') : undefined;
+  if (kv.get('ExcludeSimpleHostnames') === '1') exc.push('<local>');
+  return finalizeProxy('macos-scutil', httpUrl, httpsUrl, socksUrl, exc.join(','));
 }
 
 function parseWindowsRegProxy(output) {
-  const values = new Map();
-  for (const rawLine of String(output || '').split(/\r?\n/)) {
-    const match = /^\s*([A-Za-z0-9_]+)\s+REG_[A-Z0-9_]+\s+(.+)$/.exec(rawLine);
-    if (match !== null) values.set(match[1], match[2].trim());
+  const vals = new Map();
+  for (const l of splitLines(output)) {
+    const m = /^\s*([A-Za-z0-9_]+)\s+REG_[A-Z0-9_]+\s+(.+)$/.exec(l);
+    if (m) vals.set(m[1], m[2].trim());
   }
-  const enableRaw = (values.get('ProxyEnable') || '').toLowerCase();
-  if (enableRaw !== '0x1' && enableRaw !== '1') return { source: 'none' };
-
-  const serverRaw = (values.get('ProxyServer') || '').trim();
-  let httpProxy;
-  let httpsProxy;
-  let socksProxy;
-  if (serverRaw !== '') {
-    if (serverRaw.includes('=')) {
-      for (const segment of serverRaw.split(';')) {
-        const eq = segment.indexOf('=');
-        if (eq === -1) continue;
-        const key = segment.slice(0, eq).trim().toLowerCase();
-        const target = segment.slice(eq + 1).trim();
-        if (target === '') continue;
-        if (key === 'http') httpProxy = ensureScheme(target, 'http');
-        else if (key === 'https') httpsProxy = ensureScheme(target, 'http');
-        else if (key === 'socks' || key === 'socks5') socksProxy = ensureScheme(target, 'socks5');
-      }
-    } else {
-      const normalized = ensureScheme(serverRaw, 'http');
-      httpProxy = normalized;
-      httpsProxy = normalized;
+  const en = (vals.get('ProxyEnable') || '').toLowerCase();
+  if (en !== '0x1' && en !== '1') return { source: 'none' };
+  const server = (vals.get('ProxyServer') || '').trim();
+  let httpUrl, httpsUrl, socksUrl;
+  if (server.includes('=')) {
+    for (const seg of server.split(';')) {
+      const eq = seg.indexOf('=');
+      if (eq === -1) continue;
+      const k = seg.slice(0, eq).trim().toLowerCase(), target = seg.slice(eq + 1).trim();
+      if (!target) continue;
+      if (k === 'http') httpUrl = ensureScheme(target, 'http');
+      else if (k === 'https') httpsUrl = ensureScheme(target, 'http');
+      else if (k === 'socks' || k === 'socks5') socksUrl = ensureScheme(target, 'socks5');
     }
-  }
-
-  const effectiveHttp = httpProxy ?? (httpsProxy === undefined ? socksProxy : undefined);
-  const effectiveHttps = httpsProxy ?? httpProxy ?? socksProxy;
-  const overrideRaw = (values.get('ProxyOverride') || '').trim();
-  const noProxy = overrideRaw === ''
-    ? undefined
-    : overrideRaw.split(';').map((s) => s.trim()).filter((s) => s !== '').join(',');
-
-  return {
-    source: effectiveHttp !== undefined || effectiveHttps !== undefined ? 'windows-registry' : 'none',
-    ...(effectiveHttp === undefined ? {} : { httpProxy: effectiveHttp }),
-    ...(effectiveHttps === undefined ? {} : { httpsProxy: effectiveHttps }),
-    ...(noProxy === undefined ? {} : { noProxy }),
-  };
-}
-
-function unquoteGsetting(raw) {
-  if (typeof raw !== 'string') return '';
-  const trimmed = raw.trim();
-  if ((trimmed.startsWith("'") && trimmed.endsWith("'")) || (trimmed.startsWith('"') && trimmed.endsWith('"'))) {
-    return trimmed.slice(1, -1);
-  }
-  return trimmed;
+  } else if (server) httpUrl = httpsUrl = ensureScheme(server, 'http');
+  const noProxy = (vals.get('ProxyOverride') || '').split(';').map((s) => s.trim()).filter(Boolean).join(',');
+  return finalizeProxy('windows-registry', httpUrl, httpsUrl, socksUrl, noProxy);
 }
 
 function parseGsettingsProxy(values) {
-  if (unquoteGsetting(values.mode) !== 'manual') return { source: 'none' };
-  const httpHost = unquoteGsetting(values.httpHost);
-  const httpPort = Number(String(values.httpPort || '0').trim());
+  if (unquoteScalar(values.mode) !== 'manual') return { source: 'none' };
+  const httpHost = unquoteScalar(values.httpHost);
   let httpUrl;
-  if (httpHost !== '') {
-    const auth = values.httpAuth && String(values.httpAuth).trim() === 'true' && unquoteGsetting(values.httpUser) !== ''
-      ? `${encodeURIComponent(unquoteGsetting(values.httpUser))}:${encodeURIComponent(unquoteGsetting(values.httpPass))}@`
-      : '';
-    const hostPart = httpHost.includes(':') && !httpHost.startsWith('[') ? `[${httpHost}]` : httpHost;
-    const portPart = Number.isInteger(httpPort) && httpPort > 0 ? `:${httpPort}` : '';
-    httpUrl = `http://${auth}${hostPart}${portPart}`;
+  if (httpHost) {
+    const user = unquoteScalar(values.httpUser);
+    const auth = values.httpAuth && String(values.httpAuth).trim() === 'true' && user
+      ? `${encodeURIComponent(user)}:${encodeURIComponent(unquoteScalar(values.httpPass))}@` : '';
+    const port = validPort(values.httpPort);
+    httpUrl = `http://${auth}${bracketHost(httpHost)}${port ? ':' + port : ''}`;
   }
-  const httpsHost = unquoteGsetting(values.httpsHost);
-  const httpsPort = Number(String(values.httpsPort || '0').trim());
-  const httpsUrl = httpsHost !== ''
-    ? formatProxyAuthority(httpsHost, Number.isInteger(httpsPort) && httpsPort > 0 ? String(httpsPort) : undefined, 'http')
-    : undefined;
-  const socksHost = unquoteGsetting(values.socksHost);
-  const socksPort = Number(String(values.socksPort || '0').trim());
-  const socksUrl = socksHost !== ''
-    ? formatProxyAuthority(socksHost, Number.isInteger(socksPort) && socksPort > 0 ? String(socksPort) : undefined, 'socks5')
-    : undefined;
-
-  const httpProxy = httpUrl ?? (httpsUrl === undefined ? socksUrl : undefined);
-  const httpsProxy = httpsUrl ?? httpUrl ?? socksUrl;
-  const ignoreItems = [...String(values.ignoreHosts || '').matchAll(/'([^']+)'|"([^"]+)"/g)]
-    .map((m) => (m[1] || m[2] || '').trim())
-    .filter((v) => v !== '');
-
-  return {
-    source: httpProxy !== undefined || httpsProxy !== undefined ? 'linux-gsettings' : 'none',
-    ...(httpProxy === undefined ? {} : { httpProxy }),
-    ...(httpsProxy === undefined ? {} : { httpsProxy }),
-    ...(ignoreItems.length === 0 ? {} : { noProxy: ignoreItems.join(',') }),
-  };
+  const httpsUrl = formatProxyAuthority(unquoteScalar(values.httpsHost), validPort(values.httpsPort), 'http');
+  const socksUrl = formatProxyAuthority(unquoteScalar(values.socksHost), validPort(values.socksPort), 'socks5');
+  const noProxy = [...String(values.ignoreHosts || '').matchAll(/'([^']+)'|"([^"]+)"/g)].map((m) => (m[1] || m[2] || '').trim()).filter(Boolean).join(',');
+  return finalizeProxy('linux-gsettings', httpUrl, httpsUrl, socksUrl, noProxy);
 }
 
 function parseKdeKioslavercProxy(content) {
   let inProxy = false;
   const entries = new Map();
-  for (const rawLine of String(content || '').split(/\r?\n/)) {
-    const line = rawLine.trim();
-    if (line === '' || line.startsWith('#') || line.startsWith(';')) continue;
-    if (line.startsWith('[')) {
-      inProxy = /^\[Proxy Settings\]$/i.test(line);
-      continue;
-    }
-    if (!inProxy) continue;
-    const eq = line.indexOf('=');
-    if (eq !== -1) entries.set(line.slice(0, eq).trim(), line.slice(eq + 1).trim());
+  for (const rawLine of splitLines(content)) {
+    const l = rawLine.trim();
+    if (!l || l.startsWith('#') || l.startsWith(';')) continue;
+    if (l.startsWith('[')) { inProxy = /^\[Proxy Settings\]$/i.test(l); continue; }
+    const eq = inProxy ? l.indexOf('=') : -1;
+    if (eq !== -1) entries.set(l.slice(0, eq).trim(), l.slice(eq + 1).trim());
   }
   if (entries.get('ProxyType') !== '1') return { source: 'none' };
-  const normalizeKde = (val, scheme) => {
+  const norm = (val, scheme) => {
     if (!val) return undefined;
-    const spacePort = /^(.+?)\s+(\d{1,5})$/.exec(val.trim());
-    return ensureScheme(spacePort ? `${spacePort[1]}:${spacePort[2]}` : val.trim(), scheme);
+    const m = /^(.+?)\s+(\d{1,5})$/.exec(val.trim());
+    return ensureScheme(m ? `${m[1]}:${m[2]}` : val.trim(), scheme);
   };
-  const httpUrl = normalizeKde(entries.get('httpProxy'), 'http');
-  const httpsUrl = normalizeKde(entries.get('httpsProxy'), 'http');
-  const socksUrl = normalizeKde(entries.get('socksProxy'), 'socks5');
-  const httpProxy = httpUrl ?? (httpsUrl === undefined ? socksUrl : undefined);
-  const httpsProxy = httpsUrl ?? httpUrl ?? socksUrl;
-  const noProxyRaw = entries.get('NoProxyFor');
-  return {
-    source: httpProxy !== undefined || httpsProxy !== undefined ? 'linux-kde' : 'none',
-    ...(httpProxy === undefined ? {} : { httpProxy }),
-    ...(httpsProxy === undefined ? {} : { httpsProxy }),
-    ...(noProxyRaw ? { noProxy: noProxyRaw } : {}),
-  };
+  return finalizeProxy('linux-kde', norm(entries.get('httpProxy'), 'http'), norm(entries.get('httpsProxy'), 'http'), norm(entries.get('socksProxy'), 'socks5'), entries.get('NoProxyFor'));
 }
 
-function defaultExec(file, args) {
-  return execFileSync(file, args, {
-    encoding: 'utf8',
-    timeout: DETECT_TIMEOUT_MS,
-    stdio: ['ignore', 'pipe', 'ignore'],
-  });
-}
+const defaultExec = (f, a) => execFileSync(f, a, { encoding: 'utf8', timeout: DETECT_TIMEOUT_MS, stdio: ['ignore', 'pipe', 'ignore'] });
+const defaultReadFile = (p) => (fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : undefined);
 
-function defaultReadFile(filePath) {
-  if (!fs.existsSync(filePath)) return undefined;
-  return fs.readFileSync(filePath, 'utf8');
-}
-
-/**
- * Synchronously detect OS-level proxy settings (macOS scutil / Windows registry / Linux GNOME & KDE).
- */
 function detectOsSystemProxySync(options = {}) {
   const platform = options.platform || process.platform;
   const exec = options.execFile || defaultExec;
   const read = options.readFile || defaultReadFile;
   const home = options.homeDir || os.homedir();
-
+  const tryExec = (cmd, args) => { try { return exec(cmd, args); } catch { return undefined; } };
   if (platform === 'darwin') {
-    try {
-      return parseMacScutilProxy(exec('scutil', ['--proxy']));
-    } catch {
-      return { source: 'none' };
-    }
+    const out = tryExec('scutil', ['--proxy']);
+    return out === undefined ? { source: 'none' } : parseMacScutilProxy(out);
   }
   if (platform === 'win32') {
-    try {
-      return parseWindowsRegProxy(
-        exec('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings']),
-      );
-    } catch {
-      return { source: 'none' };
-    }
+    const out = tryExec('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings']);
+    return out === undefined ? { source: 'none' } : parseWindowsRegProxy(out);
   }
   if (platform === 'linux') {
-    const safeGet = (schema, key) => {
-      try { return exec('gsettings', ['get', schema, key]); } catch { return undefined; }
-    };
-    const mode = safeGet('org.gnome.system.proxy', 'mode');
+    const mode = tryExec('gsettings', ['get', 'org.gnome.system.proxy', 'mode']);
     if (mode !== undefined) {
-      const gnome = parseGsettingsProxy({
-        mode,
-        httpHost: safeGet('org.gnome.system.proxy.http', 'host'),
-        httpPort: safeGet('org.gnome.system.proxy.http', 'port'),
-        httpAuth: safeGet('org.gnome.system.proxy.http', 'use-authentication'),
-        httpUser: safeGet('org.gnome.system.proxy.http', 'authentication-user'),
-        httpPass: safeGet('org.gnome.system.proxy.http', 'authentication-password'),
-        httpsHost: safeGet('org.gnome.system.proxy.https', 'host'),
-        httpsPort: safeGet('org.gnome.system.proxy.https', 'port'),
-        socksHost: safeGet('org.gnome.system.proxy.socks', 'host'),
-        socksPort: safeGet('org.gnome.system.proxy.socks', 'port'),
-        ignoreHosts: safeGet('org.gnome.system.proxy', 'ignore-hosts'),
-      });
+      const vals = { mode };
+      for (const [prop, sub, key] of GSETTINGS_KEYS) vals[prop] = tryExec('gsettings', ['get', sub ? `org.gnome.system.proxy.${sub}` : 'org.gnome.system.proxy', key]);
+      const gnome = parseGsettingsProxy(vals);
       if (gnome.source !== 'none') return gnome;
     }
     for (const rel of ['.config/kioslaverc', '.kde/share/config/kioslaverc']) {
       try {
         const content = read(path.join(home, rel));
-        if (content !== undefined) {
-          const kde = parseKdeKioslavercProxy(content);
-          if (kde.source !== 'none') return kde;
-        }
-      } catch {
-        // Ignore unreadable KDE file.
-      }
+        if (content !== undefined) { const kde = parseKdeKioslavercProxy(content); if (kde.source !== 'none') return kde; }
+      } catch { /* ignore */ }
     }
   }
   return { source: 'none' };
 }
 
-function hasExplicitEnvProxy(env) {
-  return EXPLICIT_ENV_NAMES.some((name) => typeof env[name] === 'string' && env[name].trim() !== '');
-}
-
-function injectEnvForProxy(overlay, httpProxy, httpsProxy, noProxy, markSystemInjected) {
-  const effectiveNoProxy = mergeNoProxy(noProxy);
+function injectEnvForProxy(overlay, httpProxy, httpsProxy, noProxy, markSystem) {
   if (isSocksProxyUrl(httpProxy) || isSocksProxyUrl(httpsProxy)) {
-    const socksUrl = httpsProxy || httpProxy;
-    overlay.all_proxy = socksUrl;
-    overlay.ALL_PROXY = socksUrl;
-    overlay.no_proxy = effectiveNoProxy;
-    overlay.NO_PROXY = effectiveNoProxy;
+    overlay.all_proxy = overlay.ALL_PROXY = httpsProxy || httpProxy;
   } else {
-    if (httpProxy !== undefined) {
-      overlay.http_proxy = httpProxy;
-      overlay.HTTP_PROXY = httpProxy;
-    }
-    if (httpsProxy !== undefined) {
-      overlay.https_proxy = httpsProxy;
-      overlay.HTTPS_PROXY = httpsProxy;
-    }
-    overlay.no_proxy = effectiveNoProxy;
-    overlay.NO_PROXY = effectiveNoProxy;
+    if (httpProxy !== undefined) overlay.http_proxy = overlay.HTTP_PROXY = httpProxy;
+    if (httpsProxy !== undefined) overlay.https_proxy = overlay.HTTPS_PROXY = httpsProxy;
     overlay.NODE_USE_ENV_PROXY = '1';
   }
-  if (markSystemInjected) {
-    overlay.DSH_TRADING_INJECTED_SYSTEM_PROXY = '1';
-  }
+  overlay.no_proxy = overlay.NO_PROXY = mergeNoProxy(noProxy);
+  if (markSystem) overlay.DSH_TRADING_INJECTED_SYSTEM_PROXY = '1';
 }
 
-/**
- * Build host child process proxy environment overlay based on launch env, saved settings,
- * Electron session proxy resolution, and OS system proxy detection.
- */
 function buildDesktopProxyEnv(baseEnv, options = {}) {
-  const savedConfig = options.savedConfig || { mode: 'system' };
-  const mode = savedConfig.mode === 'custom' || savedConfig.mode === 'direct' ? savedConfig.mode : 'system';
+  const saved = options.savedConfig || { mode: 'system' };
+  const mode = saved.mode === 'custom' || saved.mode === 'direct' ? saved.mode : 'system';
   const osProxy = options.osProxy || { source: 'none' };
-  const sessionHttp = options.sessionHttp;
-  const sessionHttps = options.sessionHttps;
-
   const envOverlay = {};
-  const desktopHintHttp = osProxy.httpProxy || sessionHttp;
-  const desktopHintHttps = osProxy.httpsProxy || sessionHttps || desktopHintHttp;
-  const desktopHintNoProxy = osProxy.noProxy;
-  if (desktopHintHttp) envOverlay.DSH_TRADING_DESKTOP_SYSTEM_PROXY_HTTP = desktopHintHttp;
-  if (desktopHintHttps) envOverlay.DSH_TRADING_DESKTOP_SYSTEM_PROXY_HTTPS = desktopHintHttps;
-  if (desktopHintNoProxy) envOverlay.DSH_TRADING_DESKTOP_SYSTEM_PROXY_NO_PROXY = desktopHintNoProxy;
-
-  if (mode === 'direct') {
-    return { envOverlay, mode, source: 'direct' };
-  }
-
+  const hintHttp = osProxy.httpProxy || options.sessionHttp;
+  const hintHttps = osProxy.httpsProxy || options.sessionHttps || hintHttp;
+  if (hintHttp) envOverlay.DSH_TRADING_DESKTOP_SYSTEM_PROXY_HTTP = hintHttp;
+  if (hintHttps) envOverlay.DSH_TRADING_DESKTOP_SYSTEM_PROXY_HTTPS = hintHttps;
+  if (osProxy.noProxy) envOverlay.DSH_TRADING_DESKTOP_SYSTEM_PROXY_NO_PROXY = osProxy.noProxy;
+  if (mode === 'direct') return { envOverlay, mode, source: 'direct' };
   if (mode === 'custom') {
-    const check = validateProxyUrl(savedConfig.url);
-    if (check.ok) {
-      injectEnvForProxy(envOverlay, check.value, check.value, savedConfig.noProxy, false);
-      return {
-        envOverlay,
-        mode,
-        source: 'custom',
-        httpProxy: check.value,
-        httpsProxy: check.value,
-      };
-    }
-    return { envOverlay, mode, source: 'none' };
+    const check = validateProxyUrl(saved.url);
+    if (!check.ok) return { envOverlay, mode, source: 'none' };
+    injectEnvForProxy(envOverlay, check.value, check.value, saved.noProxy, false);
+    return { envOverlay, mode, source: 'custom', httpProxy: check.value, httpsProxy: check.value };
   }
-
-  if (hasExplicitEnvProxy(baseEnv || {})) {
+  const env = baseEnv || {};
+  if (EXPLICIT_ENV_NAMES.some((n) => typeof env[n] === 'string' && env[n].trim() !== '')) {
     return {
-      envOverlay,
-      mode: 'system',
-      source: 'env',
-      httpProxy: baseEnv.http_proxy || baseEnv.HTTP_PROXY || baseEnv.all_proxy || baseEnv.ALL_PROXY,
-      httpsProxy: baseEnv.https_proxy || baseEnv.HTTPS_PROXY || baseEnv.all_proxy || baseEnv.ALL_PROXY,
+      envOverlay, mode: 'system', source: 'env',
+      httpProxy: env.http_proxy || env.HTTP_PROXY || env.all_proxy || env.ALL_PROXY,
+      httpsProxy: env.https_proxy || env.HTTPS_PROXY || env.all_proxy || env.ALL_PROXY,
     };
   }
-
-  const effectiveHttp = osProxy.httpProxy || sessionHttp;
-  const effectiveHttps = osProxy.httpsProxy || sessionHttps || effectiveHttp;
-  if (effectiveHttp || effectiveHttps) {
+  if (hintHttp || hintHttps) {
     const source = osProxy.source && osProxy.source !== 'none' ? osProxy.source : 'electron-session';
-    injectEnvForProxy(
-      envOverlay,
-      effectiveHttp,
-      effectiveHttps,
-      mergeNoProxy(osProxy.noProxy, savedConfig.noProxy),
-      true,
-    );
-    return {
-      envOverlay,
-      mode: 'system',
-      source,
-      httpProxy: effectiveHttp,
-      httpsProxy: effectiveHttps,
-    };
+    injectEnvForProxy(envOverlay, hintHttp, hintHttps, mergeNoProxy(osProxy.noProxy, saved.noProxy), true);
+    return { envOverlay, mode: 'system', source, httpProxy: hintHttp, httpsProxy: hintHttps };
   }
-
   return { envOverlay, mode: 'system', source: 'none' };
 }
 
 module.exports = {
-  LOOPBACK_NO_PROXY,
-  parseChromiumProxyResult,
-  readSavedProxyConfig,
-  parseMacScutilProxy,
-  parseWindowsRegProxy,
-  parseGsettingsProxy,
-  parseKdeKioslavercProxy,
-  detectOsSystemProxySync,
-  buildDesktopProxyEnv,
-  redactProxyUrl,
+  LOOPBACK_NO_PROXY, parseChromiumProxyResult, readSavedProxyConfig, parseMacScutilProxy,
+  parseWindowsRegProxy, parseGsettingsProxy, parseKdeKioslavercProxy, detectOsSystemProxySync,
+  buildDesktopProxyEnv, redactProxyUrl,
 };
