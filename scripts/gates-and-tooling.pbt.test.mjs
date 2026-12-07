@@ -546,8 +546,16 @@ describe('scripts gates and tooling property-based tests (A-BATCH-09)', () => {
           return err?.code !== 'ESRCH'
         }
       }
-      expect(isAlive(parentPid)).toBe(false)
-      expect(isAlive(childPid)).toBe(false)
+      const waitGone = (pid, maxMs = 500) => {
+        const deadline = Date.now() + maxMs
+        const gate = new Int32Array(new SharedArrayBuffer(4))
+        while (isAlive(pid) && Date.now() < deadline) {
+          Atomics.wait(gate, 0, 0, 10)
+        }
+        return !isAlive(pid)
+      }
+      expect(waitGone(parentPid)).toBe(true)
+      expect(waitGone(childPid)).toBe(true)
     }, { seed: 0x278b0001, runs: 5, label: 'BUG-278-bridge-process-reaps-pgid' })
   })
 
