@@ -48,6 +48,7 @@ interface ToolSchemaLike {
 
 interface DispatchResultLike {
   ok?: boolean
+  isError?: boolean
   status?: string
   content?: Array<{ type?: string; text?: string }>
   value?: unknown
@@ -66,6 +67,25 @@ export function toJsonResult(result: DispatchResultLike): unknown {
     return typeof result.error === 'string' ? result.error : (result.error.message ?? 'tool failed')
   }
   return null
+}
+
+/**
+ * 解包单次批量子调用结果（CE-31 收口）：当工具标记 `isError: true`、`ok: false` 或携带 `error`
+ * 时抛出 Error 让单次子调用 Promise reject（兑现 trading_batch 描述中的「失败只 reject 该次调用、
+ * 供外层 try/catch 隔离」契约），同时保持 `toJsonResult` 自身的纯序列化不抛错契约不变。
+ */
+export function unwrapBatchCallResult(result: DispatchResultLike): unknown {
+  const failed = result?.isError === true || result?.ok === false || result?.error !== undefined
+  if (failed) {
+    const raw = toJsonResult(result)
+    const msg = typeof raw === 'string' && raw.trim().length > 0
+      ? raw
+      : typeof result.error === 'string'
+        ? result.error
+        : (result.error?.message ?? 'tool failed')
+    throw new Error(msg)
+  }
+  return toJsonResult(result)
 }
 
 /**
@@ -173,7 +193,7 @@ export function apply(ctx: Context, _config: unknown): void {
               exec.concludeTurn()
             }
           }
-          return toJsonResult((first ?? {}) as DispatchResultLike) as never
+          return unwrapBatchCallResult((first ?? {}) as DispatchResultLike) as never
         },
         isPortableName,
       )

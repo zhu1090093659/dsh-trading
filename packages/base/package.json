@@ -40,6 +40,10 @@
     "./tool-batch": {
       "types": "./lib/tool-batch.d.ts",
       "default": "./lib/tool-batch.js"
+    },
+    "./kit-helpers": {
+      "types": "./lib/kit-helpers.d.ts",
+      "default": "./lib/kit-helpers.js"
     }
   },
   "files": [

@@ -4,5 +4,11 @@ import { packageConfig } from '../../tsdown.package.config.ts'
 // 浏览器半由 tsdown.client.config.mjs 构建（lib/client.js）。
 
 export default packageConfig({
-  entry: ['src/index.ts'],
+  entry: [
+    'src/index.ts',
+    'src/ui/index.ts',
+    'src/ui/bridge-client.ts',
+    'src/ui/formatters.ts',
+    'src/ui/ui-primitives.ts',
+  ],
 })

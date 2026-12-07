@@ -12,5 +12,6 @@ export default packageConfig({
     'src/tool-batch.ts',
     'src/tool-index.ts',
     'src/tool-surface.ts',
+    'src/kit-helpers.ts',
   ],
 })

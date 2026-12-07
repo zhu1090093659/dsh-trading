@@ -9,7 +9,8 @@
  * 子调用用真实记录数组核对，不引入通用 spy 工具。
  */
 import { describe, expect, it } from 'vitest'
-import { BINDING_GLOBAL, buildBindings, isPortableName, toJsonResult } from '../src/tool-batch.ts'
+import { BINDING_GLOBAL, buildBindings, isPortableName, toJsonResult, unwrapBatchCallResult } from '../src/tool-batch.ts'
+import { assertProperty, gen } from '../../test-support/src/pbt.ts'
 
 interface RecordedCall {
   name: string
@@ -118,5 +119,33 @@ describe('toJsonResult', () => {
     // When 压成可 JSON 化的返回值
     // Then 返回 null
     expect(toJsonResult({})).toBeNull()
+  })
+})
+
+describe('unwrapBatchCallResult (CE-31)', () => {
+  it('operator verifies every isError/ok=false/error batch sub-call rejects while valid payloads resolve', () => {
+    // Given arbitrary failure shapes (isError, ok=false, string error, object error) and valid payloads
+    const failureArb = gen.oneOf(
+      gen.record({
+        isError: gen.constant(true),
+        content: gen.array(gen.record({ type: gen.constant('text'), text: gen.string({ minLength: 1, maxLength: 20 }) }), { minLength: 1, maxLength: 2 }),
+      }),
+      gen.record({
+        ok: gen.constant(false),
+        error: gen.string({ minLength: 1, maxLength: 20 }),
+      }),
+      gen.record({
+        error: gen.record({ message: gen.string({ minLength: 1, maxLength: 20 }) }),
+      }),
+    )
+
+    // When unwrapping failing vs succeeding tool-batch dispatch results
+    assertProperty(failureArb, (failed) => {
+      expect(() => unwrapBatchCallResult(failed)).toThrow(Error)
+    }, { runs: 40, seed: 0xce31 })
+
+    // Then non-error results unwrap identically to toJsonResult
+    expect(unwrapBatchCallResult({ ok: true, value: { price: 123 } })).toEqual({ price: 123 })
+    expect(unwrapBatchCallResult({ content: [{ type: 'text', text: 'ok' }] })).toBe('ok')
   })
 })

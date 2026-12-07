@@ -1,0 +1,565 @@
+/**
+ * Shared UI control primitives CSS Module for all 9 client-ui-* packages.
+ *
+ * KFL Floor guarantees:
+ * - Zero `transition: all` or layout-property transitions (M6).
+ * - Explicit `:focus-visible` ring on every interactive control (C8).
+ * - Zero hardcoded hex/pure-black/pure-white values outside tokens.css (C9).
+ * - Zero hardcoded `font-family` literals (R6: uses `inherit` or `--dsw-futu-font-mono`).
+ * - Reduced-motion safe under `@media (prefers-reduced-motion: reduce)` (L3).
+ */
+
+/* ── 1. Layout, Panels, Toolbars, Surfaces ───────────────────────── */
+
+.panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--dsw-futu-bg-base);
+  color: var(--dsw-futu-text-primary);
+  box-sizing: border-box;
+  font-variant-numeric: tabular-nums;
+}
+
+.panelScroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+}
+
+.surfaceCard {
+  background: var(--dsw-futu-bg-surface);
+  border: 1px solid var(--dsw-futu-border-subtle);
+  border-radius: var(--dsw-futu-radius-lg);
+  padding: 12px 14px;
+  box-sizing: border-box;
+}
+
+.toolbar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 12px;
+  background: var(--dsw-futu-bg-surface);
+  border-bottom: 1px solid var(--dsw-futu-border-subtle);
+  box-sizing: border-box;
+}
+
+.toolbarTitle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--dsw-futu-text-primary);
+  white-space: nowrap;
+}
+
+.toolbarTitle::before {
+  content: '';
+  width: 3px;
+  height: 13px;
+  border-radius: 2px;
+  background: var(--dsw-futu-accent);
+}
+
+.spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.divider {
+  height: 1px;
+  width: 100%;
+  background: var(--dsw-futu-border-subtle);
+  border: none;
+  margin: 0;
+}
+
+/* ── 2. Buttons, IconButtons, Tabs, Pills ────────────────────────── */
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--dsw-futu-radius-sm);
+  border: 1px solid var(--dsw-futu-border-default);
+  background: var(--dsw-futu-bg-surface);
+  color: var(--dsw-futu-text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--dsw-futu-bg-surface-hover);
+  border-color: var(--dsw-futu-border-active);
+}
+
+.btn:active:not(:disabled) {
+  background: var(--dsw-futu-bg-surface-active);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn:focus-visible,
+.iconBtn:focus-visible,
+.tabBtn:focus-visible,
+.pillBtn:focus-visible,
+.input:focus-visible,
+.select:focus-visible,
+.textarea:focus-visible,
+.menuItem:focus-visible {
+  outline: 2px solid var(--dsw-futu-border-active);
+  outline-offset: 1px;
+}
+
+.btnPrimary {
+  background: var(--dsw-futu-accent);
+  border-color: var(--dsw-futu-accent);
+  color: var(--dsw-futu-text-inverse);
+}
+
+.btnPrimary:hover:not(:disabled) {
+  opacity: 0.92;
+  background: var(--dsw-futu-accent);
+  border-color: var(--dsw-futu-accent);
+}
+
+.btnGhost {
+  background: transparent;
+  border-color: transparent;
+  color: var(--dsw-futu-text-secondary);
+}
+
+.btnGhost:hover:not(:disabled) {
+  background: var(--dsw-futu-bg-surface-hover);
+  border-color: transparent;
+  color: var(--dsw-futu-text-primary);
+}
+
+.btnDanger {
+  background: var(--dsw-futu-up-bg);
+  border-color: var(--dsw-futu-up-border);
+  color: var(--dsw-futu-up);
+}
+
+.btnDanger:hover:not(:disabled) {
+  background: var(--dsw-futu-up);
+  border-color: var(--dsw-futu-up);
+  color: var(--dsw-futu-text-inverse);
+}
+
+.btnSm {
+  height: 24px;
+  padding: 0 8px;
+  font-size: 11.5px;
+}
+
+.iconBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: var(--dsw-futu-radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dsw-futu-text-secondary);
+  font-family: inherit;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.iconBtn:hover:not(:disabled) {
+  color: var(--dsw-futu-text-primary);
+  background: var(--dsw-futu-bg-surface-hover);
+}
+
+.tabBar {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px;
+  background: var(--dsw-futu-bg-surface);
+  border: 1px solid var(--dsw-futu-border-subtle);
+  border-radius: var(--dsw-futu-radius-md);
+}
+
+.tabBtn {
+  background: transparent;
+  border: none;
+  color: var(--dsw-futu-text-secondary);
+  padding: 5px 12px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  border-radius: var(--dsw-futu-radius-sm);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.tabBtn:hover:not(:disabled) {
+  color: var(--dsw-futu-text-primary);
+  background: var(--dsw-futu-bg-surface-hover);
+}
+
+.tabBtn[data-active='true'],
+.tabBtn[aria-selected='true'] {
+  background: var(--dsw-futu-bg-base);
+  color: var(--dsw-futu-text-primary);
+  font-weight: 600;
+  box-shadow: var(--dsw-futu-shadow-sm);
+}
+
+.pillBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 10px;
+  border-radius: var(--dsw-futu-radius-pill);
+  border: 1px solid var(--dsw-futu-border-subtle);
+  background: var(--dsw-futu-bg-surface);
+  color: var(--dsw-futu-text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.pillBtn:hover:not(:disabled) {
+  color: var(--dsw-futu-text-primary);
+  border-color: var(--dsw-futu-border-default);
+}
+
+.pillBtn[data-active='true'] {
+  background: var(--dsw-futu-accent-subtle);
+  border-color: var(--dsw-futu-accent-border);
+  color: var(--dsw-futu-accent-text);
+  font-weight: 600;
+}
+
+/* ── 3. Data Tables, Matrix Tables, Dense Lists ──────────────────── */
+
+.tableWrap {
+  width: 100%;
+  overflow-x: auto;
+  border: 1px solid var(--dsw-futu-border-subtle);
+  border-radius: var(--dsw-futu-radius-md);
+  background: var(--dsw-futu-bg-base);
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.table th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--dsw-futu-bg-surface);
+  color: var(--dsw-futu-text-secondary);
+  font-weight: 600;
+  text-align: left;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--dsw-futu-border-default);
+  white-space: nowrap;
+}
+
+.table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--dsw-futu-border-subtle);
+  color: var(--dsw-futu-text-primary);
+  vertical-align: middle;
+}
+
+.table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.table tbody tr:hover {
+  background: var(--dsw-futu-bg-surface-hover);
+}
+
+.cellNum {
+  text-align: right;
+  font-family: var(--dsw-futu-font-mono);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.cellSticky {
+  position: sticky;
+  left: 0;
+  z-index: 2;
+  background: var(--dsw-futu-bg-base);
+  border-right: 1px solid var(--dsw-futu-border-subtle);
+}
+
+.kvGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px 12px;
+}
+
+/* ── 4. Badges, Banners, Status, Empty & Error States ────────────── */
+
+.badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: var(--dsw-futu-radius-pill);
+  border: 1px solid var(--dsw-futu-border-default);
+  background: var(--dsw-futu-flat-bg);
+  color: var(--dsw-futu-text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 16px;
+  white-space: nowrap;
+}
+
+.badgeAccent {
+  background: var(--dsw-futu-accent-subtle);
+  border-color: var(--dsw-futu-accent-border);
+  color: var(--dsw-futu-accent-text);
+}
+
+.badgeUp {
+  background: var(--dsw-futu-up-bg);
+  border-color: var(--dsw-futu-up-border);
+  color: var(--dsw-futu-up);
+}
+
+.badgeDown {
+  background: var(--dsw-futu-down-bg);
+  border-color: var(--dsw-futu-down-border);
+  color: var(--dsw-futu-down);
+}
+
+.badgeWarn {
+  background: var(--dsw-futu-warn-bg);
+  border-color: var(--dsw-futu-warn-border);
+  color: var(--dsw-futu-warn);
+}
+
+.banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: var(--dsw-futu-radius-md);
+  border: 1px solid var(--dsw-futu-border-default);
+  background: var(--dsw-futu-bg-surface);
+  color: var(--dsw-futu-text-secondary);
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.bannerError {
+  background: var(--dsw-futu-up-bg);
+  border-color: var(--dsw-futu-up-border);
+  color: var(--dsw-futu-up);
+}
+
+.bannerWarn {
+  background: var(--dsw-futu-warn-bg);
+  border-color: var(--dsw-futu-warn-border);
+  color: var(--dsw-futu-warn);
+}
+
+.emptyState {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--dsw-futu-text-muted);
+  font-size: 12.5px;
+}
+
+/* ── 5. Forms, Inputs, Selects, Fields ───────────────────────────── */
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.fieldLabel {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--dsw-futu-text-secondary);
+}
+
+.input,
+.select,
+.textarea {
+  width: 100%;
+  box-sizing: border-box;
+  border: 1px solid var(--dsw-futu-border-default);
+  border-radius: var(--dsw-futu-radius-sm);
+  background: var(--dsw-futu-bg-base);
+  color: var(--dsw-futu-text-primary);
+  font-family: inherit;
+  font-size: 12.5px;
+  padding: 6px 8px;
+  transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.input,
+.select {
+  height: 30px;
+}
+
+.textarea {
+  min-height: 88px;
+  resize: vertical;
+  font-family: var(--dsw-futu-font-mono);
+}
+
+.input:hover:not(:disabled),
+.select:hover:not(:disabled),
+.textarea:hover:not(:disabled) {
+  border-color: var(--dsw-futu-border-active);
+}
+
+/* ── 6. Modals, Drawers, Popovers, Menus ─────────────────────────── */
+
+.modalOverlay {
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: var(--dsw-futu-backdrop);
+  opacity: 1;
+  transition: opacity 0.16s ease;
+}
+
+.modalDialog {
+  width: min(520px, 100%);
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  background: var(--dsw-futu-bg-base);
+  border: 1px solid var(--dsw-futu-border-default);
+  border-radius: var(--dsw-futu-radius-lg);
+  box-shadow: var(--dsw-futu-shadow-lg);
+  overflow: hidden;
+  transform: translateY(0);
+  transition: transform 0.16s ease, opacity 0.16s ease;
+}
+
+.modalHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--dsw-futu-border-subtle);
+  background: var(--dsw-futu-bg-surface);
+}
+
+.modalBody {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 14px 16px;
+}
+
+.modalFooter {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 10px 16px;
+  border-top: 1px solid var(--dsw-futu-border-subtle);
+  background: var(--dsw-futu-bg-surface);
+}
+
+.menu {
+  display: flex;
+  flex-direction: column;
+  min-width: 160px;
+  padding: 4px;
+  background: var(--dsw-futu-bg-base);
+  border: 1px solid var(--dsw-futu-border-default);
+  border-radius: var(--dsw-futu-radius-md);
+  box-shadow: var(--dsw-futu-shadow-md);
+}
+
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 6px 10px;
+  border: none;
+  border-radius: var(--dsw-futu-radius-sm);
+  background: transparent;
+  color: var(--dsw-futu-text-primary);
+  font-family: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.menuItem:hover:not(:disabled) {
+  background: var(--dsw-futu-bg-surface-hover);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn,
+  .iconBtn,
+  .tabBtn,
+  .pillBtn,
+  .input,
+  .select,
+  .textarea,
+  .modalOverlay,
+  .modalDialog,
+  .menuItem {
+    transition: none;
+  }
+}

@@ -9,7 +9,16 @@ import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, wr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { createRecordStoreAdapter, readStoreText } from '../src/index.ts'
+import {
+  CorruptStoreError,
+  SKIP_WRITE,
+  createFileRecordStore,
+  createRecordStoreAdapter,
+  createSerializedQueue,
+  isCorruptJsonText,
+  readStoreText,
+  tryParseStoreJson,
+} from '../src/index.ts'
 import type { RecordStoreAdapter, RecordStoreAdapterOptions } from '../src/index.ts'
 
 /** 与各 store 同款降级口径的测试解码：无文件 / 坏 JSON / 坏形状一律降级空表（不抛）。 */
@@ -131,5 +140,92 @@ describe('createRecordStoreAdapter', () => {
     // Then 两条都在盘上：后到者是在锁内新鲜值上改，而不是用陈旧快照覆盖
     expect(readDisk(file)).toEqual(['a', 'b'])
     expect(await desktop.load()).toEqual(['a', 'b'])
+  })
+
+  it('operator preserves corrupt JSON verbatim on no-op mutations (CE-19)', async () => {
+    // Given a corrupt JSON file on disk (simulating user data awaiting recovery)
+    const file = join(dir, 'corrupt.json')
+    const brokenRaw = '{BROKEN_JSON_WITH_USER_SYMBOLS'
+    writeFileSync(file, brokenRaw, 'utf8')
+    const store = recordStore(file)
+
+    // When a no-op mutation returns onDisk (without explicit SKIP_WRITE) or returns SKIP_WRITE
+    const afterNoop = await store.commit((onDisk) => onDisk)
+    const afterExplicitSkip = await store.commit(() => SKIP_WRITE)
+
+    // Then the raw corrupt bytes on disk remain untouched
+    expect(afterNoop).toEqual([])
+    expect(afterExplicitSkip).toEqual([])
+    expect(readFileSync(file, 'utf8')).toBe(brokenRaw)
+  })
+
+  it('operator recovers corrupt JSON on real mutation under preserve-on-noop and refuses under fail-closed', async () => {
+    // Given a corrupt JSON file on disk
+    const file = join(dir, 'corrupt-policy.json')
+    const brokenRaw = '{TRUNCATED_STORE'
+    writeFileSync(file, brokenRaw, 'utf8')
+
+    // When committing a real change under fail-closed vs preserve-on-noop
+    const failClosedStore = recordStore(file, { corruptPolicy: 'fail-closed' })
+    await expect(failClosedStore.commit((rows) => [...rows, 'x'])).rejects.toBeInstanceOf(CorruptStoreError)
+    expect(readFileSync(file, 'utf8')).toBe(brokenRaw)
+
+    const noopFailClosed = await failClosedStore.commit((rows) => rows)
+    expect(noopFailClosed).toEqual([])
+    expect(readFileSync(file, 'utf8')).toBe(brokenRaw)
+
+    const recoverStore = recordStore(file, { corruptPolicy: 'preserve-on-noop' })
+    const recovered = await recoverStore.commit((rows) => [...rows, 'recovered'])
+
+    // Then fail-closed preserved the corrupt file, and preserve-on-noop atomically wrote the new value
+    expect(recovered).toEqual(['recovered'])
+    expect(readDisk(file)).toEqual(['recovered'])
+  })
+
+  it('operator uses createFileRecordStore for serialized updates, skipUnchanged, and JSON parse states', async () => {
+    // Given a high-level FileRecordStore and serialized queue
+    const file = join(dir, 'high-level.json')
+    const store = createFileRecordStore<string[]>({
+      filePath: file,
+      readErrorMessage: '[test] read failed:',
+      writeErrorPrefix: '[test] write failed',
+      empty: () => [],
+      parseValue: (v) => (Array.isArray(v) ? (v as string[]) : []),
+      encode: (rows) => rows,
+      timeoutMs: 5_000,
+      staleMs: 10_000,
+    })
+
+    // When running concurrent serialized updates, a no-op update, and helper checks
+    const [added1, added2] = await Promise.all([
+      store.update((rows) => ({ next: [...rows, 'one'], result: true })),
+      store.update((rows) => ({ next: [...rows, 'two'], result: true })),
+    ])
+    const mtimeBeforeNoop = statSync(file).mtimeMs
+    const noopResult = await store.update((rows) => ({ next: [...rows], result: 'unchanged' }))
+    const mtimeAfterNoop = statSync(file).mtimeMs
+    await store.commit((rows) => [...rows, 'three'])
+
+    const q = createSerializedQueue()
+    const order: number[] = []
+    await Promise.all([
+      q.enqueue(async () => { order.push(1); return 1 }),
+      q.enqueue(async () => { order.push(2); return 2 }),
+    ])
+
+    // Then updates serialize deterministically, no-op skips rewrite, and helpers classify JSON accurately
+    expect(added1).toBe(true)
+    expect(added2).toBe(true)
+    expect(noopResult).toBe('unchanged')
+    expect(mtimeAfterNoop).toBe(mtimeBeforeNoop)
+    expect(await store.load()).toEqual(['one', 'two', 'three'])
+    expect(order).toEqual([1, 2])
+    expect(isCorruptJsonText(undefined)).toBe(false)
+    expect(isCorruptJsonText('   ')).toBe(false)
+    expect(isCorruptJsonText('{"ok":1}')).toBe(false)
+    expect(isCorruptJsonText('{broken')).toBe(true)
+    expect(tryParseStoreJson(undefined)).toEqual({ status: 'missing' })
+    expect(tryParseStoreJson('{"a":1}')).toEqual({ status: 'ok', value: { a: 1 } })
+    expect(tryParseStoreJson('{bad', '[test] parse').status).toBe('corrupt')
   })
 })

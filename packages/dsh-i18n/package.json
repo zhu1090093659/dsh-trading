@@ -13,10 +13,30 @@
     "./client": {
       "default": "./lib/client.js"
     },
+    "./ui": {
+      "types": "./lib/ui/index.d.ts",
+      "default": "./lib/ui/index.js"
+    },
+    "./ui/bridge-client": {
+      "types": "./lib/ui/bridge-client.d.ts",
+      "default": "./lib/ui/bridge-client.js"
+    },
+    "./ui/formatters": {
+      "types": "./lib/ui/formatters.d.ts",
+      "default": "./lib/ui/formatters.js"
+    },
+    "./ui/primitives": {
+      "types": "./lib/ui/ui-primitives.d.ts",
+      "default": "./lib/ui/ui-primitives.js"
+    },
+    "./ui/primitives.module.css": "./src/ui/primitives.module.css",
+    "./ui/tokens.css": "./src/ui/tokens.css",
     "./package.json": "./package.json"
   },
   "files": [
-    "lib"
+    "lib",
+    "src/ui/primitives.module.css",
+    "src/ui/tokens.css"
   ],
   "license": "PolyForm-Noncommercial-1.0.0",
   "scripts": {

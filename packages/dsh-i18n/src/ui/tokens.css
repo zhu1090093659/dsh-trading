@@ -1,0 +1,107 @@
+/**
+ * Canonical shared Design Tokens for all dsh-trading client-ui-* plugins.
+ * Light + dark theme slots (`body[data-ds-dark-theme]`, `[data-theme='dark']`).
+ */
+
+:root {
+  --dsw-futu-up: #e64545;
+  --dsw-futu-up-bg: rgba(230, 69, 69, 0.08);
+  --dsw-futu-up-border: rgba(230, 69, 69, 0.22);
+  --dsw-futu-up-gradient: rgba(230, 69, 69, 0.25);
+
+  --dsw-futu-down: #2ba471;
+  --dsw-futu-down-bg: rgba(43, 164, 113, 0.08);
+  --dsw-futu-down-border: rgba(43, 164, 113, 0.22);
+  --dsw-futu-down-gradient: rgba(43, 164, 113, 0.25);
+
+  --dsw-futu-flat: #8a8f99;
+  --dsw-futu-flat-bg: rgba(138, 143, 153, 0.08);
+
+  --dsw-futu-warn: #b45309;
+  --dsw-futu-warn-bg: rgba(217, 119, 6, 0.08);
+  --dsw-futu-warn-border: rgba(217, 119, 6, 0.35);
+
+  --dsw-futu-bg-base: #ffffff;
+  --dsw-futu-bg-surface: #f7f8fa;
+  --dsw-futu-bg-subtle: #f5f6f8;
+  --dsw-futu-bg-surface-hover: rgba(0, 0, 0, 0.04);
+  --dsw-futu-bg-surface-active: rgba(0, 0, 0, 0.08);
+  --dsw-futu-bg-selected: rgba(230, 69, 69, 0.05);
+  --dsw-futu-backdrop: rgba(15, 23, 42, 0.45);
+
+  --dsw-futu-border-default: #e3e6ea;
+  --dsw-futu-border-subtle: #edf0f3;
+  --dsw-futu-border-active: #3b82f6;
+
+  --dsw-futu-text-primary: #1a1e24;
+  --dsw-futu-text-secondary: #5f6672;
+  --dsw-futu-text-muted: #8e95a3;
+  --dsw-futu-text-inverse: #ffffff;
+  --dsw-futu-accent: #2563eb;
+  --dsw-futu-accent-subtle: rgba(37, 99, 235, 0.08);
+  --dsw-futu-accent-border: rgba(37, 99, 235, 0.25);
+  --dsw-futu-accent-text: #2563eb;
+  --dsw-futu-vwap: #d97706;
+
+  --dsw-futu-radius-xs: 3px;
+  --dsw-futu-radius-sm: 4px;
+  --dsw-futu-radius-md: 6px;
+  --dsw-futu-radius-lg: 8px;
+  --dsw-futu-radius-pill: 14px;
+
+  --dsw-futu-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.06);
+  --dsw-futu-shadow-md: 0 4px 14px rgba(0, 0, 0, 0.08);
+  --dsw-futu-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.12);
+
+  --dsw-futu-font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+body[data-ds-dark-theme],
+[data-theme='dark'],
+:root[data-theme='dark'] {
+  --dsw-futu-bg-base: #131722;
+  --dsw-futu-bg-surface: #1e222d;
+  --dsw-futu-bg-subtle: #242832;
+  --dsw-futu-bg-surface-hover: rgba(255, 255, 255, 0.08);
+  --dsw-futu-bg-surface-active: rgba(255, 255, 255, 0.12);
+  --dsw-futu-bg-selected: rgba(230, 69, 69, 0.15);
+  --dsw-futu-backdrop: rgba(0, 0, 0, 0.62);
+
+  --dsw-futu-border-default: #2e3342;
+  --dsw-futu-border-subtle: #242832;
+  --dsw-futu-border-active: #3b82f6;
+
+  --dsw-futu-text-primary: #f0f2f5;
+  --dsw-futu-text-secondary: #a0a6b5;
+  --dsw-futu-text-muted: #858c9c;
+  --dsw-futu-text-inverse: #ffffff;
+  --dsw-futu-accent: #60a5fa;
+  --dsw-futu-accent-subtle: rgba(96, 165, 250, 0.15);
+  --dsw-futu-accent-border: rgba(96, 165, 250, 0.35);
+  --dsw-futu-accent-text: #93c5fd;
+  --dsw-futu-vwap: #fbbf24;
+
+  --dsw-futu-warn: #fbbf24;
+  --dsw-futu-warn-bg: rgba(251, 191, 36, 0.12);
+  --dsw-futu-warn-border: rgba(251, 191, 36, 0.38);
+
+  --dsw-futu-up-bg: rgba(230, 69, 69, 0.16);
+  --dsw-futu-up-border: rgba(230, 69, 69, 0.32);
+  --dsw-futu-up-gradient: rgba(230, 69, 69, 0.35);
+
+  --dsw-futu-down-bg: rgba(43, 164, 113, 0.16);
+  --dsw-futu-down-border: rgba(43, 164, 113, 0.32);
+  --dsw-futu-down-gradient: rgba(43, 164, 113, 0.35);
+
+  --dsw-futu-flat-bg: rgba(138, 143, 153, 0.16);
+
+  --dsw-futu-shadow-sm: 0 1px 3px rgba(0, 0, 0, 0.24);
+  --dsw-futu-shadow-md: 0 4px 14px rgba(0, 0, 0, 0.32);
+  --dsw-futu-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.48);
+}
+
+[data-tabular-nums],
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum";
+}

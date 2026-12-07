@@ -7,5 +7,5 @@ import { packageConfig } from '../../tsdown.package.config.ts'
 // TS2379/TS2339）。共享口径的 neverBundle 已覆盖全部 @deepseek-ai/*，这里不再单列。
 
 export default packageConfig({
-  entry: ['src/index.ts'],
+  entry: ['src/index.ts', 'src/connector-kit.ts', 'src/host-http.ts'],
 })

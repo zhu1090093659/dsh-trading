@@ -11,6 +11,14 @@
       "types": "./lib/index.d.ts",
       "default": "./lib/index.js"
     },
+    "./pbt": {
+      "types": "./lib/pbt.d.ts",
+      "default": "./lib/pbt.js"
+    },
+    "./connector-contract": {
+      "types": "./lib/connector-contract-suite.d.ts",
+      "default": "./lib/connector-contract-suite.js"
+    },
     "./package.json": "./package.json"
   },
   "files": [
