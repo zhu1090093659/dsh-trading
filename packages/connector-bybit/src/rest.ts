@@ -21,48 +21,33 @@ import {
   type Position,
   type Ticker,
   type TradeTick,
-  type TradingErrorCode,
 } from '@dshtrading/api'
+import {
+  TradingServiceError,
+  fetchJsonWithTimeout,
+  isRecord,
+  parseIntervalMs as kitParseIntervalMs,
+  toFiniteNumber,
+} from '@dshtrading/api/connector-kit'
 
-export class TradingServiceError extends Error {
-  readonly code: TradingErrorCode
-
-  constructor(code: TradingErrorCode, message: string, cause?: unknown) {
-    super(message)
-    this.name = 'TradingServiceError'
-    this.code = code
-    if (cause !== undefined) this.cause = cause
-  }
-}
+export { TradingServiceError }
 
 export const INTERVAL_VOCABULARY = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'] as const
 
+const BYBIT_INTERVAL_MAP: Readonly<Partial<Record<Interval, string>>> = {
+  '1m': '1', '5m': '5', '15m': '15', '30m': '30', '1h': '60', '4h': '240', '1d': 'D', '1w': 'W', '1M': 'M',
+}
+
 export function toBybitInterval(interval: Interval): string {
-  switch (interval) {
-    case '1m': return '1'
-    case '5m': return '5'
-    case '15m': return '15'
-    case '30m': return '30'
-    case '1h': return '60'
-    case '4h': return '240'
-    case '1d': return 'D'
-    case '1w': return 'W'
-    case '1M': return 'M'
+  const mapped = BYBIT_INTERVAL_MAP[interval]
+  if (mapped === undefined) {
+    throw new TradingServiceError('TRADING_UNSUPPORTED_INTERVAL', `Bybit: unsupported interval ${String(interval)}`)
   }
+  return mapped
 }
 
 export function parseIntervalMs(interval: Interval): number {
-  switch (interval) {
-    case '1m': return 60 * 1000
-    case '5m': return 5 * 60 * 1000
-    case '15m': return 15 * 60 * 1000
-    case '30m': return 30 * 60 * 1000
-    case '1h': return 60 * 60 * 1000
-    case '4h': return 4 * 60 * 60 * 1000
-    case '1d': return 24 * 60 * 60 * 1000
-    case '1w': return 7 * 24 * 60 * 60 * 1000
-    case '1M': return 30 * 24 * 60 * 60 * 1000
-  }
+  return kitParseIntervalMs(interval, 'Bybit')
 }
 
 /** 入参符号的形态裁决结果（交易所侧符号 + 规范形）。 */
@@ -102,17 +87,10 @@ export function bybitCategory(form: InstrumentForm): 'spot' | 'linear' {
   return form === 'perp' ? 'linear' : 'spot'
 }
 
-/** 宽松转 number（字符串/数字皆收，非有限值返回 undefined）。 */
-function num(value: unknown): number | undefined {
-  // 空串不是 0（Number('')===0 的 JS 坑）：上游「未发布」字段（如 OKX nextFundingRate）
-  // 用空串表达，必须缺省而非编造 0（issue #54 评审 M1，spikes EVIDENCE 实证）。
-  if (value === '') return undefined
-  const n = typeof value === 'string' ? Number(value) : typeof value === 'number' ? value : Number.NaN
-  return Number.isFinite(n) ? n : undefined
-}
+const num = toFiniteNumber
 
 function asRecord(value: unknown): Record<string, unknown> | undefined {
-  return typeof value === 'object' && value !== null ? value as Record<string, unknown> : undefined
+  return isRecord(value) ? value : undefined
 }
 
 /** 线性永续 instruments-info 行 → contract 元数据（字段缺失一律缺省，不本地推断）。 */
@@ -190,43 +168,28 @@ function toInstrumentRef(row: Record<string, unknown>, form: InstrumentForm): In
 }
 
 export interface BybitRestOptions {
-  baseUrl?: string
-  apiKey?: string
-  apiSecret?: string
-  fetchImpl?: typeof fetch
+  baseUrl?: string | undefined
+  apiKey?: string | undefined
+  apiSecret?: string | undefined
+  fetchImpl?: typeof fetch | undefined
 }
 
 export class BybitRestClient {
   readonly baseUrl: string
-  private readonly apiKey?: string
-  private readonly apiSecret?: string
   private readonly fetchImpl: typeof fetch
 
   constructor(options: BybitRestOptions = {}) {
     this.baseUrl = options.baseUrl ?? 'https://api.bybit.com'
-    this.apiKey = options.apiKey
-    this.apiSecret = options.apiSecret
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
   }
 
-  private async requestJson<T>(path: string): Promise<T> {
-    const url = `${this.baseUrl}${path}`
-    try {
-      const res = await this.fetchImpl(url, {
-        headers: { 'Accept': 'application/json' },
-      })
-      if (!res.ok) {
-        throw new TradingServiceError('TRADING_UPSTREAM_ERROR', `Bybit HTTP ${res.status}: ${res.statusText}`)
-      }
-      return await res.json() as T
-    } catch (err) {
-      if (err instanceof TradingServiceError) throw err
-      throw new TradingServiceError(
-        'TRADING_NETWORK',
-        `Bybit network error: ${err instanceof Error ? err.message : String(err)}`,
-        err,
-      )
-    }
+  private requestJson<T>(path: string): Promise<T> {
+    return fetchJsonWithTimeout<T>(`${this.baseUrl}${path}`, {
+      provider: 'Bybit',
+      fetchImpl: this.fetchImpl,
+      mapStatusError: (status, body) =>
+        new TradingServiceError('TRADING_UPSTREAM_ERROR', `Bybit HTTP ${status}: ${body}`),
+    })
   }
 
   /**
@@ -308,8 +271,7 @@ export class BybitRestClient {
 
   /* -- 标的名册（P3：现货 ∪ 线性永续）---------------------------------------- */
 
-  /** instruments-info 单页（limit=1000；游标翻页由 #collectInstrumentRows 驱动）。 */
-  async #fetchInstrumentPage(category: 'spot' | 'linear', cursor?: string): Promise<{ list: Array<Record<string, unknown>>; next?: string }> {
+  private async fetchInstrumentPage(category: 'spot' | 'linear', cursor?: string): Promise<{ list: Array<Record<string, unknown>>; next?: string }> {
     const query = `/v5/market/instruments-info?category=${category}&limit=1000`
       + (cursor !== undefined && cursor !== '' ? `&cursor=${encodeURIComponent(cursor)}` : '')
     const data = await this.requestJson<{
@@ -324,15 +286,14 @@ export class BybitRestClient {
     return { list: data.result.list, ...(typeof next === 'string' && next !== '' ? { next } : {}) }
   }
 
-  async #collectInstrumentRows(category: 'spot' | 'linear'): Promise<Array<Record<string, unknown>>> {
+  private async collectInstrumentRows(category: 'spot' | 'linear'): Promise<Array<Record<string, unknown>>> {
     const rows: Array<Record<string, unknown>> = []
     const seen = new Set<string>()
     let cursor: string | undefined
     for (;;) {
-      const page = await this.#fetchInstrumentPage(category, cursor)
+      const page = await this.fetchInstrumentPage(category, cursor)
       rows.push(...page.list)
       if (page.next === undefined) return rows
-      // 上游回同一个游标就不再有新页：缺这道守卫会变成无界翻页（越翻越占内存）。
       if (seen.has(page.next)) {
         throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Bybit instruments-info (${category}): upstream repeated page cursor ${page.next}`)
       }
@@ -341,14 +302,10 @@ export class BybitRestClient {
     }
   }
 
-  /**
-   * 标的名册：现货 ∪ 线性永续（只收 status=Trading；线性侧还要求 contractType=LinearPerpetual，
-   * instruments-info 会连已交割/预上市行一起返回）。输出规范形 + form + contract 原样透传。
-   */
   async listInstruments(): Promise<InstrumentRef[]> {
     const [spotRows, linearRows] = await Promise.all([
-      this.#collectInstrumentRows('spot'),
-      this.#collectInstrumentRows('linear'),
+      this.collectInstrumentRows('spot'),
+      this.collectInstrumentRows('linear'),
     ])
     const out: InstrumentRef[] = []
     for (const row of spotRows) {
@@ -479,8 +436,7 @@ export class BybitRestClient {
 
   /* -- 盘口与逐笔（issue #39）---------------------------------------------- */
 
-  /** orderbook 档位行 [price, size] → OrderbookLevel。 */
-  #parseBookRow(row: unknown): OrderbookLevel | undefined {
+  private parseBookRow(row: unknown): OrderbookLevel | undefined {
     if (!Array.isArray(row) || row.length < 2) return undefined
     const price = num(row[0])
     const amount = num(row[1])
@@ -488,11 +444,6 @@ export class BybitRestClient {
     return { price, amount }
   }
 
-  /**
-   * 盘口快照：GET /v5/market/orderbook?category=spot（limit=25）。
-   * v5 盘口字段是缩写 `result.b`（bids 降序）/ `result.a`（asks 升序）——不是
-   * bids/asks 全称（2026-09-02 真实响应实证，spikes/impl-orderbook-ticks/bybit-orderbook-raw.json）。
-   */
   async getOrderbook(symbol: string): Promise<Orderbook> {
     const { base: sym, form, canonical } = parseCryptoSymbol(symbol)
     const data = await this.requestJson<{
@@ -503,13 +454,12 @@ export class BybitRestClient {
     if (data.retCode !== 0 || !Array.isArray(data.result?.b) || !Array.isArray(data.result?.a)) {
       throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Bybit orderbook for ${canonical}: unexpected response shape`)
     }
-    const bids = (data.result.b as unknown[]).map(row => this.#parseBookRow(row)).filter((l): l is OrderbookLevel => l !== undefined)
-    const asks = (data.result.a as unknown[]).map(row => this.#parseBookRow(row)).filter((l): l is OrderbookLevel => l !== undefined)
+    const bids = (data.result.b as unknown[]).map(row => this.parseBookRow(row)).filter((l): l is OrderbookLevel => l !== undefined)
+    const asks = (data.result.a as unknown[]).map(row => this.parseBookRow(row)).filter((l): l is OrderbookLevel => l !== undefined)
     return { symbol: canonical, bids, asks, timestamp: num(data.result.ts) ?? Date.now() }
   }
 
-  /** recent-trade 行 → TradeTick（side 即 taker 方向，Bybit 大写词汇；响应新→旧 → 反转升序）。 */
-  #parseTradeRow(row: Record<string, unknown>, symbol: string): TradeTick {
+  private parseTradeRow(row: Record<string, unknown>, symbol: string): TradeTick {
     const price = num(row.price)
     const amount = num(row.size)
     if (price === undefined || amount === undefined) {
@@ -527,7 +477,6 @@ export class BybitRestClient {
     }
   }
 
-  /** 最近逐笔成交：GET /v5/market/recent-trade?category=spot（响应新→旧 → 反转升序）。 */
   async getRecentTrades(symbol: string, limit = 50): Promise<TradeTick[]> {
     const { base: sym, form, canonical } = parseCryptoSymbol(symbol)
     const capped = Math.max(1, Math.min(Math.floor(limit) || 50, 60))
@@ -540,7 +489,7 @@ export class BybitRestClient {
       throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Bybit trades for ${canonical}: unexpected response shape`)
     }
     return (data.result.list as Array<Record<string, unknown>>)
-      .map(row => this.#parseTradeRow(row, canonical))
+      .map(row => this.parseTradeRow(row, canonical))
       .reverse()
   }
 

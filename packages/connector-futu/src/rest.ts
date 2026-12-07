@@ -14,19 +14,15 @@ import type {
   Order,
   Position,
   Ticker,
-  TradingErrorCode,
 } from '@dshtrading/api'
+import {
+  DEFAULT_CONNECTOR_TIMEOUT_MS,
+  TradingServiceError,
+  fetchJsonWithTimeout,
+  parseIntervalMs,
+} from '@dshtrading/api/connector-kit'
 
-export class TradingServiceError extends Error {
-  readonly code: TradingErrorCode
-
-  constructor(code: TradingErrorCode, message: string, cause?: unknown) {
-    super(message)
-    this.name = 'TradingServiceError'
-    this.code = code
-    if (cause !== undefined) this.cause = cause
-  }
-}
+export { TradingServiceError }
 
 /** 本连接器服务的市场（行情面双市场；交易面仅 hk）。 */
 export type FutuMarket = 'hk' | 'us'
@@ -79,29 +75,16 @@ export interface FutuPendingOrder {
   readonly createTime?: string
 }
 
-/** 富途 K 线周期映射枚举 */
-export const INTERVAL_TO_FUTU: Record<Interval, number> = {
+export const INTERVAL_TO_FUTU: Partial<Record<Interval, number>> = {
   '1m': 1,
   '5m': 2,
   '15m': 3,
   '30m': 4,
   '1h': 5,
-  '4h': 5, // Futu 无 4h 原生档，映射到 60m
+  '4h': 5,
   '1d': 6,
   '1w': 7,
   '1M': 8,
-}
-
-const INTERVAL_MS: Record<Interval, number> = {
-  '1m': 60 * 1000,
-  '5m': 5 * 60 * 1000,
-  '15m': 15 * 60 * 1000,
-  '30m': 30 * 60 * 1000,
-  '1h': 60 * 60 * 1000,
-  '4h': 4 * 60 * 60 * 1000,
-  '1d': 24 * 60 * 60 * 1000,
-  '1w': 7 * 24 * 60 * 1000,
-  '1M': 30 * 24 * 60 * 1000,
 }
 
 export const INTERVAL_VOCABULARY = Object.keys(INTERVAL_TO_FUTU) as Interval[]
@@ -167,7 +150,7 @@ export class FutuRestClient {
   constructor(options: FutuRestOptions = {}) {
     this.gatewayUrl = (options.gatewayUrl ?? 'http://127.0.0.1:11111').replace(/\/+$/, '')
     this.fetchImpl = options.fetchImpl ?? fetch
-    this.timeoutMs = options.timeoutMs ?? 10_000
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_CONNECTOR_TIMEOUT_MS
     this.market = options.market ?? 'hk'
     this.trdEnv = options.trdEnv ?? 'SIMULATE'
     this.accId = options.accId
@@ -228,38 +211,37 @@ export class FutuRestClient {
     return accId
   }
 
-  /** 发一次请求，把 `{retType, retMsg, data}` 信封折成契约语义（GET / POST 共用）。 */
   private async send<T>(url: URL, init: { method?: string; headers: Record<string, string>; body?: string }): Promise<T> {
-    const controller = new AbortController()
-    const timer = setTimeout(() => controller.abort(), this.timeoutMs)
+    let data: { retType?: number; retMsg?: string; sErr?: string; data?: unknown }
     try {
-      const res = await this.fetchImpl(url.toString(), {
-        ...init,
-        signal: controller.signal,
+      data = await fetchJsonWithTimeout<typeof data>(url.toString(), {
+        provider: 'FutuOpenD',
+        fetchImpl: this.fetchImpl,
+        timeoutMs: this.timeoutMs,
+        method: init.method,
+        headers: init.headers,
+        body: init.body,
+        mapStatusError: (status, body) =>
+          new TradingServiceError('TRADING_EXCHANGE_ERROR', `FutuOpenD HTTP ${status}: ${body}`),
       })
-      if (!res.ok) {
-        throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `FutuOpenD HTTP ${res.status}: ${res.statusText}`)
-      }
-      const data = await res.json() as { retType?: number; retMsg?: string; sErr?: string; data?: unknown }
-      if (typeof data === 'object' && data !== null && 'retType' in data && data.retType !== 0) {
-        const msg = data.retMsg || data.sErr || 'unknown error'
-        throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `FutuOpenD error (${data.retType}): ${msg}`)
-      }
-      return (data?.data ?? data) as T
     } catch (error) {
-      if (error instanceof TradingServiceError) throw error
-      const msg = error instanceof Error ? error.message : String(error)
-      if (/ECONNREFUSED|fetch failed|failed to fetch/i.test(msg)) {
-        throw new TradingServiceError(
-          'TRADING_NETWORK',
-          `FutuOpenD gateway is not reachable at ${this.gatewayUrl}. Please ensure FutuOpenD is running and listening on this port.`,
-          error,
-        )
+      if (error instanceof TradingServiceError && error.code === 'TRADING_NETWORK') {
+        const msg = error.cause instanceof Error ? error.cause.message : error.message
+        if (/ECONNREFUSED|fetch failed|failed to fetch/i.test(msg)) {
+          throw new TradingServiceError(
+            'TRADING_NETWORK',
+            `FutuOpenD gateway is not reachable at ${this.gatewayUrl}. Please ensure FutuOpenD is running and listening on this port.`,
+            error.cause ?? error,
+          )
+        }
       }
-      throw new TradingServiceError('TRADING_NETWORK', msg, error)
-    } finally {
-      clearTimeout(timer)
+      throw error
     }
+    if (typeof data === 'object' && data !== null && 'retType' in data && data.retType !== 0) {
+      const msg = data.retMsg || data.sErr || 'unknown error'
+      throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `FutuOpenD error (${data.retType}): ${msg}`)
+    }
+    return (data?.data ?? data) as T
   }
 
   async getTicker(symbol: string): Promise<Ticker> {
@@ -311,7 +293,7 @@ export class FutuRestClient {
     })
 
     const rawList = data.klList ?? data.bars ?? []
-    const duration = INTERVAL_MS[interval] ?? 24 * 60 * 60 * 1000
+    const duration = parseIntervalMs(interval, 'Futu')
 
     return rawList.map((row) => {
       const openTime = typeof row.time === 'number' ? row.time : new Date(row.time).getTime()
@@ -403,7 +385,7 @@ export class FutuRestClient {
       side: req.side === 'SELL' ? 'sell' : 'buy',
       type: req.type === 'LIMIT' ? 'limit' : 'market',
       quantity: req.quantity,
-      price: req.price,
+      ...(req.price !== undefined ? { price: req.price } : {}),
       status: 'new',
       dryRun: false,
       timestamp: Date.now(),

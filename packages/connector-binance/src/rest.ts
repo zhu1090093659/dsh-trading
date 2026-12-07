@@ -27,66 +27,31 @@ import type {
   TradingErrorCode,
 } from '@dshtrading/api'
 import { SWAP_SYMBOL_SUFFIX, instrumentFormOf } from '@dshtrading/api'
+import {
+  ALL_INTERVALS,
+  DEFAULT_CONNECTOR_TIMEOUT_MS,
+  TradingServiceError,
+  fetchTextWithTimeout,
+  toFiniteNumber,
+} from '@dshtrading/api/connector-kit'
 
-/* ------------------------------------------------------------------ */
-/* 错误载体（api 包词汇的运行时映射）                                      */
-/* ------------------------------------------------------------------ */
-
-/** api 包 TradingError 契约的运行时 Error 实现。 */
-export class TradingServiceError extends Error {
-  readonly code: TradingErrorCode
-
-  constructor(code: TradingErrorCode, message: string, cause?: unknown) {
-    super(message)
-    this.name = 'TradingServiceError'
-    this.code = code
-    if (cause !== undefined) this.cause = cause
-  }
-}
-
-/* ------------------------------------------------------------------ */
-/* Binance 公共 REST 客户端（无凭证、可注入 fetch，便于单测）               */
-/* ------------------------------------------------------------------ */
+export { TradingServiceError }
 
 const DEFAULT_BASE_URL = 'https://api.binance.com'
 const DEFAULT_FAPI_BASE_URL = 'https://fapi.binance.com'
-const DEFAULT_TIMEOUT_MS = 10_000
+const DEFAULT_TIMEOUT_MS = DEFAULT_CONNECTOR_TIMEOUT_MS
 
 export interface BinanceRestOptions {
-  /** 覆盖 API base（测试/反代用），末尾不带斜杠。 */
   readonly baseUrl?: string
-  /** 覆盖 USDT-M 合约（fapi）base（测试/反代用），末尾不带斜杠。 */
   readonly fapiBaseUrl?: string
-  /** 单请求超时（ms），默认 10s。 */
   readonly timeoutMs?: number
-  /** 注入 fetch 实现；缺省用全局 fetch（Node 22+ 内置）。 */
   readonly fetchImpl?: typeof fetch
 }
 
-/** Binance klines 支持的 interval 词汇（与 api 包 Interval 对齐）。 */
-const INTERVALS = [
-  '1m',
-  '3m',
-  '5m',
-  '15m',
-  '30m',
-  '1h',
-  '2h',
-  '4h',
-  '6h',
-  '8h',
-  '12h',
-  '1d',
-  '3d',
-  '1w',
-  '1M',
-] as const satisfies readonly Interval[]
-
-/** 全量 interval 词汇，供工具 parameters 的 enum 使用。 */
-export const INTERVAL_VOCABULARY: readonly string[] = INTERVALS
+export const INTERVAL_VOCABULARY: readonly string[] = ALL_INTERVALS
 
 function isInterval(value: unknown): value is Interval {
-  return typeof value === 'string' && (INTERVALS as readonly string[]).includes(value)
+  return typeof value === 'string' && (ALL_INTERVALS as readonly string[]).includes(value)
 }
 
 /** 校验并规范化 symbol（Binance 现货符号为大写无分隔，如 BTCUSDT）。 */
@@ -131,30 +96,22 @@ export function resolveBinanceInstrument(symbol: string): { form: InstrumentForm
   return { form, venueSymbol }
 }
 
-/** Binance 返回数值均为字符串，宽松转 number（非有限值返回 undefined）。 */
-function num(value: unknown): number | undefined {
-  // 空串不是 0（Number('')===0 的 JS 坑）：上游「未发布」字段（如 OKX nextFundingRate）
-  // 用空串表达，必须缺省而非编造 0（issue #54 评审 M1，spikes EVIDENCE 实证）。
-  if (value === '') return undefined
-  const n = typeof value === 'string' ? Number(value) : typeof value === 'number' ? value : Number.NaN
-  return Number.isFinite(n) ? n : undefined
-}
+const num = toFiniteNumber
 
 interface BinanceErrorBody {
   readonly code?: unknown
   readonly msg?: unknown
 }
 
-/** Binance 错误码 → api 词汇的已知映射（-1121 Invalid symbol / -1120 Invalid period）。 */
 const BINANCE_CODE_MAP: ReadonlyMap<number, TradingErrorCode> = new Map([
   [-1121, 'TRADING_UNSUPPORTED_SYMBOL'],
   [-1120, 'TRADING_UNSUPPORTED_INTERVAL'],
 ])
 
-async function httpToTradingError(res: Response, path: string): Promise<TradingServiceError> {
+function mapBinanceHttpError(status: number, bodyText: string, path: string): TradingServiceError {
   let body: unknown
   try {
-    body = await res.json()
+    body = JSON.parse(bodyText)
   } catch {
     body = undefined
   }
@@ -163,9 +120,9 @@ async function httpToTradingError(res: Response, path: string): Promise<TradingS
   const binanceMsg = typeof err.msg === 'string' ? err.msg : ''
 
   let code: TradingErrorCode
-  if (res.status === 429 || res.status === 418) {
+  if (status === 429 || status === 418) {
     code = 'TRADING_RATE_LIMITED'
-  } else if (res.status === 401 || res.status === 403) {
+  } else if (status === 401 || status === 403) {
     code = 'TRADING_AUTH_FAILED'
   } else if (binanceCode !== undefined && BINANCE_CODE_MAP.has(binanceCode)) {
     code = BINANCE_CODE_MAP.get(binanceCode)!
@@ -173,7 +130,7 @@ async function httpToTradingError(res: Response, path: string): Promise<TradingS
     code = 'TRADING_EXCHANGE_ERROR'
   }
 
-  const detail = [res.status, binanceCode !== undefined ? `code=${binanceCode}` : undefined, binanceMsg || res.statusText]
+  const detail = [status, binanceCode !== undefined ? `code=${binanceCode}` : undefined, binanceMsg]
     .filter((part) => part !== undefined && part !== '')
     .join(' ')
   return new TradingServiceError(code, `Binance ${path}: ${detail}`)
@@ -323,61 +280,42 @@ export function binanceContractOf(row: {
 }
 
 export class BinanceRestClient {
-  readonly #baseUrl: string
-  readonly #fapiBaseUrl: string
-  readonly #timeoutMs: number
-  readonly #fetchImpl: typeof fetch
+  private readonly baseUrl: string
+  private readonly fapiBaseUrl: string
+  private readonly timeoutMs: number
+  private readonly fetchImpl: typeof fetch
 
   constructor(options: BinanceRestOptions = {}) {
-    this.#baseUrl = options.baseUrl ?? DEFAULT_BASE_URL
-    this.#fapiBaseUrl = options.fapiBaseUrl ?? DEFAULT_FAPI_BASE_URL
-    this.#timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
-    // 缺省经 globalThis 取 fetch：调用时解析，便于 vi.stubGlobal 等全局替换也生效。
-    this.#fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
+    this.baseUrl = options.baseUrl ?? DEFAULT_BASE_URL
+    this.fapiBaseUrl = options.fapiBaseUrl ?? DEFAULT_FAPI_BASE_URL
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
   }
 
-  async #request(path: string, params: Record<string, string>, base: string = this.#baseUrl): Promise<unknown> {
+  private async request(path: string, params: Record<string, string>, base: string = this.baseUrl): Promise<unknown> {
     const query = new URLSearchParams(params).toString()
     const target = query ? `${base}${path}?${query}` : `${base}${path}`
-    const controller = new AbortController()
-    const timer = setTimeout(
-      () => controller.abort(new DOMException(`request timed out after ${this.#timeoutMs}ms`, 'TimeoutError')),
-      this.#timeoutMs,
-    )
-    let res: Response
+    const text = await fetchTextWithTimeout(target, {
+      provider: `Binance ${path}`,
+      fetchImpl: this.fetchImpl,
+      timeoutMs: this.timeoutMs,
+      mapStatusError: (status, body) => mapBinanceHttpError(status, body, path),
+    })
     try {
-      res = await this.#fetchImpl(target, { signal: controller.signal })
-    } catch (cause) {
-      const timedOut = controller.signal.aborted
-      throw new TradingServiceError(
-        'TRADING_NETWORK',
-        timedOut ? `Binance ${path}: request timed out after ${this.#timeoutMs}ms` : `Binance ${path}: network error`,
-        cause,
-      )
-    } finally {
-      clearTimeout(timer)
-    }
-    if (!res.ok) throw await httpToTradingError(res, path)
-    try {
-      return await res.json()
+      return JSON.parse(text)
     } catch (cause) {
       throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Binance ${path}: invalid JSON response`, cause)
     }
   }
 
-  /**
-   * 最新行情（2026-10-08 形态分流）：现货 /api/v3/ticker/24hr + bookTicker；
-   * 永续（`-SWAP` 后缀）走 USDT-M /fapi/v1/ticker/24hr + bookTicker。
-   * 两条路径各自报结构化错误——绝不用现货报价冒充合约价（降级纪律）。
-   */
   async getTicker(symbol: string): Promise<Ticker> {
     const { form, venueSymbol } = resolveBinanceInstrument(symbol)
     const perp = form === 'perp'
     const prefix = perp ? '/fapi/v1/ticker' : '/api/v3/ticker'
-    const base = perp ? this.#fapiBaseUrl : this.#baseUrl
+    const base = perp ? this.fapiBaseUrl : this.baseUrl
     const [day, book] = await Promise.all([
-      this.#request(`${prefix}/24hr`, { symbol: venueSymbol }, base),
-      this.#request(`${prefix}/bookTicker`, { symbol: venueSymbol }, base),
+      this.request(`${prefix}/24hr`, { symbol: venueSymbol }, base),
+      this.request(`${prefix}/bookTicker`, { symbol: venueSymbol }, base),
     ])
     const d = day as Record<string, unknown>
     const b = book as Record<string, unknown>
@@ -392,7 +330,6 @@ export class BinanceRestClient {
     const changePercent = num(d.priceChangePercent)
     const resolvedSymbol = typeof d.symbol === 'string' && d.symbol ? d.symbol : venueSymbol
     return {
-      // 输出恒为规范形：合约价必须以 -SWAP 形回到下游（否则现货/合约在消费方同名）。
       symbol: perp ? `${resolvedSymbol}${SWAP_SYMBOL_SUFFIX}` : resolvedSymbol,
       price,
       timestamp: Date.now(),
@@ -404,7 +341,6 @@ export class BinanceRestClient {
     }
   }
 
-  /** K 线（2026-10-08 形态分流）：现货 /api/v3/klines；永续 /fapi/v1/klines，行结构同形。 */
   async getKlines(symbol: string, interval: Interval, limit = 100): Promise<Kline[]> {
     const { form, venueSymbol } = resolveBinanceInstrument(symbol)
     const perp = form === 'perp'
@@ -414,10 +350,10 @@ export class BinanceRestClient {
     if (!Number.isInteger(limit) || limit < 1 || limit > 1000) {
       throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Binance klines: limit must be an integer within 1..1000, got ${limit}`)
     }
-    const body = await this.#request(
+    const body = await this.request(
       perp ? '/fapi/v1/klines' : '/api/v3/klines',
       { symbol: venueSymbol, interval, limit: String(limit) },
-      perp ? this.#fapiBaseUrl : this.#baseUrl,
+      perp ? this.fapiBaseUrl : this.baseUrl,
     )
     if (!Array.isArray(body)) {
       throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Binance klines for ${venueSymbol}: unexpected response shape`)
@@ -425,24 +361,10 @@ export class BinanceRestClient {
     return body.map((row) => parseKlineRow(row, venueSymbol))
   }
 
-  /**
-   * 全部可交易标的名册 = 现货 ∪ USDT-M 永续（2026-10-08 形态维度落地，Issue #15 扩展）。
-   *
-   * - 现货：GET /api/v3/exchangeInfo，`status=TRADING` → `BTCUSDT`（form=spot，
-   *   assetClass=crypto：Binance 现货名册无 TradFi 条目）。
-   * - 永续：GET /fapi/v1/exchangeInfo，`contractType` ∈ {PERPETUAL, TRADIFI_PERPETUAL}
-   *   且 `status=TRADING` → `BTCUSDT-SWAP`（form=perp，与现货成对）；assetClass 取
-   *   underlyingType/underlyingSubType（取不到留空），contract 取 contractSize/
-   *   filters/marginAsset。TradFi 永续的字面量是 TRADIFI_PERPETUAL（实测 217 行），
-   *   只认 PERPETUAL 会把股票/大宗/外汇合约整批漏掉。
-   *
-   * 两半都是名册契约的一部分：任一半失败即抛结构化错误，**不返回半份名册**
-   * （静默半份会让检索排序与可用性判断失真，调用方按错误决定自己的兜底目录）。
-   */
   async listInstruments(): Promise<InstrumentRef[]> {
     const [spotBody, futuresBody] = await Promise.all([
-      this.#request('/api/v3/exchangeInfo', {}),
-      this.#request('/fapi/v1/exchangeInfo', {}, this.#fapiBaseUrl),
+      this.request('/api/v3/exchangeInfo', {}),
+      this.request('/fapi/v1/exchangeInfo', {}, this.fapiBaseUrl),
     ])
     const spotSymbols = (spotBody as { symbols?: unknown }).symbols
     if (!Array.isArray(spotSymbols)) {
@@ -470,16 +392,8 @@ export class BinanceRestClient {
     }
     for (const raw of futuresSymbols) {
       const item = raw as {
-        symbol?: unknown
-        status?: unknown
-        contractType?: unknown
-        baseAsset?: unknown
-        quoteAsset?: unknown
-        underlyingType?: unknown
-        underlyingSubType?: unknown
-        marginAsset?: unknown
-        contractSize?: unknown
-        filters?: unknown
+        symbol?: unknown; status?: unknown; contractType?: unknown; baseAsset?: unknown; quoteAsset?: unknown
+        underlyingType?: unknown; underlyingSubType?: unknown; marginAsset?: unknown; contractSize?: unknown; filters?: unknown
       }
       if (typeof item?.contractType !== 'string' || !BINANCE_PERPETUAL_CONTRACT_TYPES.has(item.contractType)
         || item.status !== 'TRADING'
@@ -501,34 +415,26 @@ export class BinanceRestClient {
     return result
   }
 
-  /* -- 盘口与逐笔（issue #39）---------------------------------------------- */
-
-  /**
-   * 盘口快照：GET /api/v3/depth（现货）或 /fapi/v1/depth（永续），limit=20 档；
-   * bids 降序 / asks 升序，Binance 原生序。永续不再回落现货 depth（合约盘口
-   * 落到现货端点等于把现货深度伪装成合约深度）。
-   */
   async getOrderbook(symbol: string): Promise<Orderbook> {
     const { form, venueSymbol } = resolveBinanceInstrument(symbol)
     const perp = form === 'perp'
-    const body = await this.#request(
+    const body = await this.request(
       perp ? '/fapi/v1/depth' : '/api/v3/depth',
       { symbol: venueSymbol, limit: '20' },
-      perp ? this.#fapiBaseUrl : this.#baseUrl,
+      perp ? this.fapiBaseUrl : this.baseUrl,
     )
     return parseDepthBody(body, perp ? `${venueSymbol}${SWAP_SYMBOL_SUFFIX}` : venueSymbol)
   }
 
-  /** 最近逐笔成交：GET /api/v3/trades（现货）或 /fapi/v1/trades（永续），时间升序。 */
   async getRecentTrades(symbol: string, limit = 50): Promise<TradeTick[]> {
     const { form, venueSymbol } = resolveBinanceInstrument(symbol)
     const perp = form === 'perp'
     const outputSymbol = perp ? `${venueSymbol}${SWAP_SYMBOL_SUFFIX}` : venueSymbol
     const capped = Math.max(1, Math.min(Math.floor(limit) || 50, 100))
-    const body = await this.#request(
+    const body = await this.request(
       perp ? '/fapi/v1/trades' : '/api/v3/trades',
       { symbol: venueSymbol, limit: String(capped) },
-      perp ? this.#fapiBaseUrl : this.#baseUrl,
+      perp ? this.fapiBaseUrl : this.baseUrl,
     )
     if (!Array.isArray(body)) {
       throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Binance trades for ${outputSymbol}: unexpected response shape`)
@@ -536,11 +442,9 @@ export class BinanceRestClient {
     return body.map((row) => parseTradeRow(row, outputSymbol))
   }
 
-  /* -- USDT-M 合约公共端点（fapi，无凭证；issue #38 衍生品面板底料）---------- */
-  /** 未平仓合约量：GET /fapi/v1/openInterest（openInterest 以 base 币计，time=快照 ms）。 */
   async getFuturesOpenInterest(symbol: string): Promise<{ openInterest: number; time: number }> {
     const sym = normalizeBinanceFuturesSymbol(symbol)
-    const body = await this.#request('/fapi/v1/openInterest', { symbol: sym }, this.#fapiBaseUrl) as Record<string, unknown>
+    const body = await this.request('/fapi/v1/openInterest', { symbol: sym }, this.fapiBaseUrl) as Record<string, unknown>
     const openInterest = num(body.openInterest)
     if (openInterest === undefined) {
       throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Binance futures openInterest for ${sym}: missing/invalid openInterest`)
@@ -548,10 +452,9 @@ export class BinanceRestClient {
     return { openInterest, time: num(body.time) ?? Date.now() }
   }
 
-  /** 最新资金费率：GET /fapi/v1/fundingRate?limit=1（[{ fundingRate, fundingTime }]，费率为小数）。 */
   async getFuturesFundingRate(symbol: string): Promise<{ fundingRate: number; fundingTime: number }> {
     const sym = normalizeBinanceFuturesSymbol(symbol)
-    const body = await this.#request('/fapi/v1/fundingRate', { symbol: sym, limit: '1' }, this.#fapiBaseUrl)
+    const body = await this.request('/fapi/v1/fundingRate', { symbol: sym, limit: '1' }, this.fapiBaseUrl)
     const row = (Array.isArray(body) ? body[0] : undefined) as Record<string, unknown> | undefined
     const fundingRate = num(row?.fundingRate)
     if (fundingRate === undefined) {
@@ -560,11 +463,10 @@ export class BinanceRestClient {
     return { fundingRate, fundingTime: num(row?.fundingTime) ?? Date.now() }
   }
 
-  /** 多空持仓人数比族：GET /futures/data/{globalLongShortAccountRatio|topLongShortPositionRatio}（period=1h，limit=1）。 */
   async getFuturesLongShortRatio(kind: 'global' | 'top', symbol: string): Promise<number> {
     const sym = normalizeBinanceFuturesSymbol(symbol)
     const path = kind === 'global' ? '/futures/data/globalLongShortAccountRatio' : '/futures/data/topLongShortPositionRatio'
-    const body = await this.#request(path, { symbol: sym, period: '1h', limit: '1' }, this.#fapiBaseUrl)
+    const body = await this.request(path, { symbol: sym, period: '1h', limit: '1' }, this.fapiBaseUrl)
     const row = (Array.isArray(body) ? body[0] : undefined) as Record<string, unknown> | undefined
     const ratio = num(row?.longShortRatio)
     if (ratio === undefined) {
@@ -573,10 +475,9 @@ export class BinanceRestClient {
     return ratio
   }
 
-  /** 主动买卖量比：GET /futures/data/takerlongshortRatio（period=1h，limit=1，buySellRatio=买/卖）。 */
   async getFuturesTakerRatio(symbol: string): Promise<number> {
     const sym = normalizeBinanceFuturesSymbol(symbol)
-    const body = await this.#request('/futures/data/takerlongshortRatio', { symbol: sym, period: '1h', limit: '1' }, this.#fapiBaseUrl)
+    const body = await this.request('/futures/data/takerlongshortRatio', { symbol: sym, period: '1h', limit: '1' }, this.fapiBaseUrl)
     const row = (Array.isArray(body) ? body[0] : undefined) as Record<string, unknown> | undefined
     const ratio = num(row?.buySellRatio)
     if (ratio === undefined) {
@@ -585,13 +486,6 @@ export class BinanceRestClient {
     return ratio
   }
 
-  /* -- 衍生品扩展（issue #54：基差卡 + 费率/OI 趋势卡底料）---------- */
-
-  /**
-   * 标记/指数价格与下期结算：GET /fapi/v1/premiumIndex —— 单端点同时携带
-   * markPrice / indexPrice / lastFundingRate / nextFundingTime
-   * （2026-09-03 真实网络实证，spikes/impl-crypto-derivatives）。
-   */
   async getFuturesPremiumIndex(symbol: string): Promise<{
     markPrice?: number
     indexPrice?: number
@@ -600,7 +494,7 @@ export class BinanceRestClient {
     time: number
   }> {
     const sym = normalizeBinanceFuturesSymbol(symbol)
-    const body = await this.#request('/fapi/v1/premiumIndex', { symbol: sym }, this.#fapiBaseUrl) as Record<string, unknown>
+    const body = await this.request('/fapi/v1/premiumIndex', { symbol: sym }, this.fapiBaseUrl) as Record<string, unknown>
     const time = num(body.time)
     if (time === undefined) {
       throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Binance premiumIndex for ${sym}: missing/invalid time`)
@@ -618,11 +512,10 @@ export class BinanceRestClient {
     }
   }
 
-  /** 资金费率历史：GET /fapi/v1/fundingRate（时间升序；value 为小数费率）。 */
   async getFuturesFundingRateHistory(symbol: string, limit = 30): Promise<DerivativesPoint[]> {
     const sym = normalizeBinanceFuturesSymbol(symbol)
     const capped = Math.max(1, Math.min(Math.floor(limit) || 30, 100))
-    const body = await this.#request('/fapi/v1/fundingRate', { symbol: sym, limit: String(capped) }, this.#fapiBaseUrl)
+    const body = await this.request('/fapi/v1/fundingRate', { symbol: sym, limit: String(capped) }, this.fapiBaseUrl)
     if (!Array.isArray(body)) {
       throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Binance funding history for ${sym}: unexpected response shape`)
     }
@@ -636,14 +529,10 @@ export class BinanceRestClient {
     return points
   }
 
-  /**
-   * OI 历史：GET /futures/data/openInterestHist（period=1d；sumOpenInterest 为 base 币数，
-   * 与快照 openInterest 同语义。2026-09-03 真实网络实证）。响应时间升序。
-   */
   async getFuturesOpenInterestHistory(symbol: string, limit = 30): Promise<DerivativesPoint[]> {
     const sym = normalizeBinanceFuturesSymbol(symbol)
     const capped = Math.max(1, Math.min(Math.floor(limit) || 30, 30))
-    const body = await this.#request('/futures/data/openInterestHist', { symbol: sym, period: '1d', limit: String(capped) }, this.#fapiBaseUrl)
+    const body = await this.request('/futures/data/openInterestHist', { symbol: sym, period: '1d', limit: String(capped) }, this.fapiBaseUrl)
     if (!Array.isArray(body)) {
       throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `Binance OI history for ${sym}: unexpected response shape`)
     }

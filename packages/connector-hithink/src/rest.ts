@@ -16,8 +16,8 @@ import type {
   LimitUpPoolItem,
   StockFundamentals,
   Ticker,
-  TradingErrorCode,
 } from '@dshtrading/api'
+import { DEFAULT_CONNECTOR_TIMEOUT_MS, TradingServiceError } from '@dshtrading/api/connector-kit'
 import type {
   HiThinkAuctionData,
   HiThinkEnvelope,
@@ -30,16 +30,7 @@ import type {
   HiThinkValuationData,
 } from './types.js'
 
-export class TradingServiceError extends Error {
-  readonly code: TradingErrorCode
-
-  constructor(code: TradingErrorCode, message: string, cause?: unknown) {
-    super(message)
-    this.name = 'TradingServiceError'
-    this.code = code
-    if (cause !== undefined) this.cause = cause
-  }
-}
+export { TradingServiceError }
 
 export interface HiThinkRestOptions {
   apiKey?: string | undefined
@@ -85,7 +76,7 @@ export class HiThinkRestClient {
     this.apiKeyProvider = options.apiKeyProvider
     this.baseUrl = (options.baseUrl ?? 'https://fuyao.aicubes.cn').replace(/\/+$/, '')
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
-    this.timeoutMs = options.timeoutMs ?? 10_000
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_CONNECTOR_TIMEOUT_MS
   }
 
   private resolvedApiKey(): string | undefined {

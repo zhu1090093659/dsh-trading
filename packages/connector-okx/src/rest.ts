@@ -36,22 +36,17 @@ import type {
   TradingErrorCode,
 } from '@dshtrading/api'
 import { instrumentFormOf } from '@dshtrading/api'
+import {
+  DEFAULT_CONNECTOR_TIMEOUT_MS,
+  TradingServiceError,
+  toFiniteNumber as num,
+} from '@dshtrading/api/connector-kit'
 
 /* ------------------------------------------------------------------ */
 /* 错误载体（api 包词汇的运行时映射）                                      */
 /* ------------------------------------------------------------------ */
 
-/** api 包 TradingError 契约的运行时 Error 实现（connector-binance 同款）。 */
-export class TradingServiceError extends Error {
-  readonly code: TradingErrorCode
-
-  constructor(code: TradingErrorCode, message: string, cause?: unknown) {
-    super(message)
-    this.name = 'TradingServiceError'
-    this.code = code
-    if (cause !== undefined) this.cause = cause
-  }
-}
+export { TradingServiceError }
 
 /* ------------------------------------------------------------------ */
 /* 签名原语（导出供已知向量单测）                                          */
@@ -179,7 +174,6 @@ export function toBar(interval: Interval): string {
 /* ------------------------------------------------------------------ */
 
 const DEFAULT_BASE_URL = 'https://openapi.okx.com'
-const DEFAULT_TIMEOUT_MS = 10_000
 
 export interface OkxRestOptions {
   /** 覆盖 API base（测试/反代用），末尾不带斜杠。 */
@@ -220,14 +214,6 @@ interface OkxEnvelope {
   readonly code?: unknown
   readonly msg?: unknown
   readonly data?: unknown
-}
-
-function num(value: unknown): number | undefined {
-  // 空串不是 0（Number('')===0 的 JS 坑）：上游「未发布」字段（如 OKX nextFundingRate）
-  // 用空串表达，必须缺省而非编造 0（issue #54 评审 M1，spikes EVIDENCE 实证）。
-  if (value === '') return undefined
-  const n = typeof value === 'string' ? Number(value) : typeof value === 'number' ? value : Number.NaN
-  return Number.isFinite(n) ? n : undefined
 }
 
 function str(value: unknown): string | undefined {
@@ -386,6 +372,18 @@ export function coinsToContracts(instId: string, instrument: OkxInstrument, quan
       `OKX ${instId}: swap instrument has no usable ctVal (${String(ctVal)}) — refusing to guess a contract multiplier`,
     )
   }
+  if (!Number.isFinite(quantityCoins) || quantityCoins <= 0) {
+    throw new TradingServiceError(
+      'TRADING_EXCHANGE_ERROR',
+      `OKX ${instId}: quantity ${quantityCoins} coins does not convert to a positive contract amount (ctVal=${ctVal})`,
+    )
+  }
+  if (!Number.isFinite(instrument.minSz) || instrument.minSz < 0) {
+    throw new TradingServiceError(
+      'TRADING_EXCHANGE_ERROR',
+      `OKX ${instId}: instrument has no usable minSz (${String(instrument.minSz)})`,
+    )
+  }
   const rawContracts = quantityCoins / ctVal
   if (!Number.isFinite(rawContracts) || rawContracts <= 0) {
     throw new TradingServiceError(
@@ -393,14 +391,27 @@ export function coinsToContracts(instId: string, instrument: OkxInstrument, quan
       `OKX ${instId}: quantity ${quantityCoins} coins does not convert to a positive contract amount (ctVal=${ctVal})`,
     )
   }
-  // minSz 在合约侧是「最小张数」（交易所元数据，单位同 lotSz）：先按张校验，再按 lotSz 步进。
+  // minSz 在合约侧是「最小张数」（交易所元数据，单位同 lotSz）：步进前后各验一次，防向下取整落到 minSz 以下。
   if (rawContracts < instrument.minSz) {
     throw new TradingServiceError(
       'TRADING_EXCHANGE_ERROR',
       `OKX ${instId}: quantity ${quantityCoins} coins = ${rawContracts} contracts is below minSz ${instrument.minSz}`,
     )
   }
-  return stepDown(instId, rawContracts, instrument.lotSz, `coins=${quantityCoins}`)
+  const contracts = stepDown(
+    instId,
+    rawContracts,
+    instrument.lotSz,
+    `coins=${quantityCoins}`,
+    (stepped) => stepped * ctVal <= quantityCoins,
+  )
+  if (contracts < instrument.minSz) {
+    throw new TradingServiceError(
+      'TRADING_EXCHANGE_ERROR',
+      `OKX ${instId}: stepped quantity ${contracts} contracts (from ${quantityCoins} coins) is below minSz ${instrument.minSz}`,
+    )
+  }
+  return contracts
 }
 
 /** 张 → 币（基币数量 = 张数 × ctVal；ctVal 缺席即拒绝，不虚构换算）。 */
@@ -416,11 +427,17 @@ export function contractsToCoins(instId: string, instrument: OkxInstrument, cont
 }
 
 /**
- * 按步进向下取整（安全方向：结果恒不超过 `amount`）。
- * 容差是相对的（`Number.EPSILON` 量级），只吸收浮点表示误差；随后用一次
- * 硬比较兜底，保证任何输入都不会被向上放大一档。
+ * 按步进向下取整（安全方向：结果恒不超过 `amount`，且若提供 `withinLimit` 则同时满足上限约束）。
+ * 容差纯相对（`Number.EPSILON` 量级，无固定 1e-12 地板），只吸收 IEEE-754 除法表示误差；
+ * 随后用严格循环比较兜底，保证任何输入都不会被向上放大一档（CE-10 / CE-26）。
  */
-function stepDown(instId: string, amount: number, step: number, label: string): number {
+function stepDown(
+  instId: string,
+  amount: number,
+  step: number,
+  label: string,
+  withinLimit?: (stepped: number) => boolean,
+): number {
   if (!Number.isFinite(step) || step <= 0) {
     throw new TradingServiceError(
       'TRADING_EXCHANGE_ERROR',
@@ -434,9 +451,17 @@ function stepDown(instId: string, amount: number, step: number, label: string): 
     )
   }
   const rawSteps = amount / step
-  const tolerance = Math.max(Number.EPSILON * 8 * Math.abs(rawSteps), 1e-12)
+  if (!Number.isFinite(rawSteps) || rawSteps <= 0) {
+    throw new TradingServiceError(
+      'TRADING_EXCHANGE_ERROR',
+      `OKX ${instId}: ${label} cannot be quantized at lotSz ${step}`,
+    )
+  }
+  const tolerance = Number.EPSILON * 8 * Math.abs(rawSteps)
   let steps = Math.floor(rawSteps + tolerance)
-  if (steps * step > amount * (1 + 1e-12)) steps -= 1
+  while (steps > 0 && (steps * step > amount || (withinLimit !== undefined && !withinLimit(steps * step)))) {
+    steps -= steps > Number.MAX_SAFE_INTEGER ? Math.max(1, Math.ceil(steps * Number.EPSILON * 2)) : 1
+  }
   if (steps <= 0) {
     throw new TradingServiceError(
       'TRADING_EXCHANGE_ERROR',
@@ -463,13 +488,26 @@ export function normalizeSize(
       `OKX ${instId}: quantity ${quantityCoins} is not a positive base-asset amount`,
     )
   }
+  if (!Number.isFinite(instrument.minSz) || instrument.minSz < 0) {
+    throw new TradingServiceError(
+      'TRADING_EXCHANGE_ERROR',
+      `OKX ${instId}: instrument has no usable minSz (${String(instrument.minSz)})`,
+    )
+  }
   if (quantityCoins < instrument.minSz) {
     throw new TradingServiceError(
       'TRADING_EXCHANGE_ERROR',
       `OKX ${instId}: quantity ${quantityCoins} coins is below minSz ${instrument.minSz}`,
     )
   }
-  return { sz: trimNumber(stepDown(instId, quantityCoins, instrument.lotSz, `quantity=${quantityCoins} coins`)), tgtCcy: 'base_ccy' }
+  const stepped = stepDown(instId, quantityCoins, instrument.lotSz, `quantity=${quantityCoins} coins`)
+  if (stepped < instrument.minSz) {
+    throw new TradingServiceError(
+      'TRADING_EXCHANGE_ERROR',
+      `OKX ${instId}: stepped quantity ${stepped} coins (from ${quantityCoins} coins) is below minSz ${instrument.minSz}`,
+    )
+  }
+  return { sz: trimNumber(stepped), tgtCcy: 'base_ccy' }
 }
 
 /** 输出无尾随浮点噪声的数量字符串（最多 12 位有效小数）。 */
@@ -532,7 +570,7 @@ export class OkxRestClient {
 
   constructor(options: OkxRestOptions = {}) {
     this.baseUrl = options.baseUrl ?? DEFAULT_BASE_URL
-    this.timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
+    this.timeoutMs = options.timeoutMs ?? DEFAULT_CONNECTOR_TIMEOUT_MS
     // 缺省经 globalThis 取 fetch：调用时解析，便于 vi.stubGlobal 等全局替换也生效。
     this.fetchImpl = options.fetchImpl ?? ((input, init) => globalThis.fetch(input, init))
     this.clockSyncEnabled = options.clockSync ?? true
@@ -820,7 +858,7 @@ export class OkxRestClient {
   /* -- 盘口与逐笔（issue #39）---------------------------------------------- */
 
   /** books 档位行 [price, size, liqOrders, numOrders] → OrderbookLevel。 */
-  #parseBookRow(row: unknown): OrderbookLevel | undefined {
+  private parseBookRow(row: unknown): OrderbookLevel | undefined {
     if (!Array.isArray(row) || row.length < 2) return undefined
     const price = num(row[0])
     const amount = num(row[1])
@@ -836,14 +874,14 @@ export class OkxRestClient {
     if (d === undefined || !Array.isArray(d.bids) || !Array.isArray(d.asks)) {
       throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `OKX books for ${id}: unexpected response shape`)
     }
-    const bids = (d.bids as unknown[]).map(row => this.#parseBookRow(row)).filter((l): l is OrderbookLevel => l !== undefined)
-    const asks = (d.asks as unknown[]).map(row => this.#parseBookRow(row)).filter((l): l is OrderbookLevel => l !== undefined)
+    const bids = (d.bids as unknown[]).map(row => this.parseBookRow(row)).filter((l): l is OrderbookLevel => l !== undefined)
+    const asks = (d.asks as unknown[]).map(row => this.parseBookRow(row)).filter((l): l is OrderbookLevel => l !== undefined)
     const ts = num(d.ts) ?? Date.now()
     return { symbol: toCanonicalOkxSymbol(id), bids, asks, timestamp: ts }
   }
 
   /** trades 行 → TradeTick（side 即 taker 方向；OKX 响应新→旧，反转为升序）。 */
-  #parseTradeRow(row: unknown, symbol: string): TradeTick {
+  private parseTradeRow(row: unknown, symbol: string): TradeTick {
     const d = row as Record<string, unknown>
     const price = num(d.px)
     const amount = num(d.sz)
@@ -867,7 +905,7 @@ export class OkxRestClient {
     const capped = Math.max(1, Math.min(Math.floor(limit) || 50, 100))
     const rows = await this.request('/api/v5/market/trades', { query: { instId: id, limit: String(capped) } })
     const symbol = toCanonicalOkxSymbol(id)
-    return rows.map(row => this.#parseTradeRow(row, symbol)).reverse()
+    return rows.map(row => this.parseTradeRow(row, symbol)).reverse()
   }
 
   /** 未平仓合约量：GET /api/v5/public/open-interest（仅 SWAP；oi=张、oiCcy=币、oiUsd=USD）。 */  async getOpenInterest(instId: string): Promise<OkxOpenInterest> {
@@ -984,13 +1022,13 @@ export class OkxRestClient {
   async listInstruments(): Promise<InstrumentRef[]> {
     const [spot, swap] = await Promise.all([this.getInstruments('SPOT'), this.getInstruments('SWAP')])
     return [
-      ...spot.map((inst) => this.#toInstrumentRef(inst, 'spot')),
-      ...swap.map((inst) => this.#toInstrumentRef(inst, 'perp')),
+      ...spot.map((inst) => this.toInstrumentRef(inst, 'spot')),
+      ...swap.map((inst) => this.toInstrumentRef(inst, 'perp')),
     ]
   }
 
   /** 名册条目 → InstrumentRef：形态由来源端点裁决，类别只信 instCategory（取不到留空）。 */
-  #toInstrumentRef(inst: OkxInstrument, form: InstrumentForm): InstrumentRef {
+  private toInstrumentRef(inst: OkxInstrument, form: InstrumentForm): InstrumentRef {
     const parts = inst.instId.split('-')
     const base = inst.baseCcy ?? inst.ctValCcy ?? parts[0]
     const quote = inst.quoteCcy ?? parts[1]

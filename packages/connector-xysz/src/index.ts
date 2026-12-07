@@ -16,6 +16,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerToolIfAbsent } from '@dshtrading/api'
+import {
+  createPollingTickerSubscription,
+  routeAllows as kitRouteAllows,
+} from '@dshtrading/api/connector-kit'
 import Schema from '@deepseek-ai/schemastery'
 import type {
   Disposable,
@@ -61,9 +65,6 @@ export const TRADING_CN_MARKET_DATA_KEY = 'tradingCnMarketData'
 /** 路由 provider slug（开放词汇 = 数据源 slug）。 */
 export const ROUTER_PROVIDER = 'xysz'
 
-const SUBSCRIBE_MIN_MS = 1000
-const SUBSCRIBE_DEFAULT_MS = 5000
-
 export class XyszMarketDataService extends Service implements MarketDataService {
   // TS 编译期 private，禁 ECMAScript # 私有字段（cordis 跨 realm 代理按类身份校验会炸）。
   private readonly client: XyszRestClient
@@ -98,27 +99,15 @@ export class XyszMarketDataService extends Service implements MarketDataService 
   }
 
   subscribeTicker(symbol: string, cb: (ticker: Ticker) => void, options?: { intervalMs?: number }): Disposable {
-    const ms = Math.max(options?.intervalMs ?? SUBSCRIBE_DEFAULT_MS, SUBSCRIBE_MIN_MS)
-    const tick = (): void => {
-      // 轮询失败静默跳过（下一 tick 重试）；不产生未处理 rejection。
-      void this.getTicker(symbol).then(cb, () => {})
-    }
-    tick()
-    const timer = setInterval(tick, ms)
-    return { dispose: () => clearInterval(timer) }
+    return createPollingTickerSubscription(() => this.getTicker(symbol), cb, options)
   }
 }
 
-/** 路由闸门：选中的 provider 不是本连接器时让位（老部署无路由则放行）。 */
 export function routeAllows(ctx: Context, config: Config, market: string = 'cn'): boolean {
-  if (!config.enabled) return false
-  const router = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingMarketRouter', false) as { activeProvider(m: string): string | undefined } | undefined
-  if (router === undefined) return true
-  return router.activeProvider(market) === ROUTER_PROVIDER
+  return kitRouteAllows(ctx, config, market, ROUTER_PROVIDER)
 }
 
 export function apply(ctx: Context, config: Config): void {
-  if (!config.enabled) return
   if (!routeAllows(ctx, config, 'cn')) return
 
   // exactOptionalPropertyTypes：只透传已定义的可选字段（undefined 不进 options 对象）。

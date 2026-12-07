@@ -9,6 +9,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import type { Disposable, Interval, Kline, MarketDataService, Ticker } from '@dshtrading/api'
+import { createPollingTickerSubscription } from '@dshtrading/api/connector-kit'
 import { HiThinkRestClient, TradingServiceError, type HiThinkRestOptions } from './rest.js'
 import { aggregateDailyKlines, aggregateMinutePoints, dailyBarToKline } from './kline.js'
 
@@ -154,12 +155,9 @@ export class HiThinkFuturesMarketDataService extends Service implements MarketDa
   }
 
   subscribeTicker(symbol: string, cb: (ticker: Ticker) => void, options?: { intervalMs?: number }): Disposable {
-    const ms = Math.max(options?.intervalMs ?? 10_000, 3_000)
-    const tick = (): void => {
-      void this.getTicker(symbol).then(cb, () => {})
-    }
-    tick()
-    const timer = setInterval(tick, ms)
-    return { dispose: () => clearInterval(timer) }
+    return createPollingTickerSubscription(() => this.getTicker(symbol), cb, {
+      intervalMs: options?.intervalMs ?? 10_000,
+      minIntervalMs: 3_000,
+    })
   }
 }

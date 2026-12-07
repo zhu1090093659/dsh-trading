@@ -5,7 +5,12 @@
  *（见其 dataplane.ts 头注）。OKX 模拟盘/实盘由 env 配置区分，行情面公共无凭证。
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { MarketDataService, TradeRegistry } from '@dshtrading/api'
+import {
+  resolveMarketDataRegistry,
+  resolveMarketRouter,
+  resolveTradeRegistry,
+  withConfigDefaults,
+} from '@dshtrading/api/connector-kit'
 import {
   OkxMarketDataService,
   OkxRestClient,
@@ -15,8 +20,8 @@ import {
   TRADING_CRYPTO_MARKET_DATA_KEY,
   TRADING_CRYPTO_TRADE_KEY,
   Config,
-  type MarketRouterLike,
-} from './index.ts'
+} from './index.js'
+
 export const inject: string[] = []
 
 // 本行 patch 行只写 `enabled: true` 等少量键：loader 只认**本模块**导出的 Config 补默认值
@@ -24,35 +29,12 @@ export const inject: string[] = []
 // 与主行共用同一份 schema，默认值不出现第二个家（docs/guides/connector-playbook.md §4.2）。
 export { Config }
 
-/** schema 的运行时可调用形态（校验即补默认值）；手工构造 ctx 不传 config 时按 schema 默认值处理。 */
-const withDefaults = (value: unknown): Config => (Config as unknown as (v: unknown) => Config)(value)
-
-/** 注册表服务的最小消费面（鸭式，不定死接口——连接器对 router 包保持零依赖，与 router consult 同纪律）。 */
-interface MarketDataRegistryLike {
-  register(market: string, provider: string, service: MarketDataService): () => void
-}
-
-/** 解析注册表服务；老部署（base/router 未升级）返回 undefined → 调用方回退旧的直接 provide 路径。 */
-function resolveMarketDataRegistry(ctx: Context): MarketDataRegistryLike | undefined {
-  // 非严格 get（宿主 α3 / cordis 4.0.2：strict 默认要求 providing fiber 已激活，
-  // loader 顺序挂载期兄弟条目 fiber 尚 pending → apply 期旁查必须 non-strict）。
-  const candidate = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingMarketDataRegistry', false)
-  return candidate !== undefined ? (candidate as MarketDataRegistryLike) : undefined
-}
-/** 解析交易注册表服务（issue #40）；老部署（未升级）返回 undefined → 跳过交易注册。 */
-function resolveTradeRegistry(ctx: Context): TradeRegistry | undefined {
-  const candidate = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingTradeRegistry', false)
-  return candidate !== undefined ? (candidate as TradeRegistry) : undefined
-}
-
-export function apply(ctx: Context, config: Config = withDefaults(undefined)): void {
+export function apply(ctx: Context, config: Config = withConfigDefaults<Config>(Config, undefined)): void {
   if (!config.enabled) return
   const registry = resolveMarketDataRegistry(ctx)
   if (registry === undefined) {
-    // 老部署回退：互斥激活 + 直接 provide（router 旁查同样 non-strict）。
-    const router = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingMarketRouter', false) as MarketRouterLike | undefined
-    const active = router?.activeProvider('crypto')
-    if (router !== undefined && active !== ROUTER_PROVIDER) return
+    const router = resolveMarketRouter(ctx)
+    if (router !== undefined && router.activeProvider('crypto') !== ROUTER_PROVIDER) return
     new OkxMarketDataService(ctx)
     return
   }

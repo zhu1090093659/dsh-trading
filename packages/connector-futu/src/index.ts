@@ -16,6 +16,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerToolIfAbsent } from '@dshtrading/api'
+import {
+  assertLiveCancelAllowed,
+  buildDryRunOrder,
+  createPollingTickerSubscription,
+  evaluateOrderGate as kitEvaluateOrderGate,
+  routeAllows as kitRouteAllows,
+} from '@dshtrading/api/connector-kit'
 import Schema from '@deepseek-ai/schemastery'
 import type {
   AccountBalance,
@@ -34,7 +41,6 @@ import {
   type FutuPendingOrder,
   type FutuRestOptions,
   FutuRestClient,
-  INTERVAL_VOCABULARY,
   normalizeSymbol,
   TradingServiceError,
 } from './rest.js'
@@ -111,13 +117,10 @@ export class FutuMarketDataService extends Service implements MarketDataService 
   }
 
   subscribeTicker(symbol: string, cb: (ticker: Ticker) => void, options?: { intervalMs?: number }): Disposable {
-    const ms = Math.max(options?.intervalMs ?? 5_000, 500)
-    const tick = (): void => {
-      void this.client.getTicker(symbol).then(cb, () => {})
-    }
-    tick()
-    const timer = setInterval(tick, ms)
-    return { dispose: () => clearInterval(timer) }
+    return createPollingTickerSubscription(() => this.client.getTicker(symbol), cb, {
+      ...options,
+      minIntervalMs: 500,
+    })
   }
 }
 
@@ -232,9 +235,6 @@ export class FutuTradeService extends Service implements TradeService {
   async getCredentials(): Promise<FutuCredentials> {
     return {
       unlockPwd: (process.env[this.config.unlockPwdRef] ?? ''),
-      gatewayUrl: this.config.gatewayUrl,
-      // 交易环境由**同一道实盘闸门**决定：闸门不放行就只在 OpenD 的 SIMULATE 环境里动
-      // （没有默认实盘；镜像配置本身不是授权，判定归 @dshtrading/authority）。
       trdEnv: liveTradingEnabled(this.config.liveTrading) ? 'REAL' : 'SIMULATE',
       accId: this.config.accId,
     }
@@ -274,31 +274,13 @@ export class FutuTradeService extends Service implements TradeService {
   }
 
   async placeOrder(order: OrderRequest): Promise<Order> {
-    // 服务缝闸门（P0 · 铁律 #3 修订版 [S4]）：三态检查下推到服务实现内第一步——
-    // 绕过工具层直调本服务（动态包宿主半等）同样 fail-closed；工具层闸门保留（双保险）。
-    const requestedDryRun = order.dryRun ?? true
-    if (!requestedDryRun && !liveTradingEnabled(this.config.liveTrading)) {
-      throw new TradingServiceError(
-        'TRADING_LIVE_TRADING_DISABLED',
-        `Futu TradeService.placeOrder rejected: the request asks for real execution (dryRun=${String(order.dryRun)}) `
-          + 'but the signed live-trading authority does not grant real execution (see @dshtrading/authority) — keep dryRun=true for a simulated fill.',
-      )
-    }
-    if (requestedDryRun || this.config.dryRun) {
-      // 闸门 ②：本地模拟回执（工具层另有带市价参照的富回执）。
-      return {
-        id: `dry-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        symbol: order.symbol,
-        side: order.side,
-        type: order.type,
-        status: 'filled',
-        ...(order.price !== undefined ? { price: order.price } : {}),
-        quantity: order.quantity,
-        dryRun: true,
-        timestamp: Date.now(),
-      }
-    }
-    // 闸门 ③：live（dryRun=false 且实盘已获授权）→ 真实下单。
+    const gate = kitEvaluateOrderGate({
+      orderDryRun: order.dryRun,
+      configDryRun: this.config.dryRun,
+      isLiveAllowed: liveTradingEnabled(this.config.liveTrading),
+      providerName: 'Futu',
+    })
+    if (gate.mode === 'dry-run') return buildDryRunOrder(order)
     const payload: OrderIntentPayload = {
       symbol: order.symbol,
       side: order.side,
@@ -306,10 +288,8 @@ export class FutuTradeService extends Service implements TradeService {
       quantity: order.quantity,
       ...(order.price !== undefined ? { price: order.price } : {}),
     }
-    // 持久意图台账：**先落盘、后触网**（remark 只作对账，不是 venue 幂等键）。
     const decision = await this.intents.begin({ intentId: order.intentId, payload })
     if (decision.action === 'replay') {
-      // 回执里的 status 是 venue 原样串（连接器自己的映射口径），这里按 api 词汇收窄。
       return { ...orderFromReceipt(decision.receipt), status: decision.receipt.status as Order['status'] }
     }
     const remark = deriveVenueClientKey(decision.intentId, FUTU_REMARK_RULE)
@@ -318,22 +298,19 @@ export class FutuTradeService extends Service implements TradeService {
       side: order.side.toUpperCase() as 'BUY' | 'SELL',
       type: order.type.toUpperCase() as 'MARKET' | 'LIMIT',
       quantity: order.quantity,
-      price: order.price,
+      ...(order.price !== undefined ? { price: order.price } : {}),
       remark,
     })
-    // 桥在缺 orderId 时抛错（不编 id），所以能走到这里的都是真实 venue 句柄。
     await this.intents.confirm({ intentId: decision.intentId, payload, receipt: receiptFromOrder(placed) })
     return placed
   }
 
   async cancelOrder(orderId: string, _symbol?: string): Promise<void> {
-    // 服务缝闸门（P0）：撤单是会改变券商真实状态的实盘动作，与真实下单同门槛。
-    if (!liveTradingEnabled(this.config.liveTrading) || this.config.dryRun) {
-      throw new TradingServiceError(
-        'TRADING_LIVE_TRADING_DISABLED',
-        'Futu TradeService.cancelOrder rejected at the service seam: cancel is a live action and requires a signed live-trading grant (see @dshtrading/authority) with dryRun=false.',
-      )
-    }
+    assertLiveCancelAllowed({
+      configDryRun: this.config.dryRun,
+      isLiveAllowed: liveTradingEnabled(this.config.liveTrading),
+      providerName: 'Futu',
+    })
     return this.client.cancelOrder(await this.getCredentials(), orderId) as unknown as void
   }
 
@@ -440,7 +417,7 @@ export function createPlaceOrderTool(deps: { marketData: Pick<MarketDataService,
         side: args.side === 'SELL' ? 'sell' : 'buy',
         type: args.type === 'LIMIT' ? 'limit' : 'market',
         quantity: args.quantity,
-        price: args.price,
+        ...(args.price !== undefined ? { price: args.price } : {}),
         ...(args.intentId !== undefined ? { intentId: args.intentId } : {}),
         dryRun: false,
       })
@@ -456,14 +433,10 @@ export function createPlaceOrderTool(deps: { marketData: Pick<MarketDataService,
 export const ROUTER_PROVIDER = 'futu'
 
 export function routeAllows(ctx: Context, config: Config, market: string): boolean {
-  if (!config.enabled) return false
-  const router = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingMarketRouter', false) as { activeProvider(m: string): string | undefined } | undefined
-  if (router === undefined) return true
-  return router.activeProvider(market) === ROUTER_PROVIDER
+  return kitRouteAllows(ctx, config, market, ROUTER_PROVIDER)
 }
 
 export function apply(ctx: Context, config: Config): void {
-  if (!config.enabled) return
   if (!routeAllows(ctx, config, 'hk')) return
 
   const client = new FutuRestClient({ gatewayUrl: config.gatewayUrl, market: 'hk' })

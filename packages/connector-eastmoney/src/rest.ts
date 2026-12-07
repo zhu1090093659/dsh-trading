@@ -10,20 +10,15 @@ import type {
   SouthboundHoldingHistory,
   SouthboundHoldingPoint,
   Ticker,
-  TradingErrorCode,
 } from '@dshtrading/api'
+import {
+  TradingServiceError,
+  parseIntervalMs as kitParseIntervalMs,
+  toFiniteNumber,
+} from '@dshtrading/api/connector-kit'
 import { HostCircuitBreaker, hostOf, systemClock, type EastmoneyClock } from './resilience.js'
 
-export class TradingServiceError extends Error {
-  readonly code: TradingErrorCode
-
-  constructor(code: TradingErrorCode, message: string, cause?: unknown) {
-    super(message)
-    this.name = 'TradingServiceError'
-    this.code = code
-    if (cause !== undefined) this.cause = cause
-  }
-}
+export { TradingServiceError }
 
 export const INTERVAL_VOCABULARY = ['1m', '5m', '15m', '30m', '1h', '1d', '1w', '1M'] as const
 
@@ -63,16 +58,7 @@ export function mapIntervalToKlt(interval: Interval): string {
 }
 
 export function parseIntervalMs(interval: Interval): number {
-  switch (interval) {
-    case '1m': return 60 * 1000
-    case '5m': return 5 * 60 * 1000
-    case '15m': return 15 * 60 * 1000
-    case '30m': return 30 * 60 * 1000
-    case '1h': return 60 * 60 * 1000
-    case '1d': return 24 * 60 * 60 * 1000
-    case '1w': return 7 * 24 * 60 * 60 * 1000
-    case '1M': return 30 * 24 * 60 * 60 * 1000
-  }
+  return kitParseIntervalMs(interval, 'Eastmoney')
 }
 
 /**
@@ -135,22 +121,6 @@ export function parseReportDateToUtcMs(value: unknown): number | undefined {
   return Number.isFinite(ms) ? ms : undefined
 }
 
-/** 报表数值列 → 有限数；null/空串/非数值返回 undefined（调用方决定跳过还是兜底）。 */
-function toFiniteNumber(value: unknown): number | undefined {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
-  if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number(value)
-    return Number.isFinite(parsed) ? parsed : undefined
-  }
-  return undefined
-}
-
-/**
- * 报价行的价格除数 = 10^f1（f1 = 上游给该标的声明的小数位数）。按行取值才同时对
- * 股票与 ETF 成立：2026-10-14 逐只与腾讯 qt.gtimg.cn 交叉验证——游戏ETF华夏 f1=3 →
- * f2=1058 即 1.058 元（腾讯 1.058）、东瑞股份 f1=2 → f2=1413 即 14.13 元（腾讯 14.13）、
- * 腾讯控股 f1=3 → f2=426200 即 426.2 港元。f1 缺失或超出 0..6 时回落到市场级常数。
- */
 function quotePriceScale(decimalDigits: unknown, market: EastmoneyMarket): number {
   const digits = toFiniteNumber(decimalDigits)
   if (digits === undefined || !Number.isInteger(digits) || digits < 0 || digits > 6) {
@@ -230,17 +200,25 @@ export function toEastmoneySecid(symbol: string, market: EastmoneyMarket = 'cn')
 
   if (clean.includes('.')) {
     const parts = clean.split('.')
+    if (parts.length !== 2) {
+      throw new TradingServiceError('TRADING_UNSUPPORTED_SYMBOL', `Eastmoney cn: not an A-share symbol ${JSON.stringify(symbol)}`)
+    }
     code = parts[0] as string
     exchange = parts[1] as string
+    if (!/^\d{6}$/.test(code) || (exchange !== 'SH' && exchange !== 'SZ' && exchange !== 'BJ')) {
+      throw new TradingServiceError('TRADING_UNSUPPORTED_SYMBOL', `Eastmoney cn: not an A-share symbol ${JSON.stringify(symbol)}`)
+    }
   } else if (/^\d{6}$/.test(clean)) {
     code = clean
-    if (KNOWN_SH_INDICES.has(code) || code.startsWith('6') || code.startsWith('5') || code.startsWith('9')) {
+    if (code.startsWith('8') || code.startsWith('4') || code.startsWith('92')) {
+      exchange = 'BJ'
+    } else if (KNOWN_SH_INDICES.has(code) || code.startsWith('6') || code.startsWith('5') || code.startsWith('9')) {
       exchange = 'SH'
     } else if (code.startsWith('0') || code.startsWith('3') || code.startsWith('1')) {
       exchange = 'SZ'
-    } else if (code.startsWith('8') || code.startsWith('4') || code.startsWith('92')) {
-      exchange = 'BJ'
     }
+  } else {
+    throw new TradingServiceError('TRADING_UNSUPPORTED_SYMBOL', `Eastmoney cn: not an A-share symbol ${JSON.stringify(symbol)}`)
   }
 
   if (!exchange) {
@@ -792,12 +770,12 @@ export class EastmoneyRestClient {
     for (const line of res.data.klines) {
       const parts = line.split(',')
       if (parts.length < 6) continue
-      const timeStr = parts[0]
-      const open = parseFloat(parts[1])
-      const close = parseFloat(parts[2])
-      const high = parseFloat(parts[3])
-      const low = parseFloat(parts[4])
-      const volume = parseFloat(parts[5])
+      const timeStr = parts[0] ?? ''
+      const open = parseFloat(parts[1] ?? '')
+      const close = parseFloat(parts[2] ?? '')
+      const high = parseFloat(parts[3] ?? '')
+      const low = parseFloat(parts[4] ?? '')
+      const volume = parseFloat(parts[5] ?? '')
 
       // UTC+8 固定偏移锚定（审查 M1）：与同市场 1m（trends2）同口径，机器时区无关。
       let openTime: number

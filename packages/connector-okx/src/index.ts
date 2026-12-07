@@ -46,6 +46,16 @@ import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
 import { instrumentFormOf, registerToolIfAbsent } from '@dshtrading/api'
+import {
+  CREDENTIAL_REF_PATTERN,
+  assertLiveCancelAllowed,
+  buildDryRunOrder,
+  createPollingTickerSubscription,
+  resolveMarketRouter,
+  toFiniteNumber,
+  type CredentialResolverLike,
+  type MarketRouterLike,
+} from '@dshtrading/api/connector-kit'
 import type {
   AccountBalance,
   DerivativesData,
@@ -140,16 +150,7 @@ export const inject = ['tools']
 export const TRADING_CRYPTO_MARKET_DATA_KEY = 'tradingCryptoMarketData'
 export const TRADING_CRYPTO_TRADE_KEY = 'tradingCryptoTrade'
 
-/**
- * DSH credentials seam 的结构化最小契约（resolve 每次 {value}|undefined）。
- * 本仓不引 @deepseek-ai/dsh-credentials 依赖；形状以其 CredentialProvider 为准。
- */
-export interface CredentialResolverLike {
-  resolve(ref: string): Promise<{ value: string } | undefined>
-}
-
-/** credentialRef 语义（DSH credentials 包校验 ^[A-Za-z_][A-Za-z0-9_]*$，镜像镜像）。 */
-const CREDENTIAL_REF_PATTERN = /^[A-Za-z_][A-Za-z0-9_]*$/
+export type { CredentialResolverLike, MarketRouterLike }
 
 /** 凭证解析所需的最小 ctx 面（单测可直接给 { get } 假 ctx）。 */
 export interface CredentialsContext {
@@ -377,14 +378,10 @@ export class OkxMarketDataService extends Service implements MarketDataService {
   }
 
   subscribeTicker(instId: string, cb: (ticker: Ticker) => void, options?: SubscribeTickerOptions): Disposable {
-    const ms = Math.max(options?.intervalMs ?? SUBSCRIBE_DEFAULT_MS, SUBSCRIBE_MIN_MS)
-    const tick = (): void => {
-      // 轮询失败静默跳过（下一 tick 重试）；不产生未处理 rejection。
-      void this.client.getTicker(instId).then(cb, () => {})
-    }
-    tick()
-    const timer = setInterval(tick, ms)
-    return { dispose: () => clearInterval(timer) }
+    return createPollingTickerSubscription(() => this.client.getTicker(instId), cb, {
+      intervalMs: options?.intervalMs ?? SUBSCRIBE_DEFAULT_MS,
+      minIntervalMs: SUBSCRIBE_MIN_MS,
+    })
   }
 }
 
@@ -567,17 +564,13 @@ export class OkxTradeService extends Service implements TradeService {
     if (verdict.action === 'simulate') {
       // 闸门 ②：契约缺省面——本地模拟回执（工具层另有带市价参照的富回执）。
       const instId = normalizeOkxSymbol(req.symbol)
-      return {
-        id: `dry-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      return buildDryRunOrder({
         symbol: toCanonicalOkxSymbol(instId),
         side: req.side,
         type: req.type,
-        status: 'filled',
-        ...(req.price !== undefined ? { price: req.price } : {}),
         quantity: req.quantity,
-        dryRun: true,
-        timestamp: Date.now(),
-      }
+        ...(req.price !== undefined ? { price: req.price } : {}),
+      })
     }
     // 闸门 ③：live（dryRun=false 且实盘已获授权）→ 真实签名下单。
     //
@@ -732,13 +725,11 @@ export class OkxTradeService extends Service implements TradeService {
     // 服务缝闸门（P0）：撤单是会改变交易所真实状态的实盘动作，与真实下单同门槛
     // （授权平面已授予且未强制模拟）。未获实盘授权时 fail-closed，
     // 防「经撤单接口绕过下单闸门影响真实/模拟盘订单」。
-    if (!liveTradingEnabled(this.config.liveTrading) || this.config.dryRun) {
-      throw new TradingServiceError(
-        'TRADING_LIVE_TRADING_DISABLED',
-        'OKX cancelOrder rejected at the service seam: cancel is a live action and requires a signed live-trading grant (see @dshtrading/authority) with dryRun=false '
-          + '(leave the live-trading authority ungranted if the order was not placed through this service).',
-      )
-    }
+    assertLiveCancelAllowed({
+      configDryRun: this.config.dryRun,
+      isLiveAllowed: liveTradingEnabled(this.config.liveTrading),
+      providerName: 'OKX',
+    })
     if (symbol === undefined || symbol === '') {
       throw new TradingServiceError(
         'TRADING_EXCHANGE_ERROR',
@@ -959,8 +950,8 @@ export class OkxTradeService extends Service implements TradeService {
 
 function pickNumber(...values: unknown[]): number | undefined {
   for (const value of values) {
-    const n = typeof value === 'string' && value !== '' ? Number(value) : typeof value === 'number' ? value : Number.NaN
-    if (Number.isFinite(n)) return n
+    const n = toFiniteNumber(value)
+    if (n !== undefined) return n
   }
   return undefined
 }
@@ -1400,11 +1391,6 @@ function logger(ctx: Context): LogLike {
 /** 本连接器的路由 provider slug（docs/exchange-routing.md §2.2）。 */
 export const ROUTER_PROVIDER = 'okx'
 
-/** 市场路由服务的最小消费面（api 包 MarketRouterService 同构；不定死接口）。 */
-export interface MarketRouterLike {
-  activeProvider(market: string): string | undefined
-}
-
 export function apply(ctx: Context, config: Config): void {
   const log = logger(ctx)
 
@@ -1417,7 +1403,7 @@ export function apply(ctx: Context, config: Config): void {
   }
 
   // 市场路由裁决（2026-08-29 设置驱动重构）：router 存在且选了别人 → 静默退出。
-  const router = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingMarketRouter', false) as MarketRouterLike | undefined
+  const router = resolveMarketRouter(ctx)
   const active = router?.activeProvider('crypto')
   if (router !== undefined && active !== ROUTER_PROVIDER) {
     log.info(

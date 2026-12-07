@@ -8,6 +8,13 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerToolIfAbsent } from '@dshtrading/api'
+import {
+  assertLiveCancelAllowed,
+  buildDryRunOrder,
+  createPollingTickerSubscription,
+  evaluateOrderGate,
+  routeAllows as kitRouteAllows,
+} from '@dshtrading/api/connector-kit'
 import Schema from '@deepseek-ai/schemastery'
 import type {
   Disposable,
@@ -85,13 +92,7 @@ export class CcxtMarketDataService extends Service implements MarketDataService 
   }
 
   subscribeTicker(symbol: string, cb: (ticker: Ticker) => void, options?: { intervalMs?: number }): Disposable {
-    const ms = Math.max(options?.intervalMs ?? 5_000, 1_000)
-    const tick = (): void => {
-      void this.getTicker(symbol).then(cb, () => {})
-    }
-    tick()
-    const timer = setInterval(tick, ms)
-    return { dispose: () => clearInterval(timer) }
+    return createPollingTickerSubscription(() => this.getTicker(symbol), cb, options)
   }
 }
 
@@ -111,43 +112,22 @@ export class CcxtTradeService extends Service implements TradeService {
   }
 
   async placeOrder(order: OrderRequest): Promise<Order> {
-    // 服务缝闸门（P0 · 铁律 #3 修订版 [S4]）：三态检查下推到服务实现内第一步——
-    // 绕过工具层直调本服务（动态包宿主半等）同样 fail-closed；工具层闸门保留（双保险）。
-    const requestedDryRun = order.dryRun ?? true
-    if (!requestedDryRun && !liveTradingEnabled(this.config.liveTrading)) {
-      throw new TradingServiceError(
-        'TRADING_LIVE_TRADING_DISABLED',
-        `CCXT TradeService.placeOrder rejected: the request asks for real execution (dryRun=${String(order.dryRun)}) `
-          + 'but the signed live-trading authority does not grant real execution (see @dshtrading/authority) — keep dryRun=true for a simulated fill.',
-      )
-    }
-    if (requestedDryRun || this.config.dryRun) {
-      // 闸门 ②：本地模拟回执（工具层另有带市价参照的富回执）。
-      return {
-        id: `dry-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        symbol: order.symbol,
-        side: order.side,
-        type: order.type,
-        status: 'filled',
-        ...(order.price !== undefined ? { price: order.price } : {}),
-        quantity: order.quantity,
-        dryRun: true,
-        timestamp: Date.now(),
-      }
-    }
-    // 闸门 ③：live（dryRun=false 且实盘已获授权）→ 真实下单。
+    const gate = evaluateOrderGate({
+      orderDryRun: order.dryRun,
+      configDryRun: this.config.dryRun,
+      isLiveAllowed: liveTradingEnabled(this.config.liveTrading),
+      providerName: 'CCXT',
+    })
+    if (gate.mode === 'dry-run') return buildDryRunOrder(order)
     return this.client.placeOrder(undefined, order)
   }
 
   async cancelOrder(orderId: string, _symbol?: string): Promise<void> {
-    // 服务缝闸门（P0）：撤单是会改变交易所/券商真实状态的实盘动作，与真实下单同门槛
-    // （授权平面已授予且未强制模拟），防「经撤单接口绕过下单闸门」。
-    if (!liveTradingEnabled(this.config.liveTrading) || this.config.dryRun) {
-      throw new TradingServiceError(
-        'TRADING_LIVE_TRADING_DISABLED',
-        'CCXT TradeService.cancelOrder rejected at the service seam: cancel is a live action and requires a signed live-trading grant (see @dshtrading/authority) with dryRun=false.',
-      )
-    }
+    assertLiveCancelAllowed({
+      configDryRun: this.config.dryRun,
+      isLiveAllowed: liveTradingEnabled(this.config.liveTrading),
+      providerName: 'CCXT',
+    })
     return this.client.cancelOrder(undefined, orderId) as unknown as void
   }
 
@@ -177,18 +157,14 @@ export class CcxtTradeService extends Service implements TradeService {
 export const ROUTER_PROVIDER = 'ccxt'
 
 export function routeAllows(ctx: Context, config: Config, market: string): boolean {
-  if (!config.enabled) return false
-  const router = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingMarketRouter', false) as { activeProvider(m: string): string | undefined } | undefined
-  if (router === undefined) return true
-  return router.activeProvider(market) === ROUTER_PROVIDER
+  return kitRouteAllows(ctx, config, market, ROUTER_PROVIDER)
 }
 
 export function apply(ctx: Context, config: Config): void {
-  if (!config.enabled) return
   if (!routeAllows(ctx, config, 'crypto')) return
 
   const marketData = new CcxtMarketDataService(ctx, { exchange: config.defaultExchange })
-  const trade = new CcxtTradeService(ctx, { exchange: config.defaultExchange , config })
+  new CcxtTradeService(ctx, { exchange: config.defaultExchange, config })
 
   ctx.inject(['tools'], (ctx) => {
     const tools = ctx.tools as unknown as { register(d: unknown): void; get(n: string): unknown }

@@ -26,6 +26,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import Schema from '@deepseek-ai/schemastery'
+import {
+  createPollingTickerSubscription,
+  resolveMarketRouter,
+} from '@dshtrading/api/connector-kit'
 import type { ActiveBuySnapshot, Disposable, Interval, Kline, KlineCapability, MarketDataService, Orderbook, StockFundamentals, Ticker } from '@dshtrading/api'
 import {
   INTERVAL_VOCABULARY,
@@ -153,14 +157,11 @@ export class TencentMarketDataService extends Service implements MarketDataServi
   }
 
   subscribeTicker(symbol: string, cb: (ticker: Ticker) => void, options?: SubscribeTickerOptions): Disposable {
-    const ms = Math.max(options?.intervalMs ?? SUBSCRIBE_DEFAULT_MS, SUBSCRIBE_MIN_MS)
-    const tick = (): void => {
-      // 轮询失败静默跳过（下一 tick 重试）；不产生未处理 rejection。
-      void this.client.getTicker(symbol).then(cb, () => {})
-    }
-    tick()
-    const timer = setInterval(tick, ms)
-    return { dispose: () => clearInterval(timer) }
+    return createPollingTickerSubscription(() => this.client.getTicker(symbol), cb, {
+      ...options,
+      minIntervalMs: SUBSCRIBE_MIN_MS,
+      intervalMs: options?.intervalMs ?? SUBSCRIBE_DEFAULT_MS,
+    })
   }
 }
 
@@ -379,8 +380,7 @@ export const ROUTER_PROVIDER = 'tencent'
  * 与 eastmoney/xysz/qmt/tushare/akshare 的 `routeAllows` 同款语义。
  */
 export function routeAllows(ctx: Context, market: MarketOption): boolean {
-  const router = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown })
-    .get?.('tradingMarketRouter', false) as { activeProvider(m: string): string | undefined } | undefined
+  const router = resolveMarketRouter(ctx)
   if (router === undefined) return true
   return router.activeProvider(market) === ROUTER_PROVIDER
 }

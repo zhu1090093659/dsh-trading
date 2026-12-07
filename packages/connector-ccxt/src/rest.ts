@@ -3,6 +3,7 @@
  * CCXT 跨所加密通用 REST 客户端。
  */
 
+import { STATUS_CODES } from 'node:http'
 import {
   instrumentFormOf,
   type Interval,
@@ -11,19 +12,15 @@ import {
   type OrderRequest,
   type Position,
   type Ticker,
-  type TradingErrorCode,
 } from '@dshtrading/api'
+import {
+  TradingServiceError,
+  fetchJsonWithTimeout,
+  parseIntervalMs,
+  toFiniteNumber,
+} from '@dshtrading/api/connector-kit'
 
-export class TradingServiceError extends Error {
-  readonly code: TradingErrorCode
-
-  constructor(code: TradingErrorCode, message: string, cause?: unknown) {
-    super(message)
-    this.name = 'TradingServiceError'
-    this.code = code
-    if (cause !== undefined) this.cause = cause
-  }
-}
+export { TradingServiceError }
 
 export const INTERVAL_VOCABULARY = ['1m', '5m', '15m', '30m', '1h', '4h', '1d', '1w', '1M'] as const
 
@@ -189,18 +186,7 @@ export function requestSymbol(exchange: TransformExchange, sym: string): string 
   }
 }
 
-/**
- * 上游字段读成数值：缺失、空串或非有限数一律 undefined（判空统一走 symbolNotFoundError）。
- * 各所报价字段有的是字符串（gateio/kucoin/coinbase/bithumb 系）有的是数字（bitfinex/htx 系）。
- */
-function toNumber(value: unknown): number | undefined {
-  if (typeof value === 'number') return Number.isFinite(value) ? value : undefined
-  if (typeof value === 'string' && value.trim() !== '') {
-    const parsed = Number(value)
-    return Number.isFinite(parsed) ? parsed : undefined
-  }
-  return undefined
-}
+const toNumber = toFiniteNumber
 
 /**
  * 400 + JSON 正文里 `label` 以 `INVALID_` 开头 = 上游明确说「这个符号/币种不存在」，
@@ -248,25 +234,6 @@ const KLINE_INTERVAL_PARAMS: Readonly<Record<KlineExchange, Readonly<Partial<Rec
   coinbase: { '1m': '60', '5m': '300', '15m': '900', '1h': '3600', '1d': '86400' },
   bitfinex: { '1m': '1m', '5m': '5m', '15m': '15m', '30m': '30m', '1h': '1h', '4h': '4h', '1d': '1D', '1w': '1W', '1M': '1M' },
   htx: { '1m': '1min', '5m': '5min', '15m': '15min', '30m': '30min', '1h': '60min', '4h': '4hour', '1d': '1day', '1w': '1week', '1M': '1mon' },
-}
-
-/** 周期毫秒时长（closeTime 补算用；1M 以 30 天近似，与 connector-okx 同口径）。 */
-const INTERVAL_MS: Readonly<Record<Interval, number>> = {
-  '1m': 60_000,
-  '3m': 180_000,
-  '5m': 300_000,
-  '15m': 900_000,
-  '30m': 1_800_000,
-  '1h': 3_600_000,
-  '2h': 7_200_000,
-  '4h': 14_400_000,
-  '6h': 21_600_000,
-  '8h': 28_800_000,
-  '12h': 43_200_000,
-  '1d': 86_400_000,
-  '3d': 259_200_000,
-  '1w': 604_800_000,
-  '1M': 2_592_000_000,
 }
 
 /** 某所支持的周期（映射表键集；供离线用例与探针断言，不在运行时按上游探测）。 */
@@ -343,54 +310,38 @@ const KLINE_LIMIT_PARAMS: Readonly<Record<KlineExchange, { query: string; max: n
 }
 
 export interface CcxtRestOptions {
-  exchange?: string
-  apiKey?: string
-  secret?: string
-  fetchImpl?: typeof fetch
+  exchange?: string | undefined
+  apiKey?: string | undefined
+  secret?: string | undefined
+  fetchImpl?: typeof fetch | undefined
 }
 
 export class CcxtRestClient {
   readonly exchange: string
-  private readonly apiKey?: string
-  private readonly secret?: string
   private readonly fetchImpl: typeof fetch
 
   constructor(options: CcxtRestOptions = {}) {
     this.exchange = options.exchange ?? 'binance'
-    this.apiKey = options.apiKey
-    this.secret = options.secret
     this.fetchImpl = options.fetchImpl ?? globalThis.fetch
   }
 
-  private async requestJson<T>(url: string): Promise<T> {
-    try {
-      const res = await this.fetchImpl(url, {
-        headers: { 'Accept': 'application/json' },
-      })
-      if (!res.ok) {
-        // 非 2xx 的正文**必须容忍非 JSON**（实测 bybit 的 403 正文是 CloudFront 的地域拦截
-        // 片段，不是合法 JSON）：先 text() 再压成单行片段，判定与取证共用同一份原文。
-        const body = await res.text().catch(() => '')
+  private requestJson<T>(url: string): Promise<T> {
+    return fetchJsonWithTimeout<T>(url, {
+      provider: 'CCXT',
+      fetchImpl: this.fetchImpl,
+      mapStatusError: (status, body) => {
         const snippet = bodySnippet(body)
-        // 404 与「400 + label=INVALID_*」都是「上游没有这个标的/资源」，不是上游故障：
-        // 映射到 SYMBOL_NOT_FOUND，免得消费方把一个不存在的符号当基础设施抖动去重试。
-        if (res.status === 404) {
-          throw new TradingServiceError('TRADING_SYMBOL_NOT_FOUND', `CCXT HTTP 404 ${res.statusText}: ${snippet} (${url})`)
+        const statusText = STATUS_CODES[status] ?? ''
+        const prefix = statusText ? `CCXT HTTP ${status} ${statusText}` : `CCXT HTTP ${status}`
+        if (status === 404) {
+          return new TradingServiceError('TRADING_SYMBOL_NOT_FOUND', `${prefix}: ${snippet} (${url})`)
         }
-        if (res.status === 400 && invalidSymbolLabel(body)) {
-          throw new TradingServiceError('TRADING_SYMBOL_NOT_FOUND', `CCXT HTTP 400 ${res.statusText}: ${snippet}`)
+        if (status === 400 && invalidSymbolLabel(body)) {
+          return new TradingServiceError('TRADING_SYMBOL_NOT_FOUND', `${prefix}: ${snippet}`)
         }
-        throw new TradingServiceError('TRADING_UPSTREAM_ERROR', `CCXT HTTP ${res.status} ${res.statusText}: ${snippet}`)
-      }
-      return await res.json() as T
-    } catch (err) {
-      if (err instanceof TradingServiceError) throw err
-      throw new TradingServiceError(
-        'TRADING_NETWORK',
-        `CCXT network error: ${err instanceof Error ? err.message : String(err)}`,
-        err,
-      )
-    }
+        return new TradingServiceError('TRADING_UPSTREAM_ERROR', `${prefix}: ${snippet}`)
+      },
+    })
   }
 
   async getTicker(symbol: string, exchange: string = this.exchange): Promise<Ticker> {
@@ -541,7 +492,7 @@ export class CcxtRestClient {
     if (!(KLINE_EXCHANGES as readonly string[]).includes(exchange)) throw notImplementedError('klines', exchange)
     const venue = exchange as KlineExchange
     const period = klineIntervalParam(venue, interval)
-    const stepMs = INTERVAL_MS[interval]
+    const stepMs = parseIntervalMs(interval, `CCXT/${venue}`)
     const cap = KLINE_LIMIT_PARAMS[venue]
     const cappedLimit = cap === undefined ? undefined : Math.min(Math.max(limit, 1), cap.max)
     // 已有 query 串的端点接 `&`；bitfinex 的 base URL 没有 query 串，必须用 `?`（`&limit=` 会被当成路径）。

@@ -14,6 +14,14 @@ import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { registerToolIfAbsent } from '@dshtrading/api'
+import {
+  assertLiveCancelAllowed,
+  buildDryRunOrder,
+  createPollingTickerSubscription,
+  evaluateOrderGate,
+  executePlaceOrderTool,
+  routeAllows as kitRouteAllows,
+} from '@dshtrading/api/connector-kit'
 import Schema from '@deepseek-ai/schemastery'
 import type {
   AccountBalance,
@@ -32,7 +40,7 @@ import {
   INTERVAL_VOCABULARY,
   QmtRestClient,
   type QmtRestOptions,
-  TradingServiceError,
+  toQmtCode,
 } from './rest.js'
 
 export * from './rest.js'
@@ -81,13 +89,7 @@ export class QmtMarketDataService extends Service implements MarketDataService {
   }
 
   subscribeTicker(symbol: string, cb: (ticker: Ticker) => void, options?: { intervalMs?: number }): Disposable {
-    const ms = Math.max(options?.intervalMs ?? 5_000, 1_000)
-    const tick = (): void => {
-      void this.getTicker(symbol).then(cb, () => {})
-    }
-    tick()
-    const timer = setInterval(tick, ms)
-    return { dispose: () => clearInterval(timer) }
+    return createPollingTickerSubscription(() => this.getTicker(symbol), cb, options)
   }
 }
 
@@ -125,31 +127,13 @@ export class QmtTradeService extends Service implements TradeService {
   }
 
   async placeOrder(order: OrderRequest): Promise<Order> {
-    // 服务缝闸门（P0 · 铁律 #3 修订版 [S4]）：三态检查下推到服务实现内第一步——
-    // 绕过工具层直调本服务（动态包宿主半等）同样 fail-closed；工具层闸门保留（双保险）。
-    const requestedDryRun = order.dryRun ?? true
-    if (!requestedDryRun && !liveTradingEnabled(this.config.liveTrading)) {
-      throw new TradingServiceError(
-        'TRADING_LIVE_TRADING_DISABLED',
-        `QMT TradeService.placeOrder rejected: the request asks for real execution (dryRun=${String(order.dryRun)}) `
-          + 'but the signed live-trading authority does not grant real execution (see @dshtrading/authority) — keep dryRun=true for a simulated fill.',
-      )
-    }
-    if (requestedDryRun || this.config.dryRun) {
-      // 闸门 ②：本地模拟回执（工具层另有带市价参照的富回执）。
-      return {
-        id: `dry-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        symbol: order.symbol,
-        side: order.side,
-        type: order.type,
-        status: 'filled',
-        ...(order.price !== undefined ? { price: order.price } : {}),
-        quantity: order.quantity,
-        dryRun: true,
-        timestamp: Date.now(),
-      }
-    }
-    // 闸门 ③：live（dryRun=false 且实盘已获授权）→ 真实下单。
+    const gate = evaluateOrderGate({
+      orderDryRun: order.dryRun,
+      configDryRun: this.config.dryRun,
+      isLiveAllowed: liveTradingEnabled(this.config.liveTrading),
+      providerName: 'QMT',
+    })
+    if (gate.mode === 'dry-run') return buildDryRunOrder(order)
     const payload: OrderIntentPayload = {
       symbol: order.symbol,
       side: order.side,
@@ -157,27 +141,21 @@ export class QmtTradeService extends Service implements TradeService {
       quantity: order.quantity,
       ...(order.price !== undefined ? { price: order.price } : {}),
     }
-    // 持久意图台账：**先落盘、后触网**（本连接器不发 venue client key，见类头注）。
     const decision = await this.intents.begin({ intentId: order.intentId, payload })
     if (decision.action === 'replay') {
-      // 回执里的 status 是 venue 原样串（连接器自己的映射口径），这里按 api 词汇收窄。
       return { ...orderFromReceipt(decision.receipt), status: decision.receipt.status as Order['status'] }
     }
     const placed = await this.client.placeOrder(undefined, order)
-    // rest 层在缺 order_id 时抛错（不编 id），所以能走到这里的都是真实 venue 句柄。
     await this.intents.confirm({ intentId: decision.intentId, payload, receipt: receiptFromOrder(placed) })
     return placed
   }
 
   async cancelOrder(orderId: string, _symbol?: string): Promise<void> {
-    // 服务缝闸门（P0）：撤单是会改变交易所/券商真实状态的实盘动作，与真实下单同门槛
-    // （授权平面已授予且未强制模拟），防「经撤单接口绕过下单闸门」。
-    if (!liveTradingEnabled(this.config.liveTrading) || this.config.dryRun) {
-      throw new TradingServiceError(
-        'TRADING_LIVE_TRADING_DISABLED',
-        'QMT TradeService.cancelOrder rejected at the service seam: cancel is a live action and requires a signed live-trading grant (see @dshtrading/authority) with dryRun=false.',
-      )
-    }
+    assertLiveCancelAllowed({
+      configDryRun: this.config.dryRun,
+      isLiveAllowed: liveTradingEnabled(this.config.liveTrading),
+      providerName: 'QMT',
+    })
     return this.client.cancelOrder(undefined, orderId) as unknown as void
   }
 
@@ -219,14 +197,10 @@ export class QmtTradeService extends Service implements TradeService {
 export const ROUTER_PROVIDER = 'qmt'
 
 export function routeAllows(ctx: Context, config: Config, market: string): boolean {
-  if (!config.enabled) return false
-  const router = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingMarketRouter', false) as { activeProvider(m: string): string | undefined } | undefined
-  if (router === undefined) return true
-  return router.activeProvider(market) === ROUTER_PROVIDER
+  return kitRouteAllows(ctx, config, market, ROUTER_PROVIDER)
 }
 
 export function apply(ctx: Context, config: Config): void {
-  if (!config.enabled) return
   if (!routeAllows(ctx, config, 'cn')) return
 
   const marketData = new QmtMarketDataService(ctx, { gatewayUrl: config.gatewayUrl, accountId: config.accountId })
@@ -281,45 +255,15 @@ export function apply(ctx: Context, config: Config): void {
       },
       output: { schema: { type: 'string' }, render: (_a, v) => [{ type: 'text', text: v }] },
       async execute(args) {
-        if (args.dryRun !== false) {
-          let refPrice = args.price
-          if (!refPrice || refPrice <= 0) {
-            try {
-              const t = await marketData.getTicker(args.symbol)
-              refPrice = t.price
-            } catch {
-              refPrice = 0
-            }
-          }
-          return JSON.stringify({
-            id: `sim-qmt-${Date.now()}`,
-            symbol: toQmtCode(args.symbol),
-            side: args.side,
-            type: args.type,
-            status: 'filled',
-            quantity: args.quantity,
-            price: refPrice ?? 0,
-            dryRun: true,
-            timestamp: Date.now(),
-          })
-        }
-        if (!liveTradingEnabled(config.liveTrading)) {
-          return JSON.stringify({
-            status: 'rejected',
-            code: 'TRADING_LIVE_TRADING_DISABLED',
-            message: 'Live trading is disabled on QMT plugin.',
-          })
-        }
-        const order = await trade.placeOrder({
-          symbol: args.symbol,
-          side: args.side as 'buy' | 'sell',
-          type: args.type as 'market' | 'limit',
-          quantity: args.quantity,
-          price: args.price,
-          ...(typeof args.intentId === 'string' ? { intentId: args.intentId } : {}),
-          dryRun: false,
+        return executePlaceOrderTool({
+          args,
+          providerSlug: 'qmt',
+          providerName: 'QMT',
+          isLiveAllowed: liveTradingEnabled(config.liveTrading),
+          normalizeSymbol: toQmtCode,
+          getRefPrice: async (sym) => (await marketData.getTicker(sym)).price,
+          submitLive: (req) => trade.placeOrder(req),
         })
-        return JSON.stringify(order)
       },
     }))
 

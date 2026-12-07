@@ -20,6 +20,11 @@ import Schema from '@deepseek-ai/schemastery'
 import { createGetIndicatorsTool } from '@dshtrading/indicators/tool'
 import type { DerivativesData, DerivativesHistory, Disposable, InstrumentRef, Interval, Kline, MarketDataService, Orderbook, Ticker, TradeTick } from '@dshtrading/api'
 import { instrumentFormOf, registerToolIfAbsent } from '@dshtrading/api'
+import {
+  createPollingTickerSubscription,
+  resolveMarketRouter,
+  routeAllows as kitRouteAllows,
+} from '@dshtrading/api/connector-kit'
 import { BinanceRestClient, INTERVAL_VOCABULARY, TradingServiceError, normalizeBinanceFuturesSymbol } from './rest.js'
 import type { BinanceRestOptions } from './rest.js'
 
@@ -109,14 +114,11 @@ export class BinanceMarketDataService extends Service implements MarketDataServi
   }
 
   subscribeTicker(symbol: string, cb: (ticker: Ticker) => void, options?: SubscribeTickerOptions): Disposable {
-    const ms = Math.max(options?.intervalMs ?? SUBSCRIBE_DEFAULT_MS, SUBSCRIBE_MIN_MS)
-    const tick = (): void => {
-      // 轮询失败静默跳过（下一 tick 重试）；不产生未处理 rejection。
-      void this.client.getTicker(symbol).then(cb, () => {})
-    }
-    tick()
-    const timer = setInterval(tick, ms)
-    return { dispose: () => clearInterval(timer) }
+    return createPollingTickerSubscription(() => this.client.getTicker(symbol), cb, {
+      ...options,
+      minIntervalMs: SUBSCRIBE_MIN_MS,
+      intervalMs: options?.intervalMs ?? SUBSCRIBE_DEFAULT_MS,
+    })
   }
 
   /**
@@ -341,8 +343,8 @@ export async function buildDryRunReceipt(
     reference = {
       source: 'binance-public-ticker',
       price: ticker.price,
-      bid: ticker.bid,
-      ask: ticker.ask,
+      ...(ticker.bid !== undefined ? { bid: ticker.bid } : {}),
+      ...(ticker.ask !== undefined ? { ask: ticker.ask } : {}),
       timestamp: ticker.timestamp,
     }
   } catch (error) {
@@ -473,16 +475,12 @@ export interface MarketRouterLike {
  * 返回 true = 应继续 apply。
  */
 export function routeAllows(ctx: Context, config: Config, market: string): boolean {
-  if (!config.enabled) return false
-  const router = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingMarketRouter', false) as MarketRouterLike | undefined
-  if (router === undefined) return true // 无 router：enabled 语义（向后兼容）
-  return router.activeProvider(market) === ROUTER_PROVIDER
+  return kitRouteAllows(ctx, config, market, ROUTER_PROVIDER)
 }
 
 export function apply(ctx: Context, config: Config): void {
   const log = logger(ctx)
 
-  // 互斥激活：false（配合 okx 行启用）时静默退出，不注册任何东西。
   if (!config.enabled) {
     log.info(
       '[dsh-trading-crypto-connector-binance] not activated (enabled=false) — tradingCryptoMarketData and crypto_* tools stay unregistered; market data comes from the other active connector',
@@ -490,8 +488,7 @@ export function apply(ctx: Context, config: Config): void {
     return
   }
 
-  // 市场路由裁决（2026-08-29）：设置选了别的 provider → 静默退出（不是配置错，是路由）。
-  const router = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingMarketRouter', false) as MarketRouterLike | undefined
+  const router = resolveMarketRouter(ctx)
   const active = router?.activeProvider('crypto')
   if (router !== undefined && active !== ROUTER_PROVIDER) {
     log.info(

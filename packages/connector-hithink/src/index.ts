@@ -16,6 +16,7 @@ import type {
   StockFundamentals,
   Ticker,
 } from '@dshtrading/api'
+import { createApiKeyProvider, createPollingTickerSubscription } from '@dshtrading/api/connector-kit'
 import {
   HiThinkRestClient,
   type HiThinkRestOptions,
@@ -97,26 +98,14 @@ export class HiThinkMarketDataService extends Service implements MarketDataServi
   }
 
   subscribeTicker(symbol: string, cb: (ticker: Ticker) => void, options?: { intervalMs?: number }): Disposable {
-    const ms = Math.max(options?.intervalMs ?? 5_000, 1_000)
-    const tick = (): void => {
-      void this.getTicker(symbol).then(cb, () => {})
-    }
-    tick()
-    const timer = setInterval(tick, ms)
-    return { dispose: () => clearInterval(timer) }
+    return createPollingTickerSubscription(() => this.getTicker(symbol), cb, {
+      intervalMs: options?.intervalMs ?? 5_000,
+      minIntervalMs: 1_000,
+    })
   }
 }
 
 export function apply(ctx: Context, config: Config): void {
   if (!config.enabled) return
-  // 凭证对齐 tushare/fmp 等商业连接器（2026-09-12 实证修复）：设置中心
-  // dshtrading.credentials.hithink.apiKey（router getCredential）优先，环境变量兜底。
-  // 解析惰性到每次请求：settings 用户层加载与修改晚于插件 apply（热切换即时生效）。
-  const apiKeyProvider = (): string | undefined => {
-    const router = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingMarketRouter', false) as
-      | { getCredential?(provider: string): Record<string, string> | undefined }
-      | undefined
-    return router?.getCredential?.('hithink')?.apiKey || process.env[config.apiKeyRef]
-  }
-  new HiThinkMarketDataService(ctx, { apiKeyProvider })
+  new HiThinkMarketDataService(ctx, { apiKeyProvider: createApiKeyProvider(ctx, config, 'hithink') })
 }

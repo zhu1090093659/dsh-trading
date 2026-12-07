@@ -26,23 +26,14 @@
  * @module @dshtrading/connector-tencent/rest
  */
 
-import type { ActiveBuySnapshot, Interval, Kline, KlineCapability, Orderbook, OrderbookLevel, StockFundamentals, Ticker, TradingErrorCode } from '@dshtrading/api'
+import type { ActiveBuySnapshot, Interval, Kline, KlineCapability, Orderbook, OrderbookLevel, StockFundamentals, Ticker } from '@dshtrading/api'
+import {
+  DEFAULT_CONNECTOR_TIMEOUT_MS,
+  TradingServiceError,
+  toFiniteNumber,
+} from '@dshtrading/api/connector-kit'
 
-/* ------------------------------------------------------------------ */
-/* 错误载体（api 包词汇的运行时映射，与 connector-stooq 同构）               */
-/* ------------------------------------------------------------------ */
-
-/** api 包 TradingError 契约的运行时 Error 实现。 */
-export class TradingServiceError extends Error {
-  readonly code: TradingErrorCode
-
-  constructor(code: TradingErrorCode, message: string, cause?: unknown) {
-    super(message)
-    this.name = 'TradingServiceError'
-    this.code = code
-    if (cause !== undefined) this.cause = cause
-  }
-}
+export { TradingServiceError }
 
 /* ------------------------------------------------------------------ */
 /* 符号规范化（单包双市场的市场分流在此收敛）                                  */
@@ -183,41 +174,32 @@ export function tencentKlineCapabilities(market: TencentMarket): KlineCapability
 /* 时间处理                                                                */
 /* ------------------------------------------------------------------ */
 
-/**
- * 分钟 K 线时间 `YYYYMMDDHHmm` → epoch ms（Asia/Shanghai 墙钟，12 位紧凑格式）。
- */
+function tzOffsetMs(date: number, timeZone: string): number {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
+  }).formatToParts(new Date(date))
+  const get = (type: string): number => Number(parts.find((p) => p.type === type)?.value ?? '0')
+  const hour = get('hour') % 24
+  return Date.UTC(get('year'), get('month') - 1, get('day'), hour, get('minute'), get('second')) - date
+}
+
 export function minuteKlineTimeToEpochMs(value: string, timeZone = 'Asia/Shanghai'): number {
   const m = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(value)
   if (!m) throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `invalid tencent minute kline timestamp ${JSON.stringify(value)}`)
   const [, y, mo, d, h, mi] = m
   const guess = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), 0)
-  const offsetMs = (date: number): number => {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-    }).formatToParts(new Date(date))
-    const get = (type: string): number => Number(parts.find((p) => p.type === type)?.value ?? '0')
-    const hour = get('hour') % 24
-    return Date.UTC(get('year'), get('month') - 1, get('day'), hour, get('minute'), get('second')) - date
-  }
-  return guess - offsetMs(guess)
+  return guess - tzOffsetMs(guess, timeZone)
 }
 
-/** K 线日期 `YYYY-MM-DD` → epoch ms（UTC 当日零点锚定，行情日界语义，与 stooq 映射同构）。 */
 export function klineDateToEpochMs(date: string): number {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(date)
   if (!m) throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `invalid tencent kline date ${JSON.stringify(date)}`)
   return Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]))
 }
 
-/**
- * 交易所当地墙钟 → epoch ms（Intl 求时区偏移，含夏令时；同 stooq easternWallTimeToEpochMs
- * 的两轮逼近法，泛化时区参数）。cn 报价时间是 `YYYYMMDDHHMMSS`（Asia/Shanghai），
- * hk 报价时间是 `YYYY/MM/DD HH:MM:SS`（Asia/Hong_Kong）。
- */
 export function wallTimeToEpochMs(value: string, timeZone: string): number {
-  // cn 报价时间是紧凑形态 YYYYMMDDHHMMSS；hk 是 YYYY/MM/DD HH:MM:SS——先归一化。
   const compact = /^(\d{4})(\d{2})(\d{2})(\d{2})(\d{2})(\d{2})$/.exec(value)
   const normalized = (compact
     ? `${compact[1]}-${compact[2]}-${compact[3]}T${compact[4]}:${compact[5]}:${compact[6]}`
@@ -227,17 +209,7 @@ export function wallTimeToEpochMs(value: string, timeZone: string): number {
   if (!m) throw new TradingServiceError('TRADING_EXCHANGE_ERROR', `invalid tencent quote timestamp ${JSON.stringify(value)}`)
   const [, y, mo, d, h, mi, s] = m
   const guess = Date.UTC(Number(y), Number(mo) - 1, Number(d), Number(h), Number(mi), Number(s ?? 0))
-  const offsetMs = (date: number): number => {
-    const parts = new Intl.DateTimeFormat('en-US', {
-      timeZone,
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false,
-    }).formatToParts(new Date(date))
-    const get = (type: string): number => Number(parts.find((p) => p.type === type)?.value ?? '0')
-    const hour = get('hour') % 24
-    return Date.UTC(get('year'), get('month') - 1, get('day'), hour, get('minute'), get('second')) - date
-  }
-  return guess - offsetMs(guess)
+  return guess - tzOffsetMs(guess, timeZone)
 }
 
 /* ------------------------------------------------------------------ */
@@ -449,18 +421,7 @@ function parseHkFundamentals(fields: string[], timestamp: number): TencentFundam
 /** ActiveBuySnapshot.source 的取值（与 api 契约同一事实，只在这里写一次）。 */
 export const ACTIVE_BUY_SOURCE = 'qt.gtimg.cn'
 
-/**
- * 行的严格数值读数：空串/纯空白视为**缺失**。
- * `Number('') === 0`——用宽松读数会把「字段缺席」伪装成 0 读数，而「主动买/卖为 0」
- * 本身是有效事实，两者不能混同（本文件此前的 num() 保留给宽容字段用）。
- */
-function strictNum(value: string | undefined): number | undefined {
-  if (value === undefined) return undefined
-  const trimmed = value.trim()
-  if (!trimmed) return undefined
-  const n = Number(trimmed)
-  return Number.isFinite(n) ? n : undefined
-}
+const strictNum = toFiniteNumber
 
 /** 占比归一：保留 2 位小数（-0 归一为 0，避免 wire 上出现 `-0`）。 */
 function round2(value: number): number {
@@ -596,7 +557,7 @@ const DEFAULT_QUOTE_BASE_URL = 'https://qt.gtimg.cn'
 const DEFAULT_KLINE_BASE_URLS = ['https://ifzq.gtimg.cn', 'https://web.ifzq.gtimg.cn'] as const
 const DEFAULT_MKLINE_BASE_URL = 'https://ifzq.gtimg.cn'
 const DEFAULT_SEARCH_BASE_URL = 'https://smartbox.gtimg.cn'
-const DEFAULT_TIMEOUT_MS = 10_000
+const DEFAULT_TIMEOUT_MS = DEFAULT_CONNECTOR_TIMEOUT_MS
 
 /** 腾讯 K 线响应体（fqkline / hkfqkline / mkline 同形：code + data.<wire>.<key>）。 */
 type TencentKlinePayload = { code?: number; msg?: string; data?: Record<string, Record<string, unknown>> }

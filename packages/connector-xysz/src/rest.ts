@@ -13,31 +13,19 @@ import type {
   OrderbookLevel,
   StockFundamentals,
   Ticker,
-  TradingErrorCode,
 } from '@dshtrading/api'
+import {
+  TradingServiceError,
+  assertSupportedInterval as kitAssertSupportedInterval,
+  fetchTextWithTimeout,
+} from '@dshtrading/api/connector-kit'
 
-export class TradingServiceError extends Error {
-  readonly code: TradingErrorCode
+export { TradingServiceError }
 
-  constructor(code: TradingErrorCode, message: string, cause?: unknown) {
-    super(message)
-    this.name = 'TradingServiceError'
-    this.code = code
-    if (cause !== undefined) this.cause = cause
-  }
-}
-
-/** dsh-trading 规范 interval 词汇（星耀数智上游覆盖 A 股全部周期）。 */
 export const INTERVAL_VOCABULARY = ['1m', '3m', '5m', '15m', '30m', '1h', '2h', '1d', '1w', '1M'] as const
 
-/** 星耀数智上游支持的周期（与 xysz-api 的 _INTERVAL_TO_PERIOD 一一对应）。 */
 export function assertSupportedInterval(interval: Interval): void {
-  if (!(INTERVAL_VOCABULARY as readonly string[]).includes(interval)) {
-    throw new TradingServiceError(
-      'TRADING_UNSUPPORTED_INTERVAL',
-      'Xysz upstream does not serve interval "' + interval + '"; supported: ' + INTERVAL_VOCABULARY.join(', '),
-    )
-  }
+  kitAssertSupportedInterval(interval, INTERVAL_VOCABULARY, 'Xysz upstream')
 }
 
 export interface XyszSymbol {
@@ -176,30 +164,20 @@ export class XyszRestClient {
       if (value !== undefined) search.set(key, String(value))
     }
     const url = this.apiUrl + path + (search.size > 0 ? '?' + search.toString() : '')
-    let res: Response
+    const text = await fetchTextWithTimeout(url, {
+      provider: 'Xysz upstream at ' + this.apiUrl,
+      fetchImpl: this.fetchImpl,
+      timeoutMs: this.timeoutMs,
+      mapStatusError: (status, body) => {
+        const detail = body.slice(0, 400)
+        if (status === 400) {
+          return new TradingServiceError('TRADING_UNSUPPORTED_SYMBOL', 'Xysz upstream rejected the request: ' + detail)
+        }
+        return new TradingServiceError('TRADING_UPSTREAM_ERROR', 'Xysz upstream HTTP ' + status + ' for ' + path + ': ' + detail)
+      },
+    })
     try {
-      res = await this.fetchImpl(url, { signal: AbortSignal.timeout(this.timeoutMs) })
-    } catch (err) {
-      throw new TradingServiceError(
-        'TRADING_NETWORK',
-        'Xysz upstream unreachable at ' + this.apiUrl + ': ' + (err instanceof Error ? err.message : String(err)),
-        err,
-      )
-    }
-    if (!res.ok) {
-      const body = await res.text().catch(() => '')
-      const detail = body.slice(0, 400)
-      // 400 = 参数问题（不支持的符号/周期）；5xx = 上游 SDK 故障。
-      if (res.status === 400) {
-        throw new TradingServiceError('TRADING_UNSUPPORTED_SYMBOL', 'Xysz upstream rejected the request: ' + detail)
-      }
-      throw new TradingServiceError(
-        'TRADING_UPSTREAM_ERROR',
-        'Xysz upstream HTTP ' + res.status + ' for ' + path + ': ' + detail,
-      )
-    }
-    try {
-      return await res.json() as T
+      return JSON.parse(text) as T
     } catch (err) {
       throw new TradingServiceError('TRADING_EXCHANGE_ERROR', 'Xysz upstream returned non-JSON for ' + path, err)
     }

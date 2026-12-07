@@ -10,6 +10,7 @@
  * 响亮失败（router register 的重复注册检查），故 preset 必须走本入口。
  */
 import type { Context } from '@deepseek-ai/cordis'
+import { createApiKeyProvider } from '@dshtrading/api/connector-kit'
 import { HiThinkFuturesMarketDataService } from './futures.js'
 import type { Config } from './index.js'
 
@@ -21,12 +22,5 @@ export const inject: string[] = []
 
 export function apply(ctx: Context, config: Config): void {
   if (!config.enabled) return
-  // 凭证与 cn dataplane 同源：settings credentials 优先、env 兜底，请求期惰性解析。
-  const apiKeyProvider = (): string | undefined => {
-    const router = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingMarketRouter', false) as
-      | { getCredential?(provider: string): Record<string, string> | undefined }
-      | undefined
-    return router?.getCredential?.('hithink')?.apiKey || process.env[config.apiKeyRef]
-  }
-  new HiThinkFuturesMarketDataService(ctx, { apiKeyProvider })
+  new HiThinkFuturesMarketDataService(ctx, { apiKeyProvider: createApiKeyProvider(ctx, config, 'hithink') })
 }
