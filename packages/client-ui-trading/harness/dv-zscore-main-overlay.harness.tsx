@@ -11,6 +11,7 @@
  */
 import { createElement, useState } from 'react'
 import { createRoot } from 'react-dom/client'
+import '../../dsh-i18n/src/ui/tokens.css'
 import type { IndicatorInstance, Kline } from '@dshtrading/indicators'
 import { DV_ZSCORE_ID, createIndicatorRegistry, presetDefinitions } from '@dshtrading/indicators'
 import { TvChart, collectChartMarkers, toBar } from '../src/client/TvChart.tsx'

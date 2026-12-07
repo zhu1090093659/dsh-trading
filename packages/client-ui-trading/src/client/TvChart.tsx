@@ -115,7 +115,7 @@ export function IndicatorPaneTitle(props: { title?: string | undefined; live?: t
   return (
     <span style={{ color: 'var(--dsw-futu-text-secondary)', fontWeight: 600, display: 'inline-flex', alignItems: 'baseline', gap: 8 }}>
       <span>{props.title}</span>
-      {props.live === true && <span role="status" style={{ color: 'var(--dsw-futu-text-tertiary)', fontWeight: 500 }}>{props.liveText}</span>}
+      {props.live === true && <span role="status" style={{ color: 'var(--dsw-futu-text-muted)', fontWeight: 500 }}>{props.liveText}</span>}
     </span>
   )
 }
@@ -784,7 +784,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
         <div
           key={`${x}-${i}`}
           data-dshtrading-day-boundary=""
-          style={{ position: 'absolute', top: 0, bottom: 0, left: x, width: 1, background: 'var(--dsw-futu-border-strong)', opacity: 0.6, zIndex: 1, pointerEvents: 'none' }}
+          style={{ position: 'absolute', top: 0, bottom: 0, left: x, width: 1, background: 'var(--dsw-futu-border-default)', opacity: 0.6, zIndex: 1, pointerEvents: 'none' }}
         />
       ))}
       {subIndicators.map((group, groupIndex) => {
@@ -803,7 +803,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
           return (
             <div key={group.key} style={legendStyle}>
               <IndicatorPaneTitle title={group.title} />
-              <span style={{ color: 'var(--dsw-futu-text-tertiary)', fontWeight: 500 }}>{group.emptyNotice}</span>
+              <span style={{ color: 'var(--dsw-futu-text-muted)', fontWeight: 500 }}>{group.emptyNotice}</span>
             </div>
           )
         }

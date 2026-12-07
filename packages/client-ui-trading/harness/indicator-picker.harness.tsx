@@ -8,6 +8,7 @@
  */
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
+import '../../dsh-i18n/src/ui/tokens.css'
 import type { IndicatorDefinition, IndicatorInstance } from '@dshtrading/indicators'
 import { IndicatorPicker } from '../src/client/QuoteStage.tsx'
 import { indicators, markCustomIndicator } from '../src/client/indicator-registry.ts'

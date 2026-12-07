@@ -14,6 +14,7 @@
  */
 import { createElement } from 'react'
 import { createRoot } from 'react-dom/client'
+import '../../dsh-i18n/src/ui/tokens.css'
 import { createIndicatorRegistry, presetDefinitions } from '@dshtrading/indicators'
 import type { EtfRescueHistory } from '@dshtrading/api'
 import type { Kline } from '@dshtrading/indicators'
