@@ -5,9 +5,7 @@
  * packages/dsh-i18n 语言包构建期 import 本模块注册 zh-CN；scripts/i18n-audit.mjs
  * 静态加载本模块做 zh/en 键对齐与占位符对齐门禁。
  */
-import type { UpdaterLocaleKey } from './contract.ts'
-
-export const zh: Record<UpdaterLocaleKey, string> = {
+export const zh = {
   nav: '软件更新',
   lead: '自动检测 GitHub Releases 新版本并在后台下载安装变动的交易插件包，无需重装应用，重启即可完成升级。',
   currentVersion: '交易插件版本',
@@ -42,9 +40,9 @@ export const zh: Record<UpdaterLocaleKey, string> = {
   checkError: '检查失败：{message}',
   retry: '重试',
   close: '关闭',
-}
+} as const
 
-export const en: Record<UpdaterLocaleKey, string> = {
+export const en: Record<keyof typeof zh, string> = {
   nav: 'Software updates',
   lead: 'Detects new versions published on GitHub Releases and automatically downloads and installs compatible plugin updates in the background — restart to activate.',
   currentVersion: 'Trading plugins',

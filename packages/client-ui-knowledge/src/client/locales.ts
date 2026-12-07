@@ -5,9 +5,7 @@
  * packages/dsh-i18n 语言包构建期 import 本模块注册 zh-CN；scripts/i18n-audit.mjs
  * 静态加载本模块做 zh/en 键对齐与占位符对齐门禁。
  */
-import type { KnowledgeLocaleKey } from './contract.ts'
-
-export const zh: Record<KnowledgeLocaleKey, string> = {
+export const zh = {
       'kv.search.placeholder': '搜索卡片标题、摘要、标签...',
       'kv.filter.tag': '主题标签',
       'kv.filter.allTags': '全部标签',
@@ -52,9 +50,9 @@ export const zh: Record<KnowledgeLocaleKey, string> = {
       'kv.io.failed': '导入失败',
       'kv.io.fileHint': '预览按本机现有卡片计算，确认后才会写入知识库',
       'kv.io.exportTooLarge': '导出内容超过上限（2000 张卡片或 8 MiB）：请先缩小筛选范围再导出，否则文件导不回来',
-}
+} as const
 
-export const en: Record<KnowledgeLocaleKey, string> = {
+export const en: Record<keyof typeof zh, string> = {
       'kv.search.placeholder': 'Search title, summary, tags...',
       'kv.filter.tag': 'Topic Tag',
       'kv.filter.allTags': 'All Tags',

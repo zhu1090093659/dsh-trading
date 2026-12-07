@@ -1,8 +1,9 @@
 import { packageConfig } from '../../tsdown.package.config.ts'
 
-// node 半：与 connector 同款单步 tsdown（dts: true）。
-// 浏览器半由 tsdown.client.config.mjs 构建（lib/client.js），bundle 脚本负责两者 + 重命名。
-
 export default packageConfig({
-  entry: ['src/index.ts', 'src/client/locales.ts'],
+  entry: {
+    index: 'src/index.ts',
+    'client/locales': 'src/client/locales.ts',
+  },
+  unbundle: false,
 })

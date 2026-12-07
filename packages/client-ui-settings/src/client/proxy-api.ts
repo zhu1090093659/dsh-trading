@@ -1,9 +1,10 @@
 /**
  * Browser-side client wrappers for `/dshtrading/api/proxy/*`.
  */
+import { BridgeError, createBridgeClient } from '../../../dsh-i18n/src/ui/bridge-client.ts'
 
+export { BridgeError as ProxyBridgeError }
 export type ProxyMode = 'system' | 'custom' | 'direct'
-
 export type ProxyTestTarget = 'okx' | 'binance' | 'yahoo' | 'github'
 
 export interface ProxyStatusSnapshot {
@@ -13,13 +14,7 @@ export interface ProxyStatusSnapshot {
   httpProxy?: string
   httpsProxy?: string
   noProxy: string
-  detectedSystem: {
-    source: string
-    httpProxy?: string
-    httpsProxy?: string
-    noProxy?: string
-    pacUrl?: string
-  }
+  detectedSystem: { source: string; httpProxy?: string; httpsProxy?: string; noProxy?: string; pacUrl?: string }
   diagnostics: readonly string[]
 }
 
@@ -33,38 +28,28 @@ export interface ProxyConnectivityTestResult {
   error?: string
 }
 
-export class ProxyBridgeError extends Error {
-  constructor(readonly status: number, message: string, readonly code?: string) {
-    super(message)
-  }
-}
+const client = createBridgeClient({
+  basePath: '/dshtrading/api/proxy',
+  fetchImpl: (input, init) => globalThis.fetch(input, init),
+})
 
-async function parseJsonEnvelope<T>(response: Response, path: string): Promise<T> {
-  if (!response.ok) {
-    const body = await response.json().catch(() => undefined) as { code?: string; message?: string } | undefined
-    const detail = typeof body?.message === 'string' && body.message !== '' ? `: ${body.message}` : ''
-    throw new ProxyBridgeError(response.status, `${path} failed (${String(response.status)})${detail}`, body?.code)
-  }
-  return await response.json() as T
-}
+export const fetchProxyStatus = (refresh = false): Promise<ProxyStatusSnapshot> =>
+  client.get<ProxyStatusSnapshot>('/status', refresh ? { refresh: 1 } : undefined)
 
-/** Fetch the current redacted network proxy status (optionally refreshing OS proxy detection). */
-export async function fetchProxyStatus(refresh = false): Promise<ProxyStatusSnapshot> {
-  const path = refresh ? '/dshtrading/api/proxy/status?refresh=1' : '/dshtrading/api/proxy/status'
-  const response = await fetch(path, { headers: { accept: 'application/json' } })
-  return parseJsonEnvelope<ProxyStatusSnapshot>(response, path)
-}
-
-/** Run a connectivity test against a whitelisted endpoint via the active or draft proxy config. */
 export async function requestProxyTest(params: {
   target: ProxyTestTarget
   override?: { mode: ProxyMode; url?: string; noProxy?: string }
 }): Promise<ProxyConnectivityTestResult> {
   const path = '/dshtrading/api/proxy/test'
-  const response = await fetch(path, {
+  const res = await globalThis.fetch(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json', accept: 'application/json' },
     body: JSON.stringify(params),
   })
-  return parseJsonEnvelope<ProxyConnectivityTestResult>(response, path)
+  if (!res.ok) {
+    const body = await res.json().catch(() => undefined) as { code?: string; message?: string } | undefined
+    const detail = typeof body?.message === 'string' && body.message !== '' ? `: ${body.message}` : ''
+    throw new BridgeError(res.status, `${path} failed (${String(res.status)})${detail}`, body?.code)
+  }
+  return await res.json() as ProxyConnectivityTestResult
 }

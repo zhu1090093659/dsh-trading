@@ -1,44 +1,35 @@
-import { useId, useMemo, useRef, useState, useEffect } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from './contract/slots.ts'
-import type {
-  CredentialField,
-  NewsSourceMeta,
-  TradingSettingsState,
-} from './trading-settings-controller.ts'
-import { NEWS_SOURCE_CATALOG, PROVIDER_CREDENTIAL_SPECS, PROVIDER_LABELS } from './trading-settings-controller.ts'
 import type {} from './contract/locale-keys.ts'
+import prim from '../../../dsh-i18n/src/ui/primitives.module.css'
+import { cx } from '../../../dsh-i18n/src/ui/formatters.ts'
+import {
+  NEWS_SOURCE_CATALOG,
+  PROVIDER_CREDENTIAL_SPECS,
+  PROVIDER_LABELS,
+  type CredentialField,
+  type NewsSourceMeta,
+  type TradingSettingsState,
+} from './trading-settings-controller.ts'
 import css from './market-provider-panel.module.css'
 
-/** SnapshotStore 面（hooks 注入）。 */
 export interface MarketPanelStateStore {
   getSnapshot: () => TradingSettingsState
   subscribe: (listener: () => void) => () => void
 }
 
 export interface MarketProviderPanelInjected {
-  hooks: {
-    /** Shared dshtrading view (all markets); the panel reads its own market only. */
-    controller: MarketPanelStateStore
-  }
-  /** This panel's market id (crypto/us/cn/hk/...). */
+  hooks: { controller: MarketPanelStateStore }
   market: string
-  /** Write path: store this market's provider selection. */
   setProvider: (market: string, provider: string) => Promise<void>
-  /** Write path: clear this market's provider (re-inherit base default). */
   resetProvider: (market: string) => Promise<void>
-  /** Write path: set credentials for a provider. */
   setCredential: (provider: string, fields: Record<string, string>) => Promise<void>
-  /** Write path: delete/clear credentials for a provider. */
   deleteCredential: (provider: string) => Promise<void>
-  /** WS2c: write/clear the CryptoPanic news API key (empty = clear → public sources). */
   setNewsKey: (value: string) => Promise<void>
-  /** WS2c: clear the CryptoPanic news API key back to base (public sources). */
   resetNewsKey: () => Promise<void>
-  /** issue #96: set this market's enabled news/announcement source ids. */
   setNewsSources: (market: string, ids: readonly string[]) => Promise<void>
-  /** issue #96: clear this market's enabled sources back to kit defaults. */
   resetNewsSources: (market: string) => Promise<void>
 }
 
@@ -47,7 +38,6 @@ export type MarketProviderPanelProps =
   & PropsLocale<'dshtrading.settings'>
   & InjectFace<MarketProviderPanelInjected>
 
-/** PropsLocale 在无宿主 merge 的独立编译里不落 t 座位（既有债），本地兜底。 */
 type PanelT = (key: string, params?: Record<string, unknown>) => string
 
 const TYPE_LABEL: Record<string, string> = {
@@ -57,11 +47,20 @@ const TYPE_LABEL: Record<string, string> = {
 }
 
 const EMPTY_RECORD: Record<string, string> = {}
-
-/** provider id → 词典键（PROVIDER_LABELS 的稳定投影）。 */
 const PROVIDER_KEY_BY_ID = new Map(PROVIDER_LABELS.map((entry) => [entry.id, entry.label] as const))
 
-/** 把 provider id 解析为本地化显示名（未知 slug 回落原 id）。 */
+/** Return true only when external credential values actually changed (preserves user draft across identical re-renders). */
+export function shouldSyncCredentialDraft(
+  prev: Readonly<Record<string, string>>,
+  next: Readonly<Record<string, string>>,
+): boolean {
+  const keys = new Set([...Object.keys(prev), ...Object.keys(next)])
+  for (const key of keys) {
+    if ((prev[key] ?? '') !== (next[key] ?? '')) return true
+  }
+  return false
+}
+
 function providerLabelOf(t: PanelT, id: string | undefined): string {
   if (id === undefined) return t('default')
   const key = PROVIDER_KEY_BY_ID.get(id)
@@ -75,7 +74,7 @@ function ProviderCredentialCard(props: {
   writable: boolean
   onSave: (fields: Record<string, string>) => Promise<void>
   onDelete: () => Promise<void>
-  t: (key: string, params?: Record<string, unknown>) => string
+  t: PanelT
 }) {
   const { spec, writable, onSave, onDelete, t } = props
   const currentValues = props.currentValues ?? EMPTY_RECORD
@@ -88,16 +87,7 @@ function ProviderCredentialCard(props: {
   const lastSyncedRef = useRef<Record<string, string>>(currentValues)
 
   useEffect(() => {
-    const prev = lastSyncedRef.current
-    const allKeys = new Set([...Object.keys(prev), ...Object.keys(currentValues)])
-    let isDifferent = false
-    for (const k of allKeys) {
-      if ((prev[k] ?? '') !== (currentValues[k] ?? '')) {
-        isDifferent = true
-        break
-      }
-    }
-    if (isDifferent) {
+    if (shouldSyncCredentialDraft(lastSyncedRef.current, currentValues)) {
       lastSyncedRef.current = currentValues
       setFields({ ...currentValues })
     }
@@ -106,32 +96,22 @@ function ProviderCredentialCard(props: {
   const isConfigured = Object.values(currentValues).some((v) => Boolean(v && v.trim()))
   const isDirty = spec.some((s) => (fields[s.key] ?? '') !== (currentValues[s.key] ?? ''))
 
-  const handleSave = async (e?: React.MouseEvent | React.KeyboardEvent) => {
+  async function runCredAction(
+    e: React.MouseEvent | React.KeyboardEvent | undefined,
+    fn: () => Promise<void>,
+    onOk: () => void,
+    okKey: string,
+    failKey: string,
+  ): Promise<void> {
     e?.stopPropagation()
     setSaving(true)
     setMsg(null)
     try {
-      await onSave(fields)
-      lastSyncedRef.current = { ...fields }
-      setMsg(t('credential.saved'))
+      await fn()
+      onOk()
+      setMsg(t(okKey))
     } catch (err) {
-      setMsg(`${t('credential.saveFailed')}: ${String(err)}`)
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  const handleDelete = async (e: React.MouseEvent) => {
-    e.stopPropagation()
-    setSaving(true)
-    setMsg(null)
-    try {
-      await onDelete()
-      lastSyncedRef.current = EMPTY_RECORD
-      setFields({})
-      setMsg(t('credential.deleted'))
-    } catch (err) {
-      setMsg(`${t('credential.deleteFailed')}: ${String(err)}`)
+      setMsg(`${t(failKey)}: ${String(err)}`)
     } finally {
       setSaving(false)
     }
@@ -146,32 +126,27 @@ function ProviderCredentialCard(props: {
         </span>
         <button
           type="button"
-          className={css.credentialToggleBtn}
+          className={cx(prim.btn, prim.btnSm)}
           aria-expanded={open}
           aria-controls={drawerId}
-          onClick={() => {
-            setOpen(!open)
-            setMsg(null)
-          }}
-        >
-          {open ? t('credential.btnFold') : t('credential.btn')}
-        </button>
+          onClick={() => { setOpen(!open); setMsg(null) }}
+        >{open ? t('credential.btnFold') : t('credential.btn')}</button>
       </div>
 
       <div className={css.credentialDrawer} data-open={open ? 'true' : undefined}>
         <div id={drawerId} className={css.credentialDrawerInner}>
           <div className={css.credentialFields}>
             {spec.map((field) => {
-              const isPass = field.secret && !showSecret[field.key]
+              const revealed = showSecret[field.key] === true
               const inputId = `${drawerId}-${field.key}`
               return (
-                <div key={field.key} className={css.fieldRow}>
-                  <label className={css.fieldLabel} htmlFor={inputId}>{t(field.label)}</label>
+                <div key={field.key} className={prim.field}>
+                  <label className={prim.fieldLabel} htmlFor={inputId}>{t(field.label)}</label>
                   <div className={css.inputWrapper}>
                     <input
                       id={inputId}
-                      type={isPass ? 'password' : 'text'}
-                      className={css.credInput}
+                      type={field.secret && !revealed ? 'password' : 'text'}
+                      className={cx(prim.input, css.credInput)}
                       value={fields[field.key] ?? ''}
                       placeholder={field.placeholder !== undefined ? t(field.placeholder) : undefined}
                       disabled={!writable || saving || !open}
@@ -181,22 +156,19 @@ function ProviderCredentialCard(props: {
                       onKeyDown={(e) => {
                         if (e.key === 'Enter' && isDirty && !saving && writable) {
                           e.preventDefault()
-                          void handleSave(e)
+                          void runCredAction(e, () => onSave(fields), () => { lastSyncedRef.current = { ...fields } }, 'credential.saved', 'credential.saveFailed')
                         }
                       }}
                     />
-                    {field.secret && (
+                    {field.secret ? (
                       <button
                         type="button"
                         className={css.eyeBtn}
                         disabled={!open}
                         onClick={() => setShowSecret((prev) => ({ ...prev, [field.key]: !prev[field.key] }))}
-                        title={showSecret[field.key] ? t('field.action.hide') : t('field.action.show')}
-                        aria-label={showSecret[field.key] ? t('field.action.hide') : t('field.action.show')}
-                      >
-                        {showSecret[field.key] ? '🙈' : '👁️'}
-                      </button>
-                    )}
+                        aria-label={revealed ? t('field.action.hide') : t('field.action.show')}
+                      >{revealed ? t('field.action.hide') : t('field.action.show')}</button>
+                    ) : null}
                   </div>
                 </div>
               )
@@ -205,23 +177,19 @@ function ProviderCredentialCard(props: {
           <div className={css.credActions}>
             <button
               type="button"
-              className={css.credSaveBtn}
+              className={cx(prim.btn, prim.btnPrimary, prim.btnSm)}
               disabled={!isDirty || saving || !writable || !open}
-              onClick={handleSave}
-            >
-              {t('credential.save')}
-            </button>
-            {isConfigured && (
+              onClick={(e) => { void runCredAction(e, () => onSave(fields), () => { lastSyncedRef.current = { ...fields } }, 'credential.saved', 'credential.saveFailed') }}
+            >{t('credential.save')}</button>
+            {isConfigured ? (
               <button
                 type="button"
-                className={css.credDeleteBtn}
+                className={cx(prim.btn, prim.btnDanger, prim.btnSm)}
                 disabled={saving || !writable || !open}
-                onClick={handleDelete}
-              >
-                {t('credential.delete')}
-              </button>
-            )}
-            {msg && <span className={css.credMsg} role="status">{msg}</span>}
+                onClick={(e) => { void runCredAction(e, onDelete, () => { lastSyncedRef.current = EMPTY_RECORD; setFields({}) }, 'credential.deleted', 'credential.deleteFailed') }}
+              >{t('credential.delete')}</button>
+            ) : null}
+            {msg !== null ? <span className={css.credMsg} role="status">{msg}</span> : null}
           </div>
         </div>
       </div>
@@ -229,35 +197,32 @@ function ProviderCredentialCard(props: {
   )
 }
 
-/** issue #96：单市场新闻/公告源多选（受控：勾选集与脏标记由面板统一持有）。 */
 function NewsSourceGrid(props: {
   market: string
   catalog: readonly NewsSourceMeta[]
   selected: readonly string[]
   disabled: boolean
   onToggle: (id: string) => void
-  t: (key: string, params?: Record<string, unknown>) => string
+  t: PanelT
 }) {
-  const { market, catalog, selected, disabled, onToggle, t } = props
-  if (catalog.length === 0) return null
+  if (props.catalog.length === 0) return null
   return (
     <div className={css.newsGrid}>
-      {catalog.map((source) => (
-        <label key={`${market}-${source.id}`} className={css.newsSourceItem}>
+      {props.catalog.map((source) => (
+        <label key={`${props.market}-${source.id}`} className={css.newsSourceItem}>
           <input
             type="checkbox"
-            checked={selected.includes(source.id)}
-            disabled={disabled}
-            onChange={() => onToggle(source.id)}
+            checked={props.selected.includes(source.id)}
+            disabled={props.disabled}
+            onChange={() => props.onToggle(source.id)}
           />
-          <span>{t(source.label)}</span>
+          <span>{props.t(source.label)}</span>
         </label>
       ))}
     </div>
   )
 }
 
-/** Render one market's provider radio group with save/reset (+ WS2c news key, crypto only). */
 export function MarketProviderPanel({
   t: tProp,
   useController,
@@ -271,9 +236,6 @@ export function MarketProviderPanel({
   setNewsSources,
   resetNewsSources,
 }: MarketProviderPanelProps) {
-  // 0.1.7：dshtrading.settings 并入 LocaleNamespaceMap 后 PropsLocale 的 t 座位
-  // 收敛为 TranslateNS（只收本 namespace 的字面量键）。组件内部把动态词典键
-  // 交给本地 PanelT 面（string 键）消费，边界处单点断言。
   const t = tProp as unknown as PanelT
   const state = useController((value: TradingSettingsState) => value)
   const writable = state.writable
@@ -283,42 +245,28 @@ export function MarketProviderPanel({
   const [draft, setDraft] = useState<string | undefined>(undefined)
   const [saving, setSaving] = useState(false)
   const [message, setMessage] = useState<string | undefined>(undefined)
+  const [newsDraft, setNewsDraft] = useState<string | undefined>(undefined)
+  const [sourcesDraft, setSourcesDraft] = useState<readonly string[] | undefined>(undefined)
 
   const providerSelected = draft ?? resolved
-  const providerDirty = useMemo(() => {
-    const chosen = draft ?? resolved
-    if (chosen === undefined) return overridden
-    return chosen !== resolved
-  }, [draft, resolved, overridden])
-
-  // WS2c：CryptoPanic key（全局字段，仅 crypto 市场展示）。
-  const [newsDraft, setNewsDraft] = useState<string | undefined>(undefined)
+  const providerDirty = (draft ?? resolved) === undefined ? overridden : (draft ?? resolved) !== resolved
   const newsValue = newsDraft ?? state.newsKey ?? ''
-  const newsDirty = newsDraft !== undefined && newsDraft.trim() !== (state.newsKey ?? '')
+  const newsKeyDirty = market === 'crypto' && newsDraft !== undefined && newsDraft.trim() !== (state.newsKey ?? '')
 
-  // issue #96：新闻/公告源勾选集（未改动 = 展示解析值；未配置 = 全部默认源）。
   const catalog = NEWS_SOURCE_CATALOG[market] ?? []
   const resolvedSources = state.newsSources[market]
-  const sourcesCurrent = useMemo(
-    () => resolvedSources ?? catalog.map((s) => s.id),
-    [resolvedSources, catalog],
-  )
-  const [sourcesDraft, setSourcesDraft] = useState<readonly string[] | undefined>(undefined)
+  const sourcesCurrent = useMemo(() => resolvedSources ?? catalog.map((s) => s.id), [resolvedSources, catalog])
   const sourcesSelected = sourcesDraft ?? sourcesCurrent
-  const sourcesDirty = useMemo(() => {
-    if (sourcesDraft === undefined) return false
-    const a = [...sourcesDraft].sort().join(',')
-    const b = [...sourcesCurrent].sort().join(',')
-    return a !== b
-  }, [sourcesDraft, sourcesCurrent])
-
-  const newsKeyDirty = market === 'crypto' && newsDirty
+  const sourcesDirty = useMemo(
+    () => sourcesDraft !== undefined && [...sourcesDraft].sort().join(',') !== [...sourcesCurrent].sort().join(','),
+    [sourcesDraft, sourcesCurrent],
+  )
   const anyDirty = providerDirty || newsKeyDirty || sourcesDirty
 
   const options = useMemo(() => {
     const matched = PROVIDER_LABELS.filter((p) => p.markets.includes(market))
     const known = new Set(matched.map((p) => p.id))
-    const extras: { id: string; label: string; url?: string; env?: string; configField?: string; type?: string }[] = []
+    const extras: Array<{ id: string; label: string; url?: string; env?: string; configField?: string; type?: string }> = []
     for (const slug of [resolved, draft]) {
       if (slug !== undefined && !known.has(slug) && !extras.some((e) => e.id === slug)) {
         extras.push({ id: slug, label: t('custom', { provider: slug }) })
@@ -338,34 +286,21 @@ export function MarketProviderPanel({
     try {
       if (providerDirty) {
         const chosen = draft ?? resolved
-        if (chosen === undefined) {
-          if (overridden) await resetProvider(market)
-        } else {
-          await setProvider(market, chosen)
-        }
+        if (chosen === undefined) { if (overridden) await resetProvider(market) }
+        else await setProvider(market, chosen)
       }
       if (newsKeyDirty) {
         const next = (newsDraft ?? '').trim()
-        const current = state.newsKey ?? ''
-        if (next !== current) await setNewsKey(next)
+        if (next !== (state.newsKey ?? '')) await setNewsKey(next)
         else if (state.newsOverridden) await resetNewsKey()
       }
-      if (sourcesDirty && sourcesDraft !== undefined) {
-        await setNewsSources(market, sourcesDraft)
-      }
+      if (sourcesDirty && sourcesDraft !== undefined) await setNewsSources(market, sourcesDraft)
       setMessage(t('saved'))
     } catch (error) {
       setMessage(`${t('saveFailed')}: ${String((error as { message?: string })?.message ?? error)}`)
     } finally {
       setSaving(false)
     }
-  }
-
-  function discardAll(): void {
-    setDraft(undefined)
-    setNewsDraft(undefined)
-    setSourcesDraft(undefined)
-    setMessage(undefined)
   }
 
   async function resetSourcesNow(): Promise<void> {
@@ -393,7 +328,7 @@ export function MarketProviderPanel({
             <p className={css.subHint}>{t('providerSectionHint')}</p>
           </div>
           <div className={css.currentBox}>
-            <span className={css.currentText}>{t('current', { provider: providerLabelOf(t, resolved) })}</span>
+            <span>{t('current', { provider: providerLabelOf(t, resolved) })}</span>
             {resolved !== undefined && !overridden ? <span className={css.defaultTag}>{t('default')}</span> : null}
           </div>
         </div>
@@ -402,7 +337,6 @@ export function MarketProviderPanel({
           {options.map((provider) => {
             const selected = providerSelected === provider.id
             const credSpec = PROVIDER_CREDENTIAL_SPECS[provider.id]
-            const currentCreds = state.credentials?.[provider.id]
             return (
               <div
                 key={`${market}-${provider.id}`}
@@ -420,101 +354,73 @@ export function MarketProviderPanel({
                     aria-label={t(provider.label)}
                   />
                   <span className={css.cardTitle}>{t(provider.label)}</span>
-                  {provider.type && (
-                    <span className={css.typeBadge}>{t(TYPE_LABEL[provider.type] ?? provider.type)}</span>
-                  )}
+                  {provider.type ? <span className={prim.badge}>{t(TYPE_LABEL[provider.type] ?? provider.type)}</span> : null}
                 </div>
 
-                {(provider.url || provider.env || provider.configField) && (
+                {(provider.url || provider.env || provider.configField) ? (
                   <div className={css.cardMeta}>
-                    {provider.url && (
-                      <a
-                        href={provider.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className={css.link}
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        {t('provider.docsLink')} ↗
+                    {provider.url ? (
+                      <a href={provider.url} target="_blank" rel="noreferrer" className={css.link} onClick={(e) => e.stopPropagation()}>
+                        {t('provider.docsLink')}
                       </a>
-                    )}
-                    {provider.env && (
-                      <div className={css.envBox}>
-                        {t('provider.envPrefix')}<code>{provider.env}</code>
-                      </div>
-                    )}
-                    {provider.configField && (
-                      <div className={css.envBox}>
-                        {t('provider.configFieldPrefix')}<code>{provider.configField}</code>
-                      </div>
-                    )}
+                    ) : null}
+                    {provider.env ? <div className={css.envBox}>{t('provider.envPrefix')}<code>{provider.env}</code></div> : null}
+                    {provider.configField ? <div className={css.envBox}>{t('provider.configFieldPrefix')}<code>{provider.configField}</code></div> : null}
                   </div>
-                )}
+                ) : null}
 
-                {credSpec && credSpec.length > 0 && (
+                {credSpec !== undefined && credSpec.length > 0 ? (
                   <ProviderCredentialCard
                     providerId={provider.id}
                     spec={credSpec}
-                    currentValues={currentCreds}
+                    currentValues={state.credentials?.[provider.id]}
                     writable={writable}
                     onSave={(fields) => setCredential(provider.id, fields)}
                     onDelete={() => deleteCredential(provider.id)}
-                    t={t as (k: string) => string}
+                    t={t}
                   />
-                )}
+                ) : null}
               </div>
             )
           })}
         </div>
       </section>
 
-      {(market === 'crypto' || catalog.length > 0) && (
+      {(market === 'crypto' || catalog.length > 0) ? (
         <section className={css.subSection}>
           <div className={css.subHead}>
             <div className={css.subHeadText}>
               <h4 className={css.subTitle}>{t('newsSourcesTitle')}</h4>
               <p className={css.subHint}>{t('newsSourcesHint')}</p>
             </div>
-            {state.newsSourcesOverridden[market] === true && (
-              <button
-                type="button"
-                className={css.btnLink}
-                disabled={saving || !writable}
-                onClick={() => { void resetSourcesNow() }}
-              >
+            {state.newsSourcesOverridden[market] === true ? (
+              <button type="button" className={css.btnLink} disabled={saving || !writable} onClick={() => { void resetSourcesNow() }}>
                 {t('newsSourcesReset')}
               </button>
-            )}
+            ) : null}
           </div>
 
-          {market === 'crypto' && (
-            <div className={css.fieldRow}>
-              <label className={css.fieldLabel} htmlFor={newsKeyId}>{t('newsKeyTitle')}</label>
+          {market === 'crypto' ? (
+            <div className={prim.field}>
+              <label className={prim.fieldLabel} htmlFor={newsKeyId}>{t('newsKeyTitle')}</label>
               <input
                 id={newsKeyId}
                 type="password"
-                className={css.newsInput}
+                className={cx(prim.input, css.newsInput)}
                 value={newsValue}
                 disabled={!writable || saving}
-                onChange={(event) => setNewsDraft(event.target.value)}
+                onChange={(e) => setNewsDraft(e.target.value)}
                 placeholder={t('newsKeyPlaceholder')}
                 autoComplete="off"
                 spellCheck={false}
               />
               <p className={css.subHint}>{t('newsKeyLabel')}</p>
             </div>
-          )}
+          ) : null}
 
-          <NewsSourceGrid
-            market={market}
-            catalog={catalog}
-            selected={sourcesSelected}
-            disabled={!writable || saving}
-            onToggle={toggleSource}
-            t={t}
-          />
+          <NewsSourceGrid market={market} catalog={catalog} selected={sourcesSelected} disabled={!writable || saving} onToggle={toggleSource} t={t} />
         </section>
-      )}
+      ) : null}
 
       <div className={css.actionBar}>
         <span className={css.actionStatus} data-dirty={anyDirty ? 'true' : undefined} role="status">
@@ -523,20 +429,16 @@ export function MarketProviderPanel({
         <div className={css.actionButtons}>
           <button
             type="button"
-            className={css.btnGhost}
+            className={cx(prim.btn, css.actionBtn)}
             disabled={!anyDirty || saving || !writable}
-            onClick={discardAll}
-          >
-            {t('discard')}
-          </button>
+            onClick={() => { setDraft(undefined); setNewsDraft(undefined); setSourcesDraft(undefined); setMessage(undefined) }}
+          >{t('discard')}</button>
           <button
             type="button"
-            className={css.btnPrimary}
+            className={cx(prim.btn, prim.btnPrimary, css.actionBtn)}
             disabled={!anyDirty || saving || !writable}
             onClick={() => { void saveAll() }}
-          >
-            {t('save')}
-          </button>
+          >{t('save')}</button>
         </div>
       </div>
     </div>

@@ -1,447 +1,86 @@
-/* 特殊指标视图样式（CSS Modules，构建期 lightningcss 内联）。
-   色板对齐 shell 既有卡片（StrategyView 同色系）：红涨绿跌 CN 口径。 */
+/* SpecialIndicatorsView layout & indicator-specific styles (shared controls in dsh-i18n/src/ui/primitives.module.css). */
 
 .root {
-  display: flex;
-  flex-direction: column;
   height: 100%;
-  min-height: 0;
-  background: var(--dsh-bg, #fff);
-  color: var(--dsh-text, #1f2329);
-  /* 文字/进度条/表格类内容的可读宽度上限：图表区铺满中栏，文本块不跟着拉长。 */
   --si-read-width: 960px;
-  /* 本视图是宽度容器：下面的 @container 按「中栏实际可用宽」分支，而不是
-     按窗口宽。中栏宽随会话侧栏展开/收起变化——同一个窗口宽下中栏可能从
-     1283px 缩到 503px，只看视口会把双栏布局留在装不下的中栏里。 */
   container-type: inline-size;
 }
 
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  border-bottom: 1px solid rgba(128, 128, 128, 0.18);
-  font-size: 12px;
-  color: #8e95a3;
-  flex: none;
-}
+.toolbar { justify-content: flex-end; font-size: 12px; color: var(--dsw-futu-text-muted); }
+.subtabs { display: flex; align-items: center; gap: 2px; padding: 0 12px; border-bottom: 1px solid var(--dsw-futu-border-subtle); flex: none; overflow-x: auto; }
 
-.toolbarSpacer {
-  flex: 1;
-}
-
-.subtabs {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  padding: 0 12px;
-  border-bottom: 1px solid rgba(128, 128, 128, 0.18);
-  flex: none;
-  overflow-x: auto;
-}
-
-.subtab,
-.subtabActive {
+.subtab, .subtabActive {
   border: none;
   background: transparent;
-  color: #8e95a3;
+  color: var(--dsw-futu-text-muted);
+  font-family: inherit;
   font-size: 12px;
   padding: 8px 12px 7px;
   cursor: pointer;
   border-bottom: 2px solid transparent;
   white-space: nowrap;
 }
+.subtab:hover { color: var(--dsw-futu-text-primary); }
+.subtabActive { color: var(--dsw-futu-text-primary); font-weight: 600; border-bottom-color: var(--dsw-futu-accent); }
+.subtab:focus-visible, .subtabActive:focus-visible, .thSort:focus-visible { outline: 2px solid var(--dsw-futu-border-active); outline-offset: -2px; border-radius: var(--dsw-futu-radius-xs); }
 
-.subtab:hover {
-  color: inherit;
-}
-
-.subtabActive {
-  color: inherit;
-  font-weight: 600;
-  border-bottom-color: #5b8def;
-}
-
-.clock {
-  font-variant-numeric: tabular-nums;
-}
-
-.refreshBtn {
-  border: 1px solid rgba(128, 128, 128, 0.3);
-  background: transparent;
-  color: inherit;
-  border-radius: 6px;
-  padding: 3px 12px;
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.refreshBtn:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.refreshBtn:not(:disabled):hover {
-  border-color: #5b8def;
-  color: #5b8def;
-}
-
-.panel {
-  flex: 1;
-  min-height: 0;
-  overflow-y: auto;
-  display: flex;
-  flex-direction: column;
-  padding: 12px;
-}
-
-.panel > .card {
-  /* 卡片吃满中栏两个方向：高度吃掉剩余空间（图区随之伸展），宽度铺满面板
-     内容宽（原 960px 上限让更宽的中栏右侧留白）；内容高于中栏时由 .panel
-     滚动（卡片 min-height:auto 不压缩内容）。文字类内容的宽度上限改由
-     下面那条规则按块施加，宽度上限不再作用到图表区。 */
-  flex: 1 1 auto;
-  width: 100%;
-}
-
-/* 文字行、统计行、进度条与表格限宽：图表区照旧铺满中栏，这些块过宽会拉出
-   难以扫读的长行与超长条形。卡片头部（标题/日期）两端对齐到整幅宽度。 */
-.statRow,
-.components,
-.basisGrid,
-.chartCaption,
-.table {
-  max-width: var(--si-read-width);
-}
+.panel { flex: 1; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; padding: 12px; }
+.panel > .card { flex: 1 1 auto; width: 100%; }
+.statRow, .components, .basisGrid, .chartCaption, .table, .readings { max-width: var(--si-read-width); }
 
 .card {
-  border: 1px solid rgba(128, 128, 128, 0.18);
-  border-radius: 10px;
-  padding: 12px;
   display: flex;
   flex-direction: column;
   gap: 10px;
   min-width: 0;
-  /* 卡片是「铺满面板内容宽」的块：100% + padding/border 若按 content-box 计算，
-     边框盒会比面板内容宽多出 12*2+1*2=26px，右缘越界并让面板出现横向滚动条。 */
-  box-sizing: border-box;
-  /* 挂载淡入 + 再验证降透明度共用 opacity 过渡：换缓存数据基础上增量
-     更新，新数据落地平滑换新，不再整屏清空。 */
-  animation: si-card-in 0.24s ease;
   transition: opacity 0.24s ease;
 }
+.cardRefreshing { opacity: 0.72; }
 
-/* 后台再验证进行中（已有数据上屏时）：整卡轻微降不透明度示意刷新中，
-   数据落地后过渡回满。 */
-.cardRefreshing {
-  opacity: 0.72;
-}
+.cardHeader { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.cardTitle { font-size: 14px; font-weight: 600; }
+.cardSubtitle, .cardDate, .chartCaption, .tableCaption, .componentsTitle, .statItem, .loadingLine { font-size: 11px; color: var(--dsw-futu-text-muted); }
+.cardSubtitle { margin-top: 2px; }
+.cardHeaderRight { display: flex; align-items: center; gap: 6px; flex: none; }
+.cardDate, .bigNumber, .statItem, .componentScore, .readingItem { font-variant-numeric: tabular-nums; }
 
-@keyframes si-card-in {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
+.statRow { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.bigNumber { font-size: 26px; font-weight: 700; line-height: 1.1; }
+.statItem { font-size: 12px; }
+.statItem b { color: var(--dsw-futu-text-primary); font-weight: 600; }
+.numUp { color: var(--dsw-futu-up); }
+.numDown { color: var(--dsw-futu-down); }
+.numFlat { color: var(--dsw-futu-text-muted); }
 
-.cardHeader {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 8px;
-}
+.components, .readings { display: flex; flex-direction: column; gap: 4px; }
+.readings { margin-top: 12px; }
+.componentRow { display: grid; grid-template-columns: 96px 1fr 30px; align-items: center; gap: 8px; font-size: 11px; }
+.readingRow { display: grid; grid-template-columns: 96px 1fr; align-items: baseline; gap: 8px; font-size: 11px; }
+.componentName, .readingName { color: var(--dsw-futu-text-muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.componentBarTrack { height: 6px; border-radius: var(--dsw-futu-radius-xs); background: var(--dsw-futu-flat-bg); overflow: hidden; }
+.componentBarFill { display: block; height: 100%; border-radius: var(--dsw-futu-radius-xs); background: var(--dsw-futu-accent); }
+.componentScore { text-align: right; }
+.readingValue { display: flex; flex-wrap: wrap; gap: 2px 10px; }
 
-.cardTitle {
-  font-size: 14px;
-  font-weight: 600;
-}
+.basisGrid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.basisProduct { border: 1px solid var(--dsw-futu-border-subtle); border-radius: var(--dsw-futu-radius-lg); padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; }
+.basisProductName { font-size: 12px; font-weight: 600; }
+.tableCaption { text-align: left; }
 
-.cardSubtitle {
-  font-size: 11px;
-  color: #8e95a3;
-  margin-top: 2px;
-}
+.sectorLayout { display: flex; gap: 14px; align-items: stretch; flex: 1; min-height: 240px; }
+.sectorTable { flex: 0 0 440px; min-width: 0; min-height: 0; overflow-y: auto; }
+.sectorChart { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.sectorChartHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 12px; }
+.sectorChartName { font-weight: 600; }
+.rowClickable { cursor: pointer; }
+.rowSelected, .rowSelected:hover { background: var(--dsw-futu-accent-subtle); }
 
-.cardHeaderRight {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
-/* 卡片头里的刷新：与日期同一行的行内动作，字号跟日期对齐（11px），
-   不再单占一条顶部工具行（2026-11-07）。 */
-.cardRefresh {
-  border: 1px solid rgba(128, 128, 128, 0.3);
-  border-radius: 6px;
-  padding: 2px 10px;
-  background: transparent;
-  color: inherit;
-  font: inherit;
-  font-size: 11px;
-  line-height: 1.4;
-  cursor: pointer;
-}
-
-.cardRefresh:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-
-.cardRefresh:not(:disabled):hover {
-  background: rgba(128, 128, 128, 0.12);
-}
-
-.cardDate {
-  font-size: 11px;
-  color: #8e95a3;
-  font-variant-numeric: tabular-nums;
-}
-
-.statRow {
-  display: flex;
-  align-items: baseline;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.bigNumber {
-  font-size: 26px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  line-height: 1.1;
-}
-
-.statItem {
-  font-size: 12px;
-  color: #8e95a3;
-  font-variant-numeric: tabular-nums;
-}
-
-.statItem b {
-  color: inherit;
-  font-weight: 600;
-}
-
-.numUp {
-  color: #e64545;
-}
-
-.numDown {
-  color: #2ba471;
-}
-
-.numFlat {
-  color: #8e95a3;
-}
-
-.badgeFear,
-.badgeGreed,
-.badgeNeutral,
-.badgeStale {
-  display: inline-block;
-  padding: 2px 8px;
-  border-radius: 999px;
-  font-size: 11px;
-  font-weight: 600;
-}
-
-.badgeFear {
-  background: rgba(43, 164, 113, 0.12);
-  color: #2ba471;
-}
-
-.badgeGreed {
-  background: rgba(230, 69, 69, 0.12);
-  color: #e64545;
-}
-
-.badgeNeutral {
-  background: rgba(142, 149, 163, 0.14);
-  color: #8e95a3;
-}
-
-.badgeStale {
-  background: rgba(212, 160, 23, 0.14);
-  color: #d4a017;
-}
-
-.components {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.componentsTitle {
-  font-size: 11px;
-  color: #8e95a3;
-  margin-bottom: 2px;
-}
-
-.componentRow {
-  display: grid;
-  grid-template-columns: 96px 1fr 30px;
-  align-items: center;
-  gap: 8px;
-  font-size: 11px;
-}
-
-.componentName {
-  color: #8e95a3;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.componentBarTrack {
-  height: 6px;
-  border-radius: 3px;
-  background: rgba(128, 128, 128, 0.14);
-  overflow: hidden;
-}
-
-.componentBarFill {
-  display: block;
-  height: 100%;
-  border-radius: 3px;
-  background: #5b8def;
-}
-
-.componentScore {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-}
-
-.basisGrid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
-  gap: 10px;
-}
-
-.basisProduct {
-  border: 1px solid rgba(128, 128, 128, 0.14);
-  border-radius: 8px;
-  padding: 8px 10px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.basisProductName {
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.chartCaption,
-.tableCaption {
-  font-size: 11px;
-  color: #8e95a3;
-  text-align: left;
-}
-
-.tableScroll {
-  overflow-y: auto;
-}
-
-/* 板块融资双栏：左排行表、右选中板块双轴历史图（finance 页面同布局）。
-   两栏都被中栏剩余高度拉伸——表格在自己栏内滚动，图区吃掉右栏余量。 */
-.sectorLayout {
-  display: flex;
-  gap: 14px;
-  align-items: stretch;
-  flex: 1;
-  min-height: 240px;
-}
-
-.sectorTable {
-  flex: 0 0 440px;
-  min-width: 0;
-  min-height: 0;
-}
-
-.sectorChart {
-  flex: 1;
-  min-width: 0;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-.sectorChartHead {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 12px;
-}
-
-.sectorChartName {
-  font-weight: 600;
-}
-
-.rowClickable {
-  cursor: pointer;
-}
-
-.rowClickable:hover {
-  background: rgba(128, 128, 128, 0.08);
-}
-
-.rowSelected,
-.rowSelected:hover {
-  background: rgba(91, 141, 239, 0.12);
-}
-
-/* 容器宽（中栏可用宽）不够并排放下「440px 排行表 + 可用双轴图」时改单栏堆叠。
-   阈值 900px 由两侧内容反推：双轴图宽 = 中栏 - 24(面板 padding) - 26(卡片
-   padding+边框) - 440(排行表) - 14(栏间距)，即中栏 900px 时图区约 396px——
-   再加宽只是让图更宽，再窄就该堆叠。实测会话侧栏展开时中栏只有 503px，两栏
-   硬并排会把双轴图压到 25px。用 @container 而非 @media：中栏宽随侧栏开合变化，
-   视口宽并不反映它——按视口判断（旧写法 max-width: 1100px）在 1600px 视口下
-   侧栏展开时仍留在双栏，正是本回归。 */
+/* Container-width breakpoint (BUG-246): adapts to center-pane width rather than viewport width. */
 @container (max-width: 900px) {
-  .sectorLayout {
-    flex-direction: column;
-  }
-
-  /* 单栏堆叠时排行表不再被行高拉伸，恢复固定高度内滚动。 */
-  .sectorTable {
-    flex: none;
-    width: 100%;
-    max-height: 320px;
-  }
+  .sectorLayout { flex-direction: column; }
+  .sectorTable { flex: none; width: 100%; max-height: 320px; }
 }
 
-.table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
-}
-
-.table th {
-  text-align: left;
-  font-weight: 500;
-  color: #8e95a3;
-  font-size: 11px;
-  padding: 4px 6px;
-  border-bottom: 1px solid rgba(128, 128, 128, 0.18);
-  position: sticky;
-  top: 0;
-  background: var(--dsh-bg, #fff);
-}
-
-.table td {
-  padding: 4px 6px;
-  border-bottom: 1px solid rgba(128, 128, 128, 0.08);
-}
-
-/* 表头排序开关：按钮铺满单元格（紧凑表不放大触控目标，命中面 = 单元格），状态由
-   箭头与多键序号表达；颜色沿用视图既有的次要文字色与强调色，焦点环只走键盘路径。 */
 .thSort {
   display: inline-flex;
   align-items: center;
@@ -455,93 +94,13 @@
   font: inherit;
   cursor: pointer;
 }
+.thSort:hover, .thSortActive { color: var(--dsw-futu-accent); }
+.thSortRank { font-size: 9px; line-height: 1; }
+.numCell { text-align: right; }
+.errorLine { font-size: 12px; color: var(--dsw-futu-up); padding: 8px 0; }
+.placeholderTitle { font-size: 14px; font-weight: 600; color: var(--dsw-futu-text-primary); }
+.placeholderHint { font-size: 12px; max-width: 420px; line-height: 1.6; }
 
-.thSort:hover,
-.thSortActive {
-  color: #5b8def;
-}
-
-.thSort:focus-visible {
-  outline: 2px solid #5b8def;
-  outline-offset: 1px;
-  border-radius: 3px;
-}
-
-/* 多键排序时的序号：与箭头同排，只占一个字符宽。 */
-.thSortRank {
-  font-size: 9px;
-  line-height: 1;
-}
-
-.numCell {
-  text-align: right;
-}
-
-.loadingLine,
-.errorLine {
-  font-size: 12px;
-  color: #8e95a3;
-  padding: 8px 0;
-}
-
-.errorLine {
-  color: #e64545;
-}
-
-.placeholder {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  padding: 24px;
-  text-align: center;
-}
-
-.placeholderTitle {
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.placeholderHint {
-  font-size: 12px;
-  color: #8e95a3;
-  max-width: 420px;
-  line-height: 1.6;
-}
-/* 附加读数:与分项同一栅格(96px 标签列 + 值区),但单独成块——
-   它们是 additive shadow,不进上面那个 0-100 分数,混排会让读者以为它们被加权。 */
-.readings {
-  max-width: var(--si-read-width);
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin-top: 12px;
-}
-.readingsTitle {
-  font-size: 11px;
-  color: #8e95a3;
-  margin-bottom: 2px;
-}
-.readingRow {
-  display: grid;
-  grid-template-columns: 96px 1fr;
-  align-items: baseline;
-  gap: 8px;
-  font-size: 11px;
-}
-.readingName {
-  color: #8e95a3;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.readingValue {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 2px 10px;
-}
-.readingItem {
-  font-variant-numeric: tabular-nums;
+@media (prefers-reduced-motion: reduce) {
+  .card { animation: none; transition: none; }
 }

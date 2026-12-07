@@ -5,9 +5,7 @@
  * packages/dsh-i18n 语言包构建期 import 本模块注册 zh-CN；scripts/i18n-audit.mjs
  * 静态加载本模块做 zh/en 键对齐与占位符对齐门禁。
  */
-import type { StrategyLocaleKey } from './contract.ts'
-
-export const zh: Record<StrategyLocaleKey, string> = {
+export const zh = {
       'sv.section.screener': '选股策略',
       'sv.section.quant': '量化策略',
       'sv.horizon.short': '短线交易',
@@ -167,9 +165,9 @@ export const zh: Record<StrategyLocaleKey, string> = {
       'scr.above-ma.reason': "现价高于 SMA({period}) {above}%，均线 {slope} 日斜率 +{slopePct}%",
       'strat.momentum-12m.cause.momentumNegative': "动量转为负值",
       'strat.momentum-12m.cause.belowBaseline': "跌破基准均线",
-}
+} as const
 
-export const en: Record<StrategyLocaleKey, string> = {
+export const en: Record<keyof typeof zh, string> = {
       'sv.section.screener': 'Screener',
       'sv.section.quant': 'Quantitative',
       'sv.horizon.short': 'Short-term',
