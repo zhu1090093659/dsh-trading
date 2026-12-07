@@ -1,214 +1,53 @@
-/* FlashPanel —— 右缘会话列容器的快讯页签（定时任务/资产同款模式：fixed 原位
- * 覆盖对话列，定位与宽度吃 frame 轨道变量，见 shell-pad.css 规则 13）。
- * 视觉随容器走：base 底、左缘 default 分隔线，无圆角无投影。 */
-
+/* FlashPanel: right-rail overlay drawer for market flash feed. */
 .panel {
-  position: fixed;
-  top: 0;
-  right: var(--dshtrading-sidebar-w, 44px);
-  bottom: 0;
-  width: var(--dshtrading-chat-user-w, 380px);
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  background: var(--dsw-futu-bg-base, #fff);
-  border: none;
-  border-left: 1px solid var(--dsw-futu-border-default, #e3e6ea);
-  border-radius: 0;
-  box-shadow: none;
-  z-index: 45;
-  overflow: hidden;
+  position: fixed; top: 0; right: var(--dshtrading-sidebar-w, 44px); bottom: 0;
+  width: var(--dshtrading-chat-user-w, 380px); box-sizing: border-box;
+  display: flex; flex-direction: column; background: var(--dsw-futu-bg-base);
+  border-left: 1px solid var(--dsw-futu-border-default); z-index: 45; overflow: hidden;
 }
-
 .head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--dsw-futu-border-default, #e3e6ea);
-  flex: none;
+  display: flex; align-items: center; gap: 8px; padding: 10px 12px;
+  border-bottom: 1px solid var(--dsw-futu-border-default); flex: none;
 }
-
-.title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--dsw-futu-text-primary, #1a1e24);
-}
-
-.spacer {
-  flex: 1;
-}
-
+.title { font-size: 13px; font-weight: 600; color: var(--dsw-futu-text-primary); }
+.spacer { flex: 1; }
 .closeBtn {
-  appearance: none;
-  border: none;
-  background: transparent;
-  color: var(--dsw-futu-text-secondary, #5f6672);
-  font-size: 16px;
-  line-height: 1;
-  width: 22px;
-  height: 22px;
-  border-radius: 6px;
-  cursor: pointer;
+  appearance: none; border: none; background: transparent; color: var(--dsw-futu-text-secondary);
+  font-size: 16px; line-height: 1; width: 22px; height: 22px; border-radius: var(--dsw-futu-radius-md); cursor: pointer;
 }
-
-.closeBtn:hover {
-  background: var(--dsw-futu-bg-surface-active, rgba(0, 0, 0, 0.08));
-}
-
-.body {
-  flex: 1 1 auto;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  overflow: auto;
-  padding: 10px 12px 12px;
-}
-
-/* 热度筛选：4 段连体按钮（火/热/沸/爆），多选；默认由组件给 沸+爆。 */
-.heatRow {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex: none;
-}
-
-.heatTitle {
-  font-size: 12px;
-  font-weight: 600;
-  color: var(--dsw-futu-text-primary, #1a1e24);
-}
-
-.heatHint {
-  margin-left: 6px;
-  font-style: normal;
-  font-weight: 400;
-  font-size: 11px;
-  color: var(--dsw-futu-text-secondary, #5f6672);
-}
-
-.linkBtn {
-  appearance: none;
-  border: none;
-  background: transparent;
-  padding: 0;
-  color: var(--dsw-futu-accent, #2563eb);
-  font-size: 12px;
-  cursor: pointer;
-}
-
-.linkBtn:hover {
-  text-decoration: underline;
-}
-
-.linkDivider {
-  color: var(--dsw-futu-border-default, #cfd4da);
-  font-size: 11px;
-}
-
-.heatChips {
-  display: flex;
-  gap: 0;
-  flex: none;
-}
-
+.closeBtn:hover { background: var(--dsw-futu-bg-surface-active); }
+.body { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; gap: 8px; overflow: auto; padding: 10px 12px 12px; }
+.heatRow, .toolbar { display: flex; align-items: center; gap: 6px; flex: none; }
+.toolbar { gap: 8px; flex-wrap: wrap; }
+.heatTitle { font-size: 12px; font-weight: 600; color: var(--dsw-futu-text-primary); }
+.heatHint { margin-left: 6px; font-style: normal; font-weight: 400; font-size: 11px; color: var(--dsw-futu-text-secondary); }
+.linkBtn { appearance: none; border: none; background: transparent; padding: 0; color: var(--dsw-futu-accent); font-size: 12px; cursor: pointer; }
+.linkBtn:hover { text-decoration: underline; }
+.linkDivider { color: var(--dsw-futu-border-default); font-size: 11px; }
+.heatChips { display: flex; flex: none; }
 .heatChip {
-  flex: 1;
-  appearance: none;
-  height: 30px;
-  border: 1px solid var(--dsw-futu-border-default, #e3e6ea);
-  border-left: none;
-  border-radius: 0;
-  background: transparent;
-  color: var(--dsw-futu-text-secondary, #5f6672);
-  font-size: 13px;
-  cursor: pointer;
+  flex: 1; appearance: none; height: 30px; border: 1px solid var(--dsw-futu-border-default); border-left: none;
+  background: transparent; color: var(--dsw-futu-text-secondary); font-size: 13px; cursor: pointer;
 }
-
-.heatChip:first-child {
-  border-left: 1px solid var(--dsw-futu-border-default, #e3e6ea);
-  border-radius: 6px 0 0 6px;
-}
-
-.heatChip:last-child {
-  border-radius: 0 6px 6px 0;
-}
-
-.heatChip[aria-pressed='true'] {
-  color: #fff;
-  background: var(--dsw-futu-accent, #2563eb);
-  border-color: var(--dsw-futu-accent, #2563eb);
-}
-
-.heatChip[aria-pressed='true'][data-level='火'] { background: #f59e0b; border-color: #f59e0b; }
-.heatChip[aria-pressed='true'][data-level='热'] { background: #ef7d3a; border-color: #ef7d3a; }
-.heatChip[aria-pressed='true'][data-level='沸'] { background: #e5484d; border-color: #e5484d; }
-.heatChip[aria-pressed='true'][data-level='爆'] { background: #b4231f; border-color: #b4231f; }
-
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  flex: none;
-}
-
+.heatChip:first-child { border-left: 1px solid var(--dsw-futu-border-default); border-radius: var(--dsw-futu-radius-md) 0 0 var(--dsw-futu-radius-md); }
+.heatChip:last-child { border-radius: 0 var(--dsw-futu-radius-md) var(--dsw-futu-radius-md) 0; }
+.heatChip[aria-pressed='true'] { color: var(--dsw-futu-text-inverse); background: var(--dsw-futu-accent); border-color: var(--dsw-futu-accent); }
+.heatChip[aria-pressed='true'][data-level='火'] { background: var(--dsw-futu-vwap); border-color: var(--dsw-futu-vwap); }
+.heatChip[aria-pressed='true'][data-level='热'] { background: var(--dsw-futu-warn); border-color: var(--dsw-futu-warn); }
+.heatChip[aria-pressed='true'][data-level='沸'],
+.heatChip[aria-pressed='true'][data-level='爆'] { background: var(--dsw-futu-up); border-color: var(--dsw-futu-up); }
 .searchInput {
-  flex: 1 1 160px;
-  min-width: 120px;
-  height: 30px;
-  padding: 0 10px;
-  border: 1px solid var(--dsw-futu-border-default, #e3e6ea);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--dsw-futu-text-primary, #1a1e24);
-  font-size: 13px;
+  flex: 1 1 160px; min-width: 120px; height: 30px; padding: 0 10px;
+  border: 1px solid var(--dsw-futu-border-default); border-radius: var(--dsw-futu-radius-md);
+  background: transparent; color: var(--dsw-futu-text-primary); font-size: 13px;
 }
-
 .button {
-  appearance: none;
-  height: 30px;
-  padding: 0 12px;
-  border: 1px solid var(--dsw-futu-border-default, #e3e6ea);
-  border-radius: 6px;
-  background: transparent;
-  color: var(--dsw-futu-text-secondary, #5f6672);
-  font-size: 13px;
-  cursor: pointer;
+  appearance: none; height: 30px; padding: 0 12px; border: 1px solid var(--dsw-futu-border-default);
+  border-radius: var(--dsw-futu-radius-md); background: transparent; color: var(--dsw-futu-text-secondary); font-size: 13px; cursor: pointer;
 }
-
-.button:hover:not(:disabled) {
-  background: var(--dsw-futu-bg-surface-active, rgba(0, 0, 0, 0.06));
-}
-
-.button:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.empty,
-.error {
-  margin: 0;
-  padding: 12px 4px;
-  font-size: 13px;
-  color: var(--dsw-futu-text-secondary, #5f6672);
-  line-height: 1.6;
-}
-
-.error {
-  color: var(--dsw-alias-warning, #d97706);
-}
-
-.moreRow {
-  display: flex;
-  justify-content: center;
-  padding: 4px 0 12px;
-  flex: none;
-}
-
-.panel button:focus-visible,
-.panel input:focus-visible {
-  outline: 2px solid var(--dsw-futu-border-active, #3b82f6);
-  outline-offset: 1px;
-}
+.button:hover:not(:disabled) { background: var(--dsw-futu-bg-surface-active); }
+.button:disabled { opacity: 0.45; cursor: default; }
+.empty, .error { margin: 0; padding: 12px 4px; font-size: 13px; color: var(--dsw-futu-text-secondary); line-height: 1.6; }
+.error { color: var(--dsw-futu-warn); }
+.moreRow { display: flex; justify-content: center; padding: 4px 0 12px; flex: none; }
+.panel button:focus-visible, .panel input:focus-visible { outline: 2px solid var(--dsw-futu-border-active); outline-offset: 1px; }

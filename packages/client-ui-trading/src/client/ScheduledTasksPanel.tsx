@@ -1,31 +1,26 @@
 /**
- * 定时任务面板（3.0）：对话列容器的切换页签——竖条时钟按钮激活时原位
- * 替换对话列内容（同容器二选一，非并排非悬浮），再点收起还原对话。
- *
- * Host 权威语义（对齐 dsh-web dsh-task-board）：本组件只是异步视图——所有
- * 变更走 /tasks/action 幂等动作，服务端确认快照即新状态；SSE 'tasks' 失效
- * 信号 + 15 秒兜底轮询驱动刷新，关浏览器不影响宿主调度。
+ * Scheduled tasks right-rail panel (host-authoritative actions via /tasks/action + SSE + 15s poll).
  */
 import { useCallback, useEffect, useState } from 'react'
-import { isValidCron, nextRunAtMs } from '@dshtrading/api'
 import {
-  DEFAULT_SESSION_PERMISSION,
-  DEFAULT_TASK_AGENT_PRESET,
-  DEFAULT_TASK_PERMISSION,
-  permissionPending,
-  TASK_PERMISSIONS,
-  type TaskPermission,
-  type TaskRecord,
-  type TasksAction,
-  type TasksSnapshot,
+  DEFAULT_SESSION_PERMISSION, DEFAULT_TASK_AGENT_PRESET, DEFAULT_TASK_PERMISSION, TASK_PERMISSIONS,
+  isValidCron, nextRunAtMs, permissionPending,
+  type NewTaskInput, type TaskPermission, type TaskRecord, type TasksAction, type TasksSnapshot,
 } from '@dshtrading/api'
 import { subscribeTradingEvents } from './api.ts'
 import type { MarketLocaleKey } from './contract.ts'
+import { fetchTasksMeta, fetchTasksSnapshot, postTaskAction, type TasksMeta } from './tasks-api.ts'
+import { cx } from './ui-kit.tsx'
+import css from './session-rail.module.css'
 
-/**
- * 跳过原因 → 文案键的显式映射（不用字符串拼接：t() 的键是 MarketLocaleKey 联合类型，
- * 拼接会退化成 string 并失去编译期检查）。新增原因时这里与 contract.ts 一起加。
- */
+type Translate = (key: MarketLocaleKey) => string
+
+export interface ScheduledTasksPanelProps {
+  t: Translate
+  openSession(sessionId: string): void
+  close(): void
+}
+
 const SKIP_REASON_KEY = {
   'permission-pending': 'tasks.skip.permission-pending',
   capacity: 'tasks.skip.capacity',
@@ -33,27 +28,15 @@ const SKIP_REASON_KEY = {
   'registry-unavailable': 'tasks.skip.registry-unavailable',
   'gateway-unavailable': 'tasks.skip.gateway-unavailable',
 } as const satisfies Record<string, MarketLocaleKey>
-import { fetchTasksMeta, fetchTasksSnapshot, postTaskAction, type TasksMeta } from './tasks-api.ts'
-import css from './session-rail.module.css'
 
-/** 本包 locale 词典的 t 面（SessionRail 注入转发）。 */
-type Translate = (key: MarketLocaleKey) => string
-
-export interface ScheduledTasksPanelProps {
-  t: Translate
-  /** 执行历史「打开会话」：官方 sessions 通路（SessionRail 注入）。 */
-  openSession(sessionId: string): void
-  /** 关闭面板（竖条按钮收起）。 */
-  close(): void
-}
+const CRON_PRESETS: ReadonlyArray<readonly [string, MarketLocaleKey]> = [
+  ['0 9 * * *', 'tasks.preset.daily9'], ['0 * * * *', 'tasks.preset.hourly'],
+  ['*/10 * * * *', 'tasks.preset.tenMin'], ['0 9 * * 1', 'tasks.preset.weeklyMon9'],
+]
 
 const TIME_FORMAT = new Intl.DateTimeFormat(undefined, { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
+const fmtTime = (ts: number | undefined): string => (ts === undefined ? '—' : TIME_FORMAT.format(new Date(ts)))
 
-function fmtTime(ts: number | undefined): string {
-  return ts === undefined ? '—' : TIME_FORMAT.format(new Date(ts))
-}
-
-/** 定时任务面板。 */
 export function ScheduledTasksPanel({ t, openSession, close }: ScheduledTasksPanelProps) {
   const [snapshot, setSnapshot] = useState<TasksSnapshot | null>(null)
   const [meta, setMeta] = useState<TasksMeta | null>(null)
@@ -65,37 +48,22 @@ export function ScheduledTasksPanel({ t, openSession, close }: ScheduledTasksPan
   const reload = useCallback(async (): Promise<void> => {
     try {
       const [snap, m] = await Promise.all([fetchTasksSnapshot(), fetchTasksMeta()])
-      setSnapshot(snap)
-      setMeta(m)
-      setLoadError(false)
-    } catch {
-      setLoadError(true)
-    }
+      setSnapshot(snap); setMeta(m); setLoadError(false)
+    } catch { setLoadError(true) }
   }, [])
 
   useEffect(() => {
     void reload()
-    const unsubscribe = subscribeTradingEvents({ tasks: () => { void reload() } })
+    const unsub = subscribeTradingEvents({ tasks: () => { void reload() } })
     const timer = setInterval(() => { void reload() }, 15_000)
-    return () => {
-      unsubscribe()
-      clearInterval(timer)
-    }
+    return () => { unsub(); clearInterval(timer) }
   }, [reload])
 
-  /** 统一动作通道：服务端确认快照即新状态（失败抛错由调用方提示）。 */
   const act = useCallback(async (action: TasksAction): Promise<boolean> => {
     setBusy(true)
-    try {
-      setSnapshot(await postTaskAction(action))
-      setLoadError(false)
-      return true
-    } catch {
-      setLoadError(true)
-      return false
-    } finally {
-      setBusy(false)
-    }
+    try { setSnapshot(await postTaskAction(action)); setLoadError(false); return true }
+    catch { setLoadError(true); return false }
+    finally { setBusy(false) }
   }, [])
 
   const tasks = [...(snapshot?.tasks ?? [])].sort((a, b) => b.updatedAt - a.updatedAt)
@@ -106,130 +74,80 @@ export function ScheduledTasksPanel({ t, openSession, close }: ScheduledTasksPan
       <header className={css.tasksHead}>
         <strong className={css.tasksTitle}>{t('tasks.open')}</strong>
         <span className={css.tasksSpacer} />
-        <button type="button" className={css.tasksNewBtn} onClick={() => { setEditing('new') }} disabled={busy}>{t('tasks.new')}</button>
+        <button type="button" className={css.tasksNewBtn} onClick={() => setEditing('new')} disabled={busy}>{t('tasks.new')}</button>
         <button type="button" className={css.tasksCloseBtn} aria-label={t('tasks.close')} title={t('tasks.close')} onClick={close}>×</button>
       </header>
       <div className={css.tasksBody}>
         {loadError && <p className={css.tasksError}>{t('tasks.loadFailed')}</p>}
         {editing !== null ? (
-          <TaskEditor
-            t={t}
-            meta={meta}
-            task={editing === 'new' ? undefined : editing}
-            onDone={() => { setEditing(null); void reload() }}
-            onCancel={() => { setEditing(null) }}
-          />
+          <TaskEditor t={t} meta={meta} task={editing === 'new' ? undefined : editing} onDone={() => { setEditing(null); void reload() }} onCancel={() => setEditing(null)} />
         ) : tasks.length === 0 ? (
-          <div className={css.tasksEmpty}>
-            <p>{t('tasks.empty')}</p>
-            <p className={css.tasksEmptyHint}>{t('tasks.emptyHint')}</p>
-          </div>
+          <div className={css.tasksEmpty}><p>{t('tasks.empty')}</p><p className={css.tasksEmptyHint}>{t('tasks.emptyHint')}</p></div>
         ) : (
           <ul className={css.taskList}>
-            {tasks.map(task => (
-              <li key={task.id} className={css.taskItem}>
-                <div className={css.taskRowTop}>
-                  <span className={css.taskTitle} title={task.prompt}>{task.title}</span>
-                  {task.schedule === undefined
-                    ? undefined
-                    : (
+            {tasks.map(task => {
+              const pendingPerm = permissionPending(task, defaultPermission)
+              const running = task.executions.some(e => e.endedAt === undefined)
+              return (
+                <li key={task.id} className={css.taskItem}>
+                  <div className={css.taskRowTop}>
+                    <span className={css.taskTitle} title={task.prompt}>{task.title}</span>
+                    {task.schedule !== undefined && (
                       <button
-                        type="button"
-                        className={css.taskToggle}
-                        data-on={task.schedule.enabled ? 'true' : undefined}
-                        disabled={busy}
+                        type="button" className={css.taskToggle} data-on={task.schedule.enabled ? 'true' : undefined} disabled={busy}
                         onClick={() => { void act({ kind: 'set-schedule', taskId: task.id, patch: { enabled: !task.schedule?.enabled } }) }}
-                      >{task.schedule.enabled ? t('tasks.action.disable') : t('tasks.action.enable')}</button>
+                      >
+                        {t(task.schedule.enabled ? 'tasks.action.disable' : 'tasks.action.enable')}
+                      </button>
                     )}
-                </div>
-                <div className={css.taskMeta}>
-                  {task.schedule === undefined ? (
-                    <span>{t('tasks.schedule.manualOnly')}</span>
-                  ) : (
-                    <>
-                      <span className={css.taskChip}>{task.schedule.cron}</span>
-                      {task.schedule.enabled && task.schedule.nextRunAt !== undefined
-                        ? <span>{t('tasks.schedule.nextRun')} {fmtTime(task.schedule.nextRunAt)}</span>
-                        : undefined}
-                    </>
+                  </div>
+                  <div className={css.taskMeta}>
+                    {task.schedule === undefined ? <span>{t('tasks.schedule.manualOnly')}</span> : (
+                      <>
+                        <span className={css.taskChip}>{task.schedule.cron}</span>
+                        {task.schedule.enabled && task.schedule.nextRunAt !== undefined && <span>{t('tasks.schedule.nextRun')} {fmtTime(task.schedule.nextRunAt)}</span>}
+                      </>
+                    )}
+                    {task.schedule?.lastSkip !== undefined && (
+                      <span className={css.badgePending} title={`${fmtTime(task.schedule.lastSkip.triggerPoint)} ${t(SKIP_REASON_KEY[task.schedule.lastSkip.reason])}`}>
+                        {`${t('tasks.skip.label')} ${t(SKIP_REASON_KEY[task.schedule.lastSkip.reason])}`}
+                      </span>
+                    )}
+                    {pendingPerm && <span className={css.badgePending}>{t('tasks.permission.pending')}</span>}
+                    {running && <span className={css.badgeRunning}>{t('tasks.action.running')}</span>}
+                  </div>
+                  {pendingPerm && (
+                    <button type="button" className={css.confirmBtn} disabled={busy} onClick={() => { void act({ kind: 'confirm-permission', taskId: task.id }) }}>
+                      {t('tasks.permission.confirm')}
+                    </button>
                   )}
-                  {task.schedule?.lastSkip !== undefined && (
-                    <span
-                      className={css.badgePending}
-                      title={fmtTime(task.schedule.lastSkip.triggerPoint) + ' · ' + t(SKIP_REASON_KEY[task.schedule.lastSkip.reason])}
-                    >
-                      {t('tasks.skip.label') + ' · ' + t(SKIP_REASON_KEY[task.schedule.lastSkip.reason])}
-                    </span>
-                  )}
-                  {permissionPending(task, defaultPermission) && <span className={css.badgePending}>{t('tasks.permission.pending')}</span>}
-                  {task.executions.some(execution => execution.endedAt === undefined) && <span className={css.badgeRunning}>{t('tasks.action.running')}</span>}
-                </div>
-                {permissionPending(task, defaultPermission) && (
-                  <button
-                    type="button"
-                    className={css.confirmBtn}
-                    disabled={busy}
-                    onClick={() => { void act({ kind: 'confirm-permission', taskId: task.id }) }}
-                  >{t('tasks.permission.confirm')}</button>
-                )}
-                <div className={css.taskActions}>
-                  <button
-                    type="button"
-                    className={css.miniBtn}
-                    disabled={busy || permissionPending(task, defaultPermission) || task.executions.some(execution => execution.endedAt === undefined)}
-                    onClick={() => { void act({ kind: 'run', taskId: task.id }) }}
-                  >{t('tasks.action.run')}</button>
-                  <button type="button" className={css.miniBtn} disabled={busy} onClick={() => { setEditing(task) }}>{t('tasks.action.edit')}</button>
-                  <button type="button" className={css.miniBtn} onClick={() => { setExpanded(expanded === task.id ? null : task.id) }}>{t('tasks.action.history')}</button>
-                  <button
-                    type="button"
-                    className={css.miniBtnDanger}
-                    disabled={busy}
-                    onClick={() => {
-                      if (window.confirm(t('tasks.action.deleteConfirm'))) void act({ kind: 'delete', taskId: task.id })
-                    }}
-                  >{t('tasks.action.delete')}</button>
-                </div>
-                {expanded === task.id && (
-                  <ul className={css.execList}>
-                    {task.executions.length === 0
-                      ? <li className={css.execRow}>—</li>
-                      : [...task.executions].slice(-5).reverse().map(execution => (
-                        <li key={execution.id} className={css.execRow}>
-                          <span>{fmtTime(execution.startedAt)}</span>
-                          <span>{execution.trigger === 'cron' ? t('tasks.exec.trigger.cron') : t('tasks.exec.trigger.manual')}</span>
-                          <span
-                            className={
-                              execution.endedAt === undefined
-                                ? css.badgeRunning
-                                : execution.result === 'succeeded'
-                                  ? css.badgeOk
-                                  : css.badgeFail
-                            }
-                          >
-                            {execution.endedAt === undefined
-                              ? t('tasks.exec.running')
-                              : execution.result === 'succeeded'
-                                ? t('tasks.exec.succeeded')
-                                : execution.result === 'failed'
-                                  ? t('tasks.exec.failed')
-                                  : t('tasks.exec.cancelled')}
+                  <div className={css.taskActions}>
+                    <button type="button" className={css.miniBtn} disabled={busy || pendingPerm || running} onClick={() => { void act({ kind: 'run', taskId: task.id }) }}>{t('tasks.action.run')}</button>
+                    <button type="button" className={css.miniBtn} disabled={busy} onClick={() => setEditing(task)}>{t('tasks.action.edit')}</button>
+                    <button type="button" className={css.miniBtn} onClick={() => setExpanded(expanded === task.id ? null : task.id)}>{t('tasks.action.history')}</button>
+                    <button type="button" className={css.miniBtnDanger} disabled={busy} onClick={() => { if (window.confirm(t('tasks.action.deleteConfirm'))) void act({ kind: 'delete', taskId: task.id }) }}>{t('tasks.action.delete')}</button>
+                  </div>
+                  {expanded === task.id && (
+                    <ul className={css.execList}>
+                      {task.executions.length === 0 ? <li className={css.execRow}>—</li> : [...task.executions].slice(-5).reverse().map(ex => (
+                        <li key={ex.id} className={css.execRow}>
+                          <span>{fmtTime(ex.startedAt)}</span>
+                          <span>{t(ex.trigger === 'cron' ? 'tasks.exec.trigger.cron' : 'tasks.exec.trigger.manual')}</span>
+                          <span className={ex.endedAt === undefined ? css.badgeRunning : ex.result === 'succeeded' ? css.badgeOk : css.badgeFail}>
+                            {t(ex.endedAt === undefined ? 'tasks.exec.running' : ex.result === 'succeeded' ? 'tasks.exec.succeeded' : ex.result === 'failed' ? 'tasks.exec.failed' : 'tasks.exec.cancelled')}
                           </span>
-                          {execution.error !== undefined && <span className={css.execError} title={execution.error}>{execution.error}</span>}
-                          {/* 读取异常诊断（未收敛的观察备注）：让「为什么还挂着」在面板上可解释，
-                              而不是只躺在账本字段里。 */}
-                          {execution.note !== undefined && <span className={css.execError} title={execution.note}>{execution.note}</span>}
-                          {execution.sessionId !== undefined && execution.endedAt !== undefined && (
-                            <button type="button" className={css.miniBtn} onClick={() => { openSession(execution.sessionId ?? '') }}>
-                              {t('tasks.exec.openSession')}
-                            </button>
+                          {ex.error !== undefined && <span className={css.execError} title={ex.error}>{ex.error}</span>}
+                          {ex.note !== undefined && <span className={css.execError} title={ex.note}>{ex.note}</span>}
+                          {ex.sessionId !== undefined && ex.endedAt !== undefined && (
+                            <button type="button" className={css.miniBtn} onClick={() => openSession(ex.sessionId ?? '')}>{t('tasks.exec.openSession')}</button>
                           )}
                         </li>
                       ))}
-                  </ul>
-                )}
-              </li>
-            ))}
+                    </ul>
+                  )}
+                </li>
+              )
+            })}
           </ul>
         )}
       </div>
@@ -237,24 +155,12 @@ export function ScheduledTasksPanel({ t, openSession, close }: ScheduledTasksPan
   )
 }
 
-interface TaskEditorProps {
-  t: Translate
-  meta: TasksMeta | null
-  /** undefined = 新建；否则编辑既有任务。 */
-  task: TaskRecord | undefined
-  onDone(): void
-  onCancel(): void
-}
-
-/** 内联编辑器：新建与编辑共用（保存走 create/update 幂等动作）。 */
-function TaskEditor({ t, meta, task, onDone, onCancel }: TaskEditorProps) {
+function TaskEditor({ t, meta, task, onDone, onCancel }: { t: Translate; meta: TasksMeta | null; task: TaskRecord | undefined; onDone(): void; onCancel(): void }) {
   const [title, setTitle] = useState(task?.title ?? '')
   const [prompt, setPrompt] = useState(task?.prompt ?? '')
   const [scheduleEnabled, setScheduleEnabled] = useState(task?.schedule?.enabled ?? true)
   const [cron, setCron] = useState(task?.schedule?.cron ?? '0 9 * * *')
   const [workspaceId, setWorkspaceId] = useState(task?.workspaceId ?? '')
-  // 新建落插件默认（大师 + workspace-write，与账本 taskFromInput 的缺省一致，
-  // 表单所见即所存）；编辑既有任务保留其存储值，未钉住仍显示「跟随默认」。
   const [agentPreset, setAgentPreset] = useState(task === undefined ? DEFAULT_TASK_AGENT_PRESET : task.agentPreset ?? '')
   const [permission, setPermission] = useState<string>(task === undefined ? DEFAULT_TASK_PERMISSION : task.permission ?? '')
   const [busy, setBusy] = useState(false)
@@ -266,28 +172,22 @@ function TaskEditor({ t, meta, task, onDone, onCancel }: TaskEditorProps) {
 
   const save = async (): Promise<void> => {
     if (!titleValid || !cronValid || busy) return
-    setBusy(true)
-    setError(undefined)
+    setBusy(true); setError(undefined)
     const schedule = { enabled: scheduleEnabled, cron }
     try {
       if (task === undefined) {
-        const input: import('@dshtrading/api').NewTaskInput = {
-          title: title.trim(),
-          prompt,
-          schedule,
-          ...(workspaceId === '' ? {} : { workspaceId }),
-          ...(agentPreset === '' ? {} : { agentPreset }),
-          ...(permission === '' ? {} : { permission: permission as TaskPermission }),
+        const input: NewTaskInput = {
+          title: title.trim(), prompt, schedule,
+          ...(workspaceId !== '' ? { workspaceId } : {}),
+          ...(agentPreset !== '' ? { agentPreset } : {}),
+          ...(permission !== '' ? { permission: permission as TaskPermission } : {}),
         }
         await postTaskAction({ kind: 'create', id: crypto.randomUUID(), input })
       } else {
         await postTaskAction({
-          kind: 'update',
-          taskId: task.id,
+          kind: 'update', taskId: task.id,
           patch: {
-            title: title.trim(),
-            prompt,
-            schedule,
+            title: title.trim(), prompt, schedule,
             workspaceId: workspaceId === '' ? null : workspaceId,
             agentPreset: agentPreset === '' ? null : agentPreset,
             permission: permission === '' ? null : permission as TaskPermission,
@@ -295,112 +195,65 @@ function TaskEditor({ t, meta, task, onDone, onCancel }: TaskEditorProps) {
         })
       }
       onDone()
-    } catch {
-      setError(t('tasks.saveFailed'))
-    } finally {
-      setBusy(false)
-    }
+    } catch { setError(t('tasks.saveFailed')) }
+    finally { setBusy(false) }
   }
 
   return (
     <div className={css.taskForm}>
       <label className={css.formLabel}>
         {t('tasks.field.title')}
-        <input
-          type="text"
-          className={css.formInput}
-          value={title}
-          placeholder={t('tasks.field.titlePlaceholder')}
-          onChange={event => { setTitle(event.target.value) }}
-        />
+        <input type="text" className={css.formInput} value={title} placeholder={t('tasks.field.titlePlaceholder')} onChange={e => setTitle(e.target.value)} />
       </label>
       <label className={css.formLabel}>
         {t('tasks.field.prompt')}
-        <textarea
-          className={css.formTextarea}
-          value={prompt}
-          placeholder={t('tasks.field.promptPlaceholder')}
-          rows={5}
-          onChange={event => { setPrompt(event.target.value) }}
-        />
+        <textarea className={css.formTextarea} value={prompt} placeholder={t('tasks.field.promptPlaceholder')} rows={5} onChange={e => setPrompt(e.target.value)} />
       </label>
       <label className={css.formCheck}>
-        <input
-          type="checkbox"
-          checked={scheduleEnabled}
-          onChange={event => { setScheduleEnabled(event.target.checked) }}
-        />
+        <input type="checkbox" checked={scheduleEnabled} onChange={e => setScheduleEnabled(e.target.checked)} />
         <span>{t('tasks.schedule.enable')}</span>
       </label>
       {scheduleEnabled && (
         <>
           <label className={css.formLabel}>
             {t('tasks.schedule.cron')}
-            <input
-              type="text"
-              className={css.formInput + (cronValid ? '' : ' ' + css.formInputInvalid)}
-              value={cron}
-              onChange={event => { setCron(event.target.value) }}
-            />
+            <input type="text" className={cx(css.formInput, !cronValid && css.formInputInvalid)} value={cron} onChange={e => setCron(e.target.value)} />
           </label>
           {!cronValid && <p className={css.formError}>{t('tasks.schedule.cronInvalid')}</p>}
           <label className={css.formLabel}>
             {t('tasks.schedule.presets')}
-            <select
-              className={css.formSelect}
-              value=""
-              onChange={event => {
-                if (event.target.value !== '') setCron(event.target.value)
-              }}
-            >
+            <select className={css.formSelect} value="" onChange={e => { if (e.target.value !== '') setCron(e.target.value) }}>
               <option value="">{t('tasks.schedule.presets')}…</option>
-              <option value="0 9 * * *">{t('tasks.preset.daily9')}</option>
-              <option value="0 * * * *">{t('tasks.preset.hourly')}</option>
-              <option value="*/10 * * * *">{t('tasks.preset.tenMin')}</option>
-              <option value="0 9 * * 1">{t('tasks.preset.weeklyMon9')}</option>
+              {CRON_PRESETS.map(([expr, key]) => <option key={expr} value={expr}>{t(key)}</option>)}
             </select>
           </label>
-          <p className={css.formHint}>
-            {t('tasks.schedule.nextRun')}
-            {' '}
-            {nextRun === undefined ? '—' : fmtTime(nextRun)}
-          </p>
+          <p className={css.formHint}>{t('tasks.schedule.nextRun')} {nextRun === undefined ? '—' : fmtTime(nextRun)}</p>
         </>
       )}
       <label className={css.formLabel}>
         {t('tasks.field.workspace')}
-        <select className={css.formSelect} value={workspaceId} onChange={event => { setWorkspaceId(event.target.value) }}>
+        <select className={css.formSelect} value={workspaceId} onChange={e => setWorkspaceId(e.target.value)}>
           <option value="">{t('tasks.workspace.default')}</option>
-          {(meta?.workspaces ?? []).map(workspace => (
-            <option key={workspace.id} value={workspace.id}>{workspace.name ?? workspace.id}</option>
-          ))}
+          {(meta?.workspaces ?? []).map(w => <option key={w.id} value={w.id}>{w.name ?? w.id}</option>)}
         </select>
       </label>
       <label className={css.formLabel}>
         {t('tasks.field.agentPreset')}
-        <select className={css.formSelect} value={agentPreset} onChange={event => { setAgentPreset(event.target.value) }}>
+        <select className={css.formSelect} value={agentPreset} onChange={e => setAgentPreset(e.target.value)}>
           <option value="">{t('tasks.preset.default')}</option>
-          {(meta?.agentPresets ?? []).map(preset => (
-            <option key={preset.id} value={preset.id}>{preset.id}</option>
-          ))}
+          {(meta?.agentPresets ?? []).map(p => <option key={p.id} value={p.id}>{p.id}</option>)}
         </select>
       </label>
       <label className={css.formLabel}>
         {t('tasks.field.permission')}
-        <select className={css.formSelect} value={permission} onChange={event => { setPermission(event.target.value) }}>
-          {/* value='' = 不显式指定（新建落插件默认，编辑清除钉住回宿主默认）；
-              标签拼基准值与全量枚举区分，否则基准在枚举内时与同文本选项撞车。 */}
+        <select className={css.formSelect} value={permission} onChange={e => setPermission(e.target.value)}>
           <option value="">{`${t('tasks.permission.default')} (${meta === null ? DEFAULT_SESSION_PERMISSION : meta.sessionDefaultPermission})`}</option>
-          {TASK_PERMISSIONS.map(item => (
-            <option key={item} value={item}>{item}</option>
-          ))}
+          {TASK_PERMISSIONS.map(item => <option key={item} value={item}>{item}</option>)}
         </select>
       </label>
       {error !== undefined && <p className={css.formError}>{error}</p>}
       <div className={css.formActions}>
-        <button type="button" className={css.primaryBtn} disabled={busy || !titleValid || !cronValid} onClick={() => { void save() }}>
-          {t('tasks.action.save')}
-        </button>
+        <button type="button" className={css.primaryBtn} disabled={busy || !titleValid || !cronValid} onClick={() => { void save() }}>{t('tasks.action.save')}</button>
         <button type="button" className={css.miniBtn} disabled={busy} onClick={onCancel}>{t('tasks.action.cancel')}</button>
       </div>
     </div>

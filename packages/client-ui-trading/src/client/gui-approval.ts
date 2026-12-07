@@ -83,11 +83,6 @@ export function guiOrderActionKey(market: MarketId, input: GuiOrderInput): strin
   ].join('|')
 }
 
-/** 撤单动作的指纹（市场 + 订单 id 定位同一笔撤单）。 */
-export function guiCancelActionKey(market: MarketId, orderId: string): string {
-  return ['cancel', market, orderId].join('|')
-}
-
 /**
  * 结果分类：
  *   - `success`：订单已落地（意图完成，下次换新）；
@@ -152,39 +147,6 @@ export async function submitGuiOrder(submission: GuiOrderSubmission): Promise<Gu
     return result
   } catch (error) {
     // 抛错 = 结果未知：保留未决意图，用户重试仍是同一笔。
-    tracker.settle('unknown')
-    throw error
-  }
-}
-
-export interface GuiCancelSubmission {
-  readonly market: MarketId
-  readonly orderId: string
-  readonly symbol: string | undefined
-  readonly sessionId: string | undefined
-  readonly tracker: OrderIntentTracker
-  /** 撤单通路（真实调用点注入 `cancelGuiOrder`）。 */
-  readonly cancel: (
-    market: MarketId,
-    orderId: string,
-    symbol: string | undefined,
-    context: GuiOrderApprovalContext,
-  ) => Promise<boolean>
-}
-
-/**
- * 走一次 GUI 撤单的完整身份流程（与下单同门槛：同样带会话与稳定意图）。
- * @param submission - 市场、订单、会话读值、追踪器与撤单通路。
- * @returns 撤单是否成功（false 的归因只有宿主知道，故按未决处理以便重试续用意图）。
- */
-export async function submitGuiCancel(submission: GuiCancelSubmission): Promise<boolean> {
-  const { market, orderId, symbol, sessionId, tracker, cancel } = submission
-  const intentId = tracker.begin(guiCancelActionKey(market, orderId))
-  try {
-    const canceled = await cancel(market, orderId, symbol, { ...(sessionId === undefined ? {} : { sessionId }), intentId })
-    tracker.settle(canceled ? 'success' : 'unknown')
-    return canceled
-  } catch (error) {
     tracker.settle('unknown')
     throw error
   }

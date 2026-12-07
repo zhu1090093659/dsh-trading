@@ -5,9 +5,7 @@
  * packages/dsh-i18n 语言包构建期 import 本模块注册 zh-CN；scripts/i18n-audit.mjs
  * 静态加载本模块做 zh/en 键对齐与占位符对齐门禁。
  */
-import type { MarketLocaleKey } from './contract.ts'
-
-export const zh: Record<MarketLocaleKey, string> = {
+export const zh = {
       'tab.watch': '自选',
       'tab.crypto': '加密货币',
       'tab.us': '美股',
@@ -753,9 +751,9 @@ export const zh: Record<MarketLocaleKey, string> = {
       'multiQuote.pager.prev': '上一页',
       'multiQuote.pager.next': '下一页',
       'multiQuote.pager.range': '{start}-{end} / {total}',
-}
+} as const
 
-export const en: Record<MarketLocaleKey, string> = {
+export const en: Record<keyof typeof zh, string> = {
       'tab.watch': 'Watchlist',
       'tab.crypto': 'Crypto',
       'tab.us': 'US Stocks',

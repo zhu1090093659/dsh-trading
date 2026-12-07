@@ -10,7 +10,7 @@
  */
 import { createElement, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
-import '../src/client/tokens.css'
+import '../../dsh-i18n/src/ui/tokens.css'
 import '../src/client/shell-pad.css'
 import { createFoldStore, RIGHT_FOLD_KEY } from '../src/client/fold-store.ts'
 import { SessionRail } from '../src/client/SessionRail.tsx'

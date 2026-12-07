@@ -4,7 +4,7 @@
  */
 import { createElement, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import '../src/client/tokens.css'
+import '../../dsh-i18n/src/ui/tokens.css'
 import type { UpdateBadgeState } from '../src/client/api.ts'
 import type { MarketLocaleKey } from '../src/client/contract.ts'
 import { zh } from '../src/client/locales.ts'

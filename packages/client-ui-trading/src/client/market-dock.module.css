@@ -1,113 +1,27 @@
-/* MarketDock —— 左侧自选停靠面板容器（支持富途式展开与折叠竖条）。 */
-
+/* MarketDock: left watchlist dock container (expanded & folded rail). */
 .dock {
-  position: fixed;
-  /* 水平偏移必须显式钉死：fixed 无 left 时水平位置走浏览器「静态位置」
-     解析，在宿主 rtl 栅格下会被轨道几何变化（如 shell-pad.css 规则 14 文件
-     页签搬轨）甩到视口外，左侧自选栏整体消失。设计上 dock 恒贴左缘。 */
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 272px;
-  z-index: 25;
-  pointer-events: auto;
-  display: flex;
-  flex-direction: column;
-  --dock-dot-available: #ef4444;
-  --dock-dot-updating: var(--dsw-futu-accent, #2563eb);
-  --dock-dot-ready: #16a34a;
-  background: var(--dsw-futu-bg-base, #ffffff);
-  border-right: 1px solid var(--dsw-futu-border-default, #e3e6ea);
-  overflow: hidden;
-  transition: width 0.18s cubic-bezier(0.4, 0, 0.2, 1);
+  position: fixed; left: 0; top: 0; bottom: 0; width: 272px; z-index: 25; pointer-events: auto;
+  display: flex; flex-direction: column; background: var(--dsw-futu-bg-base);
+  border-right: 1px solid var(--dsw-futu-border-default); overflow: hidden;
 }
-
-:global(body[data-ds-dark-theme]) .dock,
-:global([data-theme='dark']) .dock,
-:global(:root[data-theme='dark']) .dock,
-:global(html.dark) .dock,
-:global(body.dark) .dock {
-  --dock-dot-ready: #4ade80;
-}
-
-.dock[data-folded='true'] {
-  width: 44px;
-}
-
-.rail {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-  padding: 10px 0;
-  height: 100%;
-  box-sizing: border-box;
-}
-
+.dock[data-folded='true'] { width: 44px; }
+.rail { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 10px 0; height: 100%; box-sizing: border-box; }
 .railButton {
-  appearance: none;
-  border: none;
-  background: transparent;
-  color: var(--dsw-futu-text-secondary, #5f6672);
-  width: 32px;
-  height: 32px;
-  padding: 0;
-  border-radius: var(--dsw-futu-radius-md, 6px);
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background 0.15s, color 0.15s;
+  appearance: none; border: none; background: transparent; color: var(--dsw-futu-text-secondary);
+  width: 32px; height: 32px; padding: 0; border-radius: var(--dsw-futu-radius-md); cursor: pointer;
+  display: inline-flex; align-items: center; justify-content: center;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
-
-.railButton:hover {
-  background: var(--dsw-futu-bg-surface-hover, rgba(0, 0, 0, 0.05));
-  color: var(--dsw-futu-text-primary, #1a1e24);
-}
-
-.railButton[aria-pressed='true'],
-.railButton[data-active='true'] {
-  background: var(--dsw-futu-bg-surface-active, rgba(0, 0, 0, 0.08));
-  color: var(--dsw-futu-text-primary, #1a1e24);
-}
-
-.railDivider {
-  width: 20px;
-  height: 1px;
-  margin: 4px 0;
-  flex: none;
-  background: var(--dsw-futu-border-default, #e3e6ea);
-}
-
-/* 底部动作沉底（3.0 自右缘竖条迁入）：更新入口用 margin-top:auto 把整组压到
-   底部，设置紧随其后，与展开态 MarketSidebar 底栏同位。 */
-.railUpdate {
-  margin-top: auto;
-  position: relative;
-  flex: none;
-}
-
-.railSettings {
-  flex: none;
-}
-
-/* 更新入口状态点（自动更新插件驱动）：空闲隐藏，待更新红点 / 更新中蓝点 / 已就绪绿点。 */
+.railButton:hover { background: var(--dsw-futu-bg-surface-hover); color: var(--dsw-futu-text-primary); }
+.railButton:focus-visible { outline: 2px solid var(--dsw-futu-border-active); outline-offset: 1px; }
+.railButton[aria-pressed='true'], .railButton[data-active='true'] { background: var(--dsw-futu-bg-surface-active); color: var(--dsw-futu-text-primary); }
+.railDivider { width: 20px; height: 1px; margin: 4px 0; flex: none; background: var(--dsw-futu-border-default); }
+.railUpdate { margin-top: auto; position: relative; flex: none; }
+.railSettings { flex: none; }
 .badgeDot {
-  position: absolute;
-  top: 5px;
-  right: 5px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--dock-dot-available);
-  box-shadow: 0 0 0 2px var(--dsw-futu-bg-surface, #fff);
-  pointer-events: none;
+  position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--dsw-futu-up); box-shadow: 0 0 0 2px var(--dsw-futu-bg-surface); pointer-events: none;
 }
-
-.badgeDot[data-status='updating'] {
-  background: var(--dock-dot-updating);
-}
-
-.badgeDot[data-status='ready'] {
-  background: var(--dock-dot-ready);
-}
+.badgeDot[data-status='updating'] { background: var(--dsw-futu-accent); }
+.badgeDot[data-status='ready'] { background: var(--dsw-futu-down); }
+@media (prefers-reduced-motion: reduce) { .railButton { transition: none; } }

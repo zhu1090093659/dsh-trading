@@ -19,7 +19,7 @@ import { createObservable, type SelectionState, type WatchlistGroupsState, type 
 import { zh } from '../src/client/locales.ts'
 import type { MarketLocaleKey } from '../src/client/contract.ts'
 import type { Instrument, Kline, MarketId, Ticker } from '../src/client/types.ts'
-import '../src/client/tokens.css'
+import '../../dsh-i18n/src/ui/tokens.css'
 
 const t = (key: MarketLocaleKey, params?: Record<string, unknown>): string => {
   const template = zh[key] as string

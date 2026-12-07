@@ -18,11 +18,6 @@ export const MARKET_TIMEZONE: Record<MarketId, string | null> = {
   global: null,
 }
 
-/** 该市场的本地时区（无交易日概念的市场返回 null）。 */
-export function marketTimezone(market: MarketId): string | null {
-  return MARKET_TIMEZONE[market]
-}
-
 const dayFmtCache = new Map<string, Intl.DateTimeFormat>()
 const clockFmtCache = new Map<string, Intl.DateTimeFormat>()
 

@@ -92,7 +92,7 @@ export function dispatchIndicatorGroups(input: {
         title: definition.title,
         pane: definition.pane,
         key: deps.instanceKey(instance),
-        outputs: definition.computeAux(klines, params, aux),
+        outputs: definition.computeAux!(klines, params, aux),
         ...(declared.some(key => input.liveKeys?.includes(key)) ? { live: true as const } : {}),
       })
       continue

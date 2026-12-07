@@ -1,43 +1,15 @@
-/* ChatResizeHandle —— 对话列左缘拖拽调宽手柄。宿主栅格 frame 上的
-   --dshtrading-chat-w 经继承可达（组件挂在 overlayLayer 子树），
-   right = 44px 竖条宽 + 对话列轨宽 = 对话列左缘，8px 条骑缝居中。 */
-
+/* ChatResizeHandle: drag handle on the left edge of the chat column. */
 .handle {
-  position: fixed;
-  top: 0;
-  bottom: 0;
+  position: fixed; top: 0; bottom: 0; width: 8px; z-index: 42;
   right: calc(44px + var(--dshtrading-chat-w, 380px) - 4px);
-  width: 8px;
-  z-index: 42;
-  cursor: col-resize;
-  background: transparent;
+  cursor: col-resize; background: transparent;
 }
-
-/* 焦点态不用默认 outline（竖条手柄用 2px 指示线更贴合右缘视觉）。 */
-.handle:focus-visible {
-  outline: none;
-}
-
-/* 定时任务/快讯页签激活（shell-pad.css 规则 11/13）：对话列被面板原位切换，
-   手柄失去锚点随之退场；复用 body 状态属性，不进 React 状态。 */
+.handle:focus-visible { outline: 2px solid var(--dsw-futu-border-active); outline-offset: -2px; }
 body[data-dshtrading-tasks-open='on'] .handle,
-body[data-dshtrading-flash-open='on'] .handle {
-  display: none !important;
-}
-
+body[data-dshtrading-flash-open='on'] .handle { display: none !important; }
 .handle::after {
-  content: '';
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 3px;
-  width: 2px;
-  background: transparent;
-  transition: background 120ms;
+  content: ''; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px;
+  background: transparent; transition: background-color 120ms ease;
 }
-
-.handle:hover::after,
-.handle:focus-visible::after,
-body[data-dshtrading-chat-resizing='on'] .handle::after {
-  background: var(--dsw-futu-border-active, #3b82f6);
-}
+.handle:hover::after, .handle:focus-visible::after,
+body[data-dshtrading-chat-resizing='on'] .handle::after { background: var(--dsw-futu-border-active); }

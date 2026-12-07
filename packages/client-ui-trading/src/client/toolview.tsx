@@ -29,13 +29,6 @@ function readCall(block: ToolCallOwnerProps['block']): { argsRaw: string; result
   return { argsRaw: block.argsRaw ?? '', resultText: null, isError: false }
 }
 
-/** 下单工具名 → 市场（us/cn/hk/crypto_place_order）。 */
-const ORDER_TOOL_RE = /^(crypto|us|cn|hk)_place_order$/
-
-export function isOrderTool(name: string): boolean {
-  return ORDER_TOOL_RE.test(name)
-}
-
 /** <market>_place_order 卡：订单参数 + 模拟/实盘/拒绝标识 + 参考价。 */
 export function OrderCard(props: CardProps) {
   const { block, t } = props

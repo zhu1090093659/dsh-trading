@@ -65,7 +65,7 @@ export function parsePlaceOrderPayload(argsRaw: string, resultText: string): Par
       symbol: asString(args.instId ?? args.symbol ?? args.ticker, '—'),
       side: asString(args.side, '—'),
       type: asString(args.type ?? args.orderType, '—'),
-      quantity: args.quantity ?? null,
+      quantity: typeof args.quantity === 'number' || typeof args.quantity === 'string' ? args.quantity : null,
       price: asNumber(args.price),
       referencePrice: null,
       message: asString(wire.message),

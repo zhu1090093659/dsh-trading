@@ -12,7 +12,7 @@ import type { ComponentType } from 'react'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { readJson, writeJson } from './store.ts'
 import { MULTI_QUOTE_STAGE_VIEW_ID, RESERVED_STAGE_VIEW_ID, stageViews } from './stage-views.ts'
-import { QuoteStage } from './QuoteStage.tsx'
+import { QuoteStage, type QuoteStageProps } from './QuoteStage.tsx'
 import { MultiQuoteStage } from './MultiQuoteStage.tsx'
 import type { MarketLocaleKey } from './contract.ts'
 import type { ChartState } from './chart-state.ts'
@@ -119,7 +119,7 @@ export function MiddleStage({
           quote 与 multi-quote 视图 = shell 内建（MiddleStage 直引——需要中栏全局
           selection/watchlists/指标动作面）；插件视图走 definition.render(props)。 */}
       {view === RESERVED_STAGE_VIEW_ID ? (
-        <QuoteStage {...({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId } as never)} />
+        <QuoteStage {...({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId } as unknown as QuoteStageProps)} />
       ) : view === MULTI_QUOTE_STAGE_VIEW_ID ? (
         <MultiQuoteStage
           t={t}
