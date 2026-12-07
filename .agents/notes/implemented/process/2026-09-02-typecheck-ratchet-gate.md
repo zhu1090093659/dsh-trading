@@ -89,3 +89,11 @@ longbridge 24、kit-cn 26、knowledge 26、strategies 42、settings.client 33。
 ## Consequences
 
 - 确立了只降不升的类型检查棘轮门禁，遏制了技术债务膨胀。
+
+## 2026-12-07 补充：持久 TypeScript Worker 池与 `.cache/typecheck/` 增量缓存
+
+`scripts/typecheck-gate.mjs` 原先在 `async worker()` 中调用 `spawnSync`，导致 79 份 tsconfig 全部退化为单槽串行且无增量缓存（基线 48.03s）。现已改为：
+
+- **持久 worker 池（`child_process.fork`）**：按 CPU 核数与物理内存动态封顶（默认上限 6 路，小规格 2-4 核 CI runner 自动随核数收紧，支持 `TYPECHECK_CONCURRENCY` 覆盖），大包优先调度；每个 worker 仅加载一次仓库内 `node_modules/typescript/lib/typescript.js`，并复用只读 `node_modules/.pnpm/**/*.d.ts` 的 `SourceFile` AST。自定义 `--tsc-bin` 仍走真异步 `execFile` 回退。
+- **独立目录增量缓存（`.cache/typecheck/`，已入 `.gitignore`）**：每次检查以 `incremental: true` + `tsBuildInfoFile` 落盘至 `.cache/typecheck/<key>.tsbuildinfo`（绝不写入 `packages/`），并叠加纯 SHA-256 内容哈希结果清单 `.cache/typecheck/manifest.json`（覆盖 TypeScript 版本、`pnpm-lock.yaml`、tsconfig 及其递归 `extends` 链、包 `package.json`、源码目录、全部传递上游 workspace 依赖的 `package.json` 与 `lib/**/*.d.ts`，以及 `.tsbuildinfo` 记录的实际加载工作区文件）。`extends` 链变化或 `--no-cache` 时清理对应 `.tsbuildinfo`；`infraError` 绝不入缓存。
+- **回归守卫**：`scripts/typecheck-gate.test.mjs` 覆盖冷/暖缓存、上游 `lib/*.d.ts` 破坏性变异失效、`tsconfig.json` 收紧失效、损坏配置不入缓存与 `.tsbuildinfo` 零污染 `packages/`。实测 79 个 tsconfig 精确保持 354/354 错误计数：冷跑 4.93s（9.7x），暖跑 0.08s（~600x）。

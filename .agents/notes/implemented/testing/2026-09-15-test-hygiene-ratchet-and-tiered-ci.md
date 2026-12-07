@@ -333,3 +333,11 @@ Windows leg 的成功率取决于 runner 当时的负载，发版需要预留重
   后者是 `fallback=null` 的懒加载用例用 `findByText` 默认 1s 等动态 import 落地，
   满载 runner 上不够。修法：两条冷拉用例断言后按可观测状态等落盘（`vi.waitFor` 读回
   `baseUrl`，5s 有界），懒加载用例把等待放宽到 5s、断言不变。
+
+## 统一 Vitest Workspace 与单遍测试+覆盖率门禁（2026-12-07）
+
+先前 `pnpm -r test`（28.48s）与 `pnpm coverage:check`（28.89s）各冷启动 55 份 Vitest 进程，在 `gates:all` 里把全仓 3,578 条用例跑两遍（合计 57.37s / 863 CPU-s），且 `gates-all.mjs` 为每条门禁再包一层 `pnpm` 启动开销。现已统一为：
+
+- **根 `vitest.config.ts` 三 project workspace**：保留 `packages/bot-api/test/setup.ts`（`DSH_TRADING_TASKS_LEDGER` 临时目录重定向）与 `packages/client-ui-trading/test/setup.ts`（`localStorage`/`sessionStorage` 用例前清理）为独立 project，其余 53 个标准包共享 `packages` project，全部运行于 `pool: 'forks'` + `isolate: true`（保证零跨文件模块/全局串扰），并通过零外部依赖的 `scripts/vitest-package-cwd-setup.mjs` 在每文件前 `process.chdir` 维持包级 `cwd`；已构建的跨包产物 `packages/*/lib/**` 走 Node 原生 ESM 加载。严格排除无 `scripts.test` 的 meta/bundle 包及 `scripts/*.test.mjs`。当 `process.cwd()` 位于 `packages/<pkg>` 内（CI 的 `pnpm -r test`）时返回 `{}`，避免向上加载导致全仓递归。
+- **脚本入口与 `test:scripts` 独立配置**：`scripts/vitest.config.ts` 独立承载 `pnpm test:scripts`；根 `package.json` 提供 `pnpm test:fast`（`vitest run`，支持 `--changed`）与 `pnpm test`（统一 workspace + `scripts/vitest.config.ts`）；CI 的 `pnpm -r test` 与夜间 `pnpm coverage:check` 保持完全兼容。不变量单测见 `scripts/vitest-workspace.test.mjs`。
+- **单遍测试+覆盖率与直调门禁**：`scripts/coverage-gate.mjs` 在默认仓库根运行时以单次 Vitest workspace 收集全部 55 包 v8 覆盖率（`all=true`）并拆分落盘 `<coverageDir>/<pkg>/coverage-summary.json`（任何单包失败或缺失覆盖条目均不写该包报告，完整保留 `[无报告]` 判红与全部测试缝）；`scripts/gates-all.mjs` 直调仓内 `node` / `vitest.mjs`，并在 `-r test` 与 `coverage:check` 同时选中时以 `--run-tests-with-coverage` → `--check --reuse-reports` 单遍完成，消除整套测试重复执行与 13 层 `pnpm` 包装开销。

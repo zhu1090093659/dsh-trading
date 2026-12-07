@@ -2,6 +2,7 @@ node_modules/
 lib/
 dist/
 .coverage/
+.cache/
 # 覆盖率 html 报告：.coverage/ 是门禁聚合目录，coverage/ 是 vitest 默认 html 输出
 # （2026-10-21 在覆盖率窗口里出现在 packages/client-ui-trading/coverage/，未跟踪且未忽略）。
 coverage/

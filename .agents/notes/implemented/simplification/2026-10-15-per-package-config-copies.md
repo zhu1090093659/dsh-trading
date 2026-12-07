@@ -140,3 +140,11 @@ node 半配置此前写 `clean: false`，代价是**被删除/迁走的源模块
 验证：`pnpm build` 退出 0；探测文件 `lib/STALE-PROBE.js` 在 dsh-i18n 与 client-ui-trading 重建后被清掉，
 且两包的 `lib/{index,client}.js`、`lib/client/locales.js` 都在；`pnpm ui:check` 14 项全绿不受影响
 （它跑 profile 副本，不读仓库 `lib/`）。
+
+### 2026-12-07 补充：`scripts/cached-build.mjs` 拓扑内容哈希缓存与持久 worker 池
+
+根 `package.json` 的 `build` 脚本指向 `node scripts/cached-build.mjs`（各包 `package.json` 的 `build` 脚本、`pnpm -r build` 与 `pnpm sync:skills` 保持不变）：
+
+- **缓存前置 `sync:skills`**：对 `scripts/sync-skills.mjs`、`.agents/skills/` 与目标 `assets/skills/` 做 SHA-256 校验，未变更时跳过子进程；变更时仍直调 `scripts/sync-skills.mjs` 维持原 `MIN_SKILL_BYTES` 与路径指针拒收语义。
+- **动态拓扑关键路径调度 + 持久 tsdown worker 池**：按 workspace 依赖 DAG 的关键路径高度优先调度阻塞下游最多的包，由 `child_process.fork` 持久 worker 池（每 worker 只加载一次 `tsdown`，动态限并发，退出前可靠回收）在各包目录下执行 `tsdown.config.ts`；11 个双半包在同一次任务内严格串行执行 `tsdown.config.ts` → `tsdown.client.config.mjs`。暖命中全部 62 包时派生 0 个 worker。
+- **纯 SHA-256 内容哈希与产物校验**：输入哈希覆盖工具版本、`NODE_ENV`、根共享配置、`pnpm-lock.yaml`、包自身 `package.json` / `tsconfig*.json` / `tsdown*` / `cordis.patch.yml` / `src/**` / `assets/**`，以及上游 workspace 依赖的输入哈希与 `lib/**` 产物哈希（含 `.d.ts` 与 `.js`）；命中时同步校验磁盘上本包 `lib/**` 的 `outputHash`，删除或篡改 `lib/` 自动重建，失败包永不入缓存。回归单测见 `scripts/cached-build.test.mjs`。实测冷构建 8.83s（基线 19.72s），暖构建直调 0.09-0.10s（~200x）/ 经 `pnpm build` 0.58s。

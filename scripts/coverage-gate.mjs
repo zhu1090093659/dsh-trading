@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * 覆盖率棘轮门禁（business-testing-ci §5）：逐包跑 v8 覆盖率，聚合成仓库级
+ * 覆盖率棘轮门禁（business-testing-ci §5）：跑 v8 覆盖率，聚合成仓库级
  * 分支/行/函数/语句四项指标，与 scripts/coverage-baseline.json 比较——任何一项
  * 下降即红（只许升不许降，与 typecheck / test-audit 棘轮同款）。
  *
@@ -10,19 +10,22 @@
  * 移出聚合），判红时又只看 dropped，于是"未验证"被印成"通过"并 exit 0。
  * 现在 failures 与 dropped 一起参与判定，且每个没有报告的包都会被点名。
  *
- * 口径说明（重要）：本仓是逐包 vitest（各包自带 vitest.config.ts 与 setupFiles），
- * 因此不能用一个 root vitest 进程统跑（会丢掉 client-ui-trading 的 setupFiles，
- * 让 tasks 账本写进真实 home）。这里逐包独立跑、再按 metric 的 total/covered 求和，
- * 得到仓库级加权百分比——跨包不会重复计数，因为 include 只取本包 src/**。
- *
- * --coverage.all 让「没被测到的源文件」按 0% 计入：这才是真实覆盖面，而不是
- * 「只统计测过的文件」的虚高数字。该指标是回归护栏，不是质量合格证——为什么
- * 有未覆盖分支，仍须按 §5 失败路径清单人工审计。
+ * 统一 workspace 口径（2026-12-07）：
+ *   仓库根 `vitest.config.ts` 用多 project 完整保留 `bot-api/test/setup.ts`、
+ *   `client-ui-trading/test/setup.ts`、包级 `process.cwd()` 与文件级隔离（`forks` +
+ *   `isolate: true`），因此本脚本在默认仓库根运行时以单次 Vitest workspace 跑批收集全部
+ *   55 个包的 v8 覆盖率（`--coverage.all` + `include=packages/<pkg>/src/**`），再按包拆分落盘
+ *   `<coverageDir>/<pkg>/coverage-summary.json`；任何包若出现用例失败或缺失覆盖条目，绝不
+ *   写出该包报告，确保 `[无报告]` 判红语义与逐包运行完全等价。
+ *   同时保留全部自定义测试缝（`--packages-dir` / `--vitest-bin` / `--reuse-reports` /
+ *   `--only` / `COVERAGE_LEGACY_PER_PKG=1`），并在 `gates:all` 下支持 `--run-tests-with-coverage`
+ *   单遍同时产出测试结论与覆盖率报告，避免整套测试跑两遍。
  *
  * 用法：
- *   node scripts/coverage-gate.mjs --check   # 门禁（CI nightly / gates:all）
- *   node scripts/coverage-gate.mjs --update  # 刷新基线，拒绝下调（需 --force 强降）
+ *   node scripts/coverage-gate.mjs --check                    # 门禁（CI nightly / 独立核对）
+ *   node scripts/coverage-gate.mjs --update                   # 刷新基线，拒绝下调（需 --force 强降）
  *   node scripts/coverage-gate.mjs --json
+ *   node scripts/coverage-gate.mjs --run-tests-with-coverage  # 单遍跑全仓测试并落盘逐包覆盖率（供 gates:all）
  *
  * 测试缝 / 子集核对（一律 `--名=值` 形式；缺省即仓库根口径）：
  *   --packages-dir=<dir>   包目录（每个含 package.json 的子目录算一个包）
@@ -32,12 +35,19 @@
  *   --reuse-reports        不重跑 vitest，直接聚合 coverage-dir 里已有的报告
  *   --only=a,b             只跑这些包；子集模式不与仓库级基线比百分比（% 只对全量
  *                          口径有意义），但「每个选中的包都必须有报告」照旧判红
- * 自测见 scripts/coverage-gate.test.mjs：用临时目录构造「某包无报告」的真实场景，
- * 不跑真覆盖率、不依赖机器负载。
  */
 import { execFile } from 'node:child_process'
-import { existsSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
+import { dirname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
@@ -45,21 +55,16 @@ const PACKAGES_DIR = join(ROOT, 'packages')
 const COVERAGE_DIR = join(ROOT, '.coverage')
 const BASELINE_PATH = join(ROOT, 'scripts', 'coverage-baseline.json')
 const METRICS = ['branches', 'lines', 'functions', 'statements']
-/**
- * 抖动容差（百分点）：逐包并行跑 v8 时，个别边界分支的计数在两次运行间会差
- * 1~2 个（11200 分支量级上约 0.01pp）。门禁必须是指纹不是骰子——用 0.2pp
- * 容差吸收计数抖动，真实回归（少跑一个测试文件通常掉 1pp 以上）照样红。
- * 注意：容差只作用于"指标下降"，**不作用于"没有报告"** —— 缺报告是缺证据，
- * 没有任何容差可以把"没跑出来"吸收成"通过"。
- */
 const TOLERANCE_PCT = 0.2
 const CONCURRENCY = 4
 const DEFAULT_VITEST = join(ROOT, 'node_modules', '.bin', process.platform === 'win32' ? 'vitest.cmd' : 'vitest')
+const DEFAULT_VITEST_MJS = join(ROOT, 'node_modules', 'vitest', 'vitest.mjs')
+const WORKSPACE_CONFIG = join(ROOT, 'vitest.config.ts')
 
 export function listCoverablePackages(packagesDir = PACKAGES_DIR, only = null) {
   const wanted = only === null ? null : new Set(only)
   const out = []
-  for (const name of readdirSync(packagesDir)) {
+  for (const name of readdirSync(packagesDir).sort()) {
     if (wanted !== null && !wanted.has(name)) continue
     const pkgPath = join(packagesDir, name, 'package.json')
     if (!existsSync(pkgPath)) continue
@@ -70,8 +75,61 @@ export function listCoverablePackages(packagesDir = PACKAGES_DIR, only = null) {
   return out
 }
 
-function runCoverage(pkg, options) {
-  return new Promise((resolve) => {
+function listNonCoverablePackageNames(packagesDir = PACKAGES_DIR) {
+  const out = []
+  for (const name of readdirSync(packagesDir).sort()) {
+    const pkgPath = join(packagesDir, name, 'package.json')
+    if (!existsSync(pkgPath)) continue
+    const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
+    if (pkg.scripts?.test === undefined) out.push(name)
+  }
+  return out
+}
+
+function hasSourceFiles(pkgDir) {
+  const srcDir = join(pkgDir, 'src')
+  if (!existsSync(srcDir)) return false
+  const stack = [srcDir]
+  while (stack.length > 0) {
+    const cur = stack.pop()
+    for (const entry of readdirSync(cur)) {
+      const full = join(cur, entry)
+      let st
+      try {
+        st = statSync(full)
+      } catch {
+        continue
+      }
+      if (st.isDirectory()) stack.push(full)
+      else if ((entry.endsWith('.ts') || entry.endsWith('.tsx')) && !entry.endsWith('.d.ts')) return true
+    }
+  }
+  return false
+}
+
+function hasTestFiles(pkgDir) {
+  const testDir = join(pkgDir, 'test')
+  if (!existsSync(testDir)) return false
+  const stack = [testDir]
+  while (stack.length > 0) {
+    const cur = stack.pop()
+    for (const entry of readdirSync(cur)) {
+      const full = join(cur, entry)
+      let st
+      try {
+        st = statSync(full)
+      } catch {
+        continue
+      }
+      if (st.isDirectory()) stack.push(full)
+      else if (/\.(?:test|spec)\.(?:[cm]?[jt]sx?)$/.test(entry)) return true
+    }
+  }
+  return false
+}
+
+function runCoverageLegacy(pkg, options) {
+  return new Promise((resolveRun) => {
     execFile(
       options.vitestBin,
       [
@@ -82,23 +140,202 @@ function runCoverage(pkg, options) {
         '--coverage.reporter=json-summary',
         `--coverage.reportsDirectory=${join(options.coverageDir, pkg.name)}`,
       ],
-      { cwd: pkg.dir, env: { ...process.env, CI: '1' } },
-      (error, stdout, stderr) => resolve({ pkg, error, stdout, stderr }),
+      { cwd: pkg.dir, env: { ...process.env, CI: '1' }, maxBuffer: 32 * 1024 * 1024 },
+      (error, stdout, stderr) => resolveRun({ pkg, error, stdout, stderr }),
     )
   })
 }
 
-/** 逐包跑覆盖率（CONCURRENCY 路并发），返回 包名 -> 本次运行的结果（含失败原因）。 */
-async function runAll(pkgs, options) {
+/** 逐包跑覆盖率（自定义 --packages-dir / --vitest-bin 测试缝与回退路径）。 */
+async function runAllLegacy(pkgs, options) {
   const runs = new Map()
   let cursor = 0
   await Promise.all(Array.from({ length: Math.min(CONCURRENCY, pkgs.length) }, async () => {
     while (cursor < pkgs.length) {
       const pkg = pkgs[cursor++]
-      runs.set(pkg.name, await runCoverage(pkg, options))
+      runs.set(pkg.name, await runCoverageLegacy(pkg, options))
     }
   }))
   return runs
+}
+
+function toPosix(p) {
+  return p.replace(/\\/g, '/')
+}
+
+/** 从绝对路径提取所属 `packages/<pkgName>`（大小写与分隔符安全）。 */
+function extractPackageName(absPath, packagesDirAbs) {
+  const norm = toPosix(resolve(absPath))
+  const prefix = toPosix(resolve(packagesDirAbs)) + '/'
+  if (!norm.startsWith(prefix)) return null
+  const rest = norm.slice(prefix.length)
+  return rest.split('/')[0] || null
+}
+
+function summarizePackageFiles(fileEntries) {
+  const total = {}
+  for (const metric of METRICS) {
+    let sumTotal = 0
+    let sumCovered = 0
+    let sumSkipped = 0
+    for (const [, entry] of fileEntries) {
+      const m = entry?.[metric]
+      if (!m) continue
+      sumTotal += m.total ?? 0
+      sumCovered += m.covered ?? 0
+      sumSkipped += m.skipped ?? 0
+    }
+    const pct = sumTotal === 0 ? 100 : Math.round((sumCovered / sumTotal) * 10000) / 100
+    total[metric] = { total: sumTotal, covered: sumCovered, skipped: sumSkipped, pct }
+  }
+  const out = { total }
+  for (const [filePath, entry] of fileEntries) out[filePath] = entry
+  return out
+}
+
+function shouldUseWorkspaceRunner(options) {
+  if (options.reuseReports) return false
+  if (process.env.COVERAGE_LEGACY_PER_PKG === '1') return false
+  if (!existsSync(WORKSPACE_CONFIG)) return false
+  if (resolve(options.packagesDir) !== resolve(PACKAGES_DIR)) return false
+  if (resolve(options.vitestBin) !== resolve(DEFAULT_VITEST)) return false
+  return true
+}
+
+/**
+ * 统一 workspace 单遍测试 + V8 覆盖率执行器：
+ *   1. 一次 Vitest workspace 进程跑完选中的全部包，同时输出 JSON 测试报告与 workspace 覆盖率摘要；
+ *   2. 按包把 `packages/<pkg>/src/**` 拆分为与逐包运行同格式的 `<coverageDir>/<pkg>/coverage-summary.json`；
+ *   3. 任何测试失败或缺失测试执行/覆盖率条目的包绝不写出其报告（fail-closed -> `[无报告]`）。
+ */
+export async function runWorkspaceCoverage(pkgs, options) {
+  const workspaceDir = join(options.coverageDir, '_workspace')
+  const jsonReportPath = join(workspaceDir, 'vitest-results.json')
+  mkdirSync(workspaceDir, { recursive: true })
+
+  const vitestArgs = [
+    'run',
+    '--config', WORKSPACE_CONFIG,
+    '--passWithNoTests',
+    '--reporter=dot',
+    '--reporter=json',
+    `--outputFile.json=${jsonReportPath}`,
+    '--coverage',
+    '--coverage.provider=v8',
+    '--coverage.all',
+    '--coverage.exclude=**/*.d.ts',
+    '--coverage.reporter=json-summary',
+    `--coverage.reportsDirectory=${workspaceDir}`,
+  ]
+
+  if (options.only !== null) {
+    for (const pkg of pkgs) {
+      vitestArgs.push(`--coverage.include=packages/${pkg.name}/src/**/*.ts`)
+      vitestArgs.push(`--coverage.include=packages/${pkg.name}/src/**/*.tsx`)
+    }
+    for (const pkg of pkgs) {
+      vitestArgs.push(`packages/${pkg.name}/test`)
+    }
+  } else {
+    vitestArgs.push('--coverage.include=packages/*/src/**/*.ts')
+    vitestArgs.push('--coverage.include=packages/*/src/**/*.tsx')
+    for (const excluded of listNonCoverablePackageNames(options.packagesDir)) {
+      vitestArgs.push(`--coverage.exclude=packages/${excluded}/**`)
+    }
+  }
+
+  const useNodeVitest =
+    resolve(options.vitestBin) === resolve(DEFAULT_VITEST) && existsSync(DEFAULT_VITEST_MJS)
+  const execCmd = useNodeVitest ? process.execPath : options.vitestBin
+  const execArgs = useNodeVitest ? [DEFAULT_VITEST_MJS, ...vitestArgs] : vitestArgs
+
+  const execRes = await new Promise((resolveRun) => {
+    execFile(
+      execCmd,
+      execArgs,
+      { cwd: ROOT, env: { ...process.env, CI: '1' }, maxBuffer: 64 * 1024 * 1024 },
+      (error, stdout, stderr) => resolveRun({ error, stdout, stderr }),
+    )
+  })
+
+  const runs = new Map()
+  const failedPackages = new Map()
+  const executedPackages = new Set()
+  let parsedResults = null
+
+  if (existsSync(jsonReportPath)) {
+    try {
+      parsedResults = JSON.parse(readFileSync(jsonReportPath, 'utf8'))
+      for (const suite of parsedResults.testResults ?? []) {
+        const pkgName = extractPackageName(suite.name ?? '', options.packagesDir)
+        if (!pkgName) continue
+        executedPackages.add(pkgName)
+        if (suite.status === 'failed') {
+          const msg = suite.message || 'test suite failed'
+          failedPackages.set(pkgName, msg.split('\n')[0].slice(0, 200))
+        }
+      }
+    } catch (err) {
+      for (const pkg of pkgs) {
+        runs.set(pkg.name, { pkg, error: new Error(`corrupt vitest json report: ${err.message}`), stdout: '', stderr: '' })
+      }
+      rmSync(workspaceDir, { recursive: true, force: true })
+      return { runs, execRes, parsedResults: null }
+    }
+  }
+
+  const summaryPath = join(workspaceDir, 'coverage-summary.json')
+  const rawSummary = existsSync(summaryPath) ? JSON.parse(readFileSync(summaryPath, 'utf8')) : null
+
+  const byPackage = new Map()
+  if (rawSummary) {
+    for (const [key, entry] of Object.entries(rawSummary)) {
+      if (key === 'total') continue
+      const pkgName = extractPackageName(key, options.packagesDir)
+      if (!pkgName) continue
+      const normKey = toPosix(resolve(key))
+      const srcMarker = `${toPosix(resolve(options.packagesDir, pkgName, 'src'))}/`
+      if (!normKey.startsWith(srcMarker)) continue
+      if (!byPackage.has(pkgName)) byPackage.set(pkgName, [])
+      byPackage.get(pkgName).push([key, entry])
+    }
+  }
+
+  for (const pkg of pkgs) {
+    const failedReason = failedPackages.get(pkg.name)
+    if (failedReason !== undefined) {
+      runs.set(pkg.name, { pkg, error: new Error(`vitest failed: ${failedReason}`), stdout: '', stderr: '' })
+      continue
+    }
+    if (parsedResults !== null && hasTestFiles(pkg.dir) && !executedPackages.has(pkg.name)) {
+      runs.set(pkg.name, { pkg, error: new Error('no test files executed in workspace run'), stdout: '', stderr: '' })
+      continue
+    }
+    if (!rawSummary) {
+      runs.set(pkg.name, {
+        pkg,
+        error: execRes.error ?? new Error('workspace vitest produced no coverage-summary.json'),
+        stdout: execRes.stdout,
+        stderr: execRes.stderr,
+      })
+      continue
+    }
+
+    const entries = byPackage.get(pkg.name) ?? []
+    if (entries.length === 0 && hasSourceFiles(pkg.dir)) {
+      runs.set(pkg.name, { pkg, error: new Error('no coverage entries collected for package src/'), stdout: '', stderr: '' })
+      continue
+    }
+
+    const pkgSummary = summarizePackageFiles(entries)
+    const pkgOutDir = join(options.coverageDir, pkg.name)
+    mkdirSync(pkgOutDir, { recursive: true })
+    writeFileSync(join(pkgOutDir, 'coverage-summary.json'), JSON.stringify(pkgSummary) + '\n')
+    runs.set(pkg.name, { pkg, error: null, stdout: '', stderr: '' })
+  }
+
+  rmSync(workspaceDir, { recursive: true, force: true })
+  return { runs, execRes, parsedResults }
 }
 
 /**
@@ -114,7 +351,15 @@ export async function aggregate(options = {}) {
     reuseReports: options.reuseReports ?? false,
   }
   const pkgs = listCoverablePackages(opts.packagesDir, opts.only)
-  const runs = opts.reuseReports ? new Map() : await runAll(pkgs, opts)
+  let runs = new Map()
+  if (!opts.reuseReports) {
+    if (shouldUseWorkspaceRunner(opts)) {
+      const ws = await runWorkspaceCoverage(pkgs, opts)
+      runs = ws.runs
+    } else {
+      runs = await runAllLegacy(pkgs, opts)
+    }
+  }
 
   const totals = Object.fromEntries(METRICS.map((m) => [m, { total: 0, covered: 0 }]))
   const perPackage = {}
@@ -202,8 +447,35 @@ function optionValue(args, name) {
   return hit === undefined ? undefined : hit.slice(name.length + 3)
 }
 
+async function runTestsWithCoverageMode(options) {
+  rmSync(options.coverageDir, { recursive: true, force: true })
+  const pkgs = listCoverablePackages(options.packagesDir, options.only)
+  const ws = await runWorkspaceCoverage(pkgs, options)
+  const passedSuites = ws.parsedResults?.numPassedTestSuites ?? 0
+  const failedSuites = ws.parsedResults?.numFailedTestSuites ?? 0
+  const passedTests = ws.parsedResults?.numPassedTests ?? 0
+  const failedTests = ws.parsedResults?.numFailedTests ?? 0
+  const skippedTests = ws.parsedResults?.numPendingTests ?? 0
+  const missingPkgs = [...ws.runs.values()].filter((r) => r.error !== null)
+
+  if (ws.execRes.error !== null || failedSuites > 0 || failedTests > 0 || missingPkgs.length > 0) {
+    if (ws.execRes.stdout) process.stdout.write(ws.execRes.stdout)
+    if (ws.execRes.stderr) process.stderr.write(ws.execRes.stderr)
+    process.stderr.write(
+      `[workspace-test+coverage] FAIL: ${passedSuites} passed suites, ${failedSuites} failed suites; ${passedTests} passed tests, ${failedTests} failed tests; ${missingPkgs.length} missing coverage package(s)\n`,
+    )
+    return 1
+  }
+
+  process.stdout.write(
+    `[workspace-test+coverage] PASS: ${pkgs.length} packages, ${passedSuites} test files, ${passedTests} passed (${skippedTests} skipped); coverage written to ${relative(ROOT, options.coverageDir) || '.coverage'}\n`,
+  )
+  return 0
+}
+
 function main() {
   const args = process.argv.slice(2)
+  const runTestsWithCoverage = args.includes('--run-tests-with-coverage')
   const mode = args.includes('--update') ? 'update' : 'check'
   const force = args.includes('--force')
   const asJson = args.includes('--json')
@@ -216,6 +488,11 @@ function main() {
     only: onlyRaw === undefined ? null : onlyRaw.split(',').map((name) => name.trim()).filter((name) => name !== ''),
     reuseReports: args.includes('--reuse-reports'),
   }
+
+  if (runTestsWithCoverage) {
+    return runTestsWithCoverageMode(options)
+  }
+
   // 报告目录是"本次运行"的产物：重跑前清空，免得上一轮的陈旧报告被当成本轮证据。
   // --reuse-reports（自测/复核已有报告）不清 —— 它就是为"聚合已有报告"存在的。
   if (!options.reuseReports) rmSync(options.coverageDir, { recursive: true, force: true })
@@ -224,7 +501,6 @@ function main() {
     process.stdout.write((asJson ? JSON.stringify(result, null, 2) : format(result)) + '\n')
 
     if (mode === 'update') {
-      // 无报告的包不许进基线：把"未验证"写进基线等于把它固化成"已验证"。
       if (result.failures.length > 0) {
         process.stderr.write('\n拒绝更新基线：\n' + formatVerdict({ dropped: [], missing: result.failures }) + '\n')
         process.stderr.write('先把这些包跑到能产出覆盖率报告，再刷新基线。\n')
@@ -248,8 +524,6 @@ function main() {
       return 0
     }
 
-    // 子集模式（--only）：百分比只有在全量口径下才与仓库级基线可比，故跳过比较；
-    // 但"每个被选中的包都必须有报告"照旧 —— 子集跑正是用来核对某几个包能否收集。
     const subset = options.only !== null
     let baseline = null
     if (!subset) {
@@ -275,12 +549,6 @@ function main() {
   })
 }
 
-/**
- * 是否作为主模块运行（被 import 时不跑 main）。
- * **必须 realpath 后再比**：经符号链接调用（macOS 的 /tmp、/var 都是链接）时 argv[1]
- * 与 import.meta.url 的文字形态不同，直接字符串比较会让门禁**一声不响地什么都不做、
- * 以 0 退出** —— 门禁最坏的失败形态（2026-10-02 实测复现）。
- */
 function isMainModule() {
   if (process.argv[1] === undefined) return false
   try {
