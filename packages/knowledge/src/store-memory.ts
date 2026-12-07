@@ -3,14 +3,17 @@
  */
 import type { KnowledgeCard, KnowledgeCardStore } from './types.ts'
 import { canonicalizeCardAuthor } from './authors.ts'
+import { KNOWLEDGE_STORE_SNAPSHOT, type SnapshotCapableKnowledgeStore, type StoreSnapshot } from './store-snapshot.ts'
 
 export function createMemoryKnowledgeCardStore(initialCards: readonly KnowledgeCard[] = []): KnowledgeCardStore {
   const map = new Map<string, KnowledgeCard>()
   for (const c of initialCards) {
     map.set(c.id, canonicalizeCardAuthor({ ...c }))
   }
+  let version = 1
+  let cachedSnapshot: StoreSnapshot | null = null
 
-  return {
+  const store: SnapshotCapableKnowledgeStore = {
     async list(): Promise<readonly KnowledgeCard[]> {
       return Array.from(map.values())
     },
@@ -28,12 +31,28 @@ export function createMemoryKnowledgeCardStore(initialCards: readonly KnowledgeC
     },
     async save(card: KnowledgeCard): Promise<void> {
       map.set(card.id, canonicalizeCardAuthor({ ...card }))
+      version += 1
+      cachedSnapshot = null
     },
     async saveMany(cards: readonly KnowledgeCard[]): Promise<void> {
       for (const card of cards) map.set(card.id, canonicalizeCardAuthor({ ...card }))
+      version += 1
+      cachedSnapshot = null
     },
     async delete(id: string): Promise<boolean> {
-      return map.delete(id)
+      const deleted = map.delete(id)
+      if (deleted) {
+        version += 1
+        cachedSnapshot = null
+      }
+      return deleted
+    },
+    async [KNOWLEDGE_STORE_SNAPSHOT](): Promise<StoreSnapshot> {
+      if (cachedSnapshot === null) {
+        cachedSnapshot = { version, cards: Array.from(map.values()) }
+      }
+      return cachedSnapshot
     },
   }
+  return store
 }

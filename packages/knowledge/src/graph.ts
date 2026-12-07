@@ -2,11 +2,8 @@
  * 知识图谱构建纯函数（对齐 docs/design/knowledge-graph.md §3）。
  *
  * 接收卡片集合，输出解耦的图结构 { nodes, links }。
- * 孤立节点保留（度为 0），多 tag 共享边合并并累加 weight。
- *
- * 2026-09-01 新增 tagHubs 模式（Obsidian 式）：标签聚合为 hub 节点，卡片只与
- * 自己的标签建边 + 显式 related 建边，不做 co-tag/co-author 全配对——大库下
- * 全配对是 O(n²) 边爆炸（实测 215 卡 ≈ 2 万+边），力导发散、画布不可读。
+ * 孤立节点保留（度为 0），多 tag 共享边合并并累加 weight；
+ * tagHubs 模式为 Obsidian 式标签 hub 图；countGraphSummary 仅产出规模数字。
  */
 import type {
   BuildGraphOptions,
@@ -16,244 +13,383 @@ import type {
   KnowledgeGraphNode,
 } from './types.ts'
 
-export function buildGraph(
+const BITSET_MAX_NODES = 16_384
+
+function popcount32(x: number): number {
+  x = x - ((x >>> 1) & 0x55555555)
+  x = (x & 0x33333333) + ((x >>> 2) & 0x33333333)
+  return (((x + (x >>> 4)) & 0x0f0f0f0f) * 0x01010101) >>> 24
+}
+
+/** 退化输入含重复 card.id 时按唯一 id 建映射并去重边（保留输入节点顺序）。 */
+function buildGraphDeduplicated(
   cards: readonly KnowledgeCard[],
-  options: BuildGraphOptions = {},
+  opts: { coTag: boolean; coAuthor: boolean; tagHubs: boolean },
 ): KnowledgeGraphData {
-  const { coTag = true, coAuthor = true, tagHubs = false } = options
-
-  if (!cards || cards.length === 0) {
-    return { nodes: [], links: [] }
-  }
-
   const cardMap = new Map<string, KnowledgeCard>()
-  for (const c of cards) {
-    cardMap.set(c.id, c)
-  }
-
-  // 记录无向边的唯一 key -> KnowledgeGraphLink
+  for (const c of cards) cardMap.set(c.id, c)
   const linkMap = new Map<string, KnowledgeGraphLink>()
-
-  function makeLinkKey(id1: string, id2: string, kind: string): string {
-    const [a, b] = id1 < id2 ? [id1, id2] : [id2, id1]
-    return `${kind}:${a}:${b}`
+  const addLink = (a: string, b: string, kind: KnowledgeGraphLink['kind'], weight: number, ordered = false): void => {
+    const source = ordered ? a : (a < b ? a : b)
+    const target = ordered ? b : (a < b ? b : a)
+    const key = `${kind}:${a < b ? a : b}:${a < b ? b : a}`
+    if (kind !== 'related' || !linkMap.has(key)) linkMap.set(key, { source, target, kind, weight })
   }
-
-  // 0. Obsidian 式标签 hub 模式：标签聚合为 hub 节点，卡片只与自己的标签建边，
-  //    外加显式 related 边；跳过 co-tag/co-author 全配对。
-  if (tagHubs) {
-    for (const card of cards) {
-      if (card.related && Array.isArray(card.related)) {
-        for (const targetId of card.related) {
-          if (cardMap.has(targetId) && targetId !== card.id) {
-            const key = makeLinkKey(card.id, targetId, 'related')
-            if (!linkMap.has(key)) {
-              const [source, target] = card.id < targetId ? [card.id, targetId] : [targetId, card.id]
-              linkMap.set(key, { source, target, kind: 'related', weight: 2 })
-            }
-          }
-        }
-      }
+  for (const card of cards) {
+    if (Array.isArray(card.related)) {
+      for (const tid of card.related) if (cardMap.has(tid) && tid !== card.id) addLink(card.id, tid, 'related', 2)
+    }
+    if (opts.tagHubs) {
       const seen = new Set<string>()
       for (const tag of card.tags) {
         const name = (tag ?? '').trim()
         if (!name || seen.has(name)) continue
         seen.add(name)
-        const hubId = 'tag:' + name
-        linkMap.set(makeLinkKey(card.id, hubId, 'tag-hub'), {
-          source: card.id,
-          target: hubId,
-          kind: 'tag-hub',
-          weight: 1,
-        })
-      }
-    }
-
-    const hubLinks = Array.from(linkMap.values())
-
-    const degreeMap = new Map<string, number>()
-    for (const c of cards) degreeMap.set(c.id, 0)
-    for (const l of hubLinks) {
-      degreeMap.set(l.source, (degreeMap.get(l.source) ?? 0) + 1)
-      degreeMap.set(l.target, (degreeMap.get(l.target) ?? 0) + 1)
-    }
-
-    const cardNodes: KnowledgeGraphNode[] = cards.map((card) => ({
-      id: card.id,
-      label: card.title,
-      cluster: card.tags[0] ?? '未分类',
-      credibility: card.credibility,
-      degree: degreeMap.get(card.id) ?? 0,
-      type: 'card' as const,
-      raw: card,
-    }))
-    const hubNodes: KnowledgeGraphNode[] = [...degreeMap.keys()]
-      .filter((id) => id.startsWith('tag:'))
-      .map((id) => ({
-        id,
-        label: id.slice(4),
-        cluster: id.slice(4),
-        credibility: 'medium' as const,
-        degree: degreeMap.get(id) ?? 0,
-        type: 'tag' as const,
-      }))
-    return { nodes: [...cardNodes, ...hubNodes], links: hubLinks }
-  }
-  // 1. 显式 related 关联边
-  for (const card of cards) {
-    if (card.related && Array.isArray(card.related)) {
-      for (const targetId of card.related) {
-        if (cardMap.has(targetId) && targetId !== card.id) {
-          const key = makeLinkKey(card.id, targetId, 'related')
-          if (!linkMap.has(key)) {
-            const [source, target] = card.id < targetId ? [card.id, targetId] : [targetId, card.id]
-            linkMap.set(key, {
-              source,
-              target,
-              kind: 'related',
-              weight: 2, // 显式关联给予更高基准权重
-            })
-          }
-        }
+        addLink(card.id, 'tag:' + name, 'tag-hub', 1, true)
       }
     }
   }
-
-  // 2. 共享 tag (co-tag) 关联边
-  if (coTag) {
+  if (!opts.tagHubs) {
     for (let i = 0; i < cards.length; i++) {
-      const cardA = cards[i]
-      const tagsA = new Set(cardA.tags)
-
+      const a = cards[i]!
+      const tagsA = opts.coTag ? new Set(a.tags) : null
+      const authorA = opts.coAuthor ? a.source.author.trim() : ''
+      const validAuthor = authorA !== '' && authorA !== 'manual' && authorA !== '手工'
       for (let j = i + 1; j < cards.length; j++) {
-        const cardB = cards[j]
-        let sharedTagCount = 0
-        for (const t of cardB.tags) {
-          if (tagsA.has(t)) {
-            sharedTagCount++
-          }
+        const b = cards[j]!
+        if (tagsA !== null) {
+          let shared = 0
+          for (const t of b.tags) if (tagsA.has(t)) shared++
+          if (shared > 0) addLink(a.id, b.id, 'co-tag', shared)
         }
-
-        if (sharedTagCount > 0) {
-          const key = makeLinkKey(cardA.id, cardB.id, 'co-tag')
-          const [source, target] = cardA.id < cardB.id ? [cardA.id, cardB.id] : [cardB.id, cardA.id]
-          linkMap.set(key, {
-            source,
-            target,
-            kind: 'co-tag',
-            weight: sharedTagCount,
-          })
-        }
+        if (validAuthor && authorA === b.source.author.trim()) addLink(a.id, b.id, 'co-author', 1)
       }
     }
   }
-
-  // 3. 同作者 (co-author) 关联边
-  if (coAuthor) {
-    for (let i = 0; i < cards.length; i++) {
-      const cardA = cards[i]
-      const authorA = cardA.source.author.trim()
-      if (!authorA || authorA === 'manual' || authorA === '手工') continue
-
-      for (let j = i + 1; j < cards.length; j++) {
-        const cardB = cards[j]
-        const authorB = cardB.source.author.trim()
-        if (authorA === authorB) {
-          const key = makeLinkKey(cardA.id, cardB.id, 'co-author')
-          const [source, target] = cardA.id < cardB.id ? [cardA.id, cardB.id] : [cardB.id, cardA.id]
-          linkMap.set(key, {
-            source,
-            target,
-            kind: 'co-author',
-            weight: 1,
-          })
-        }
-      }
-    }
-  }
-
   const links = Array.from(linkMap.values())
-
-  // 4. 统计各节点度数 (degree)
-  const degreeMap = new Map<string, number>()
-  for (const c of cards) {
-    degreeMap.set(c.id, 0)
-  }
+  const deg = new Map<string, number>()
+  for (const c of cards) deg.set(c.id, 0)
   for (const l of links) {
-    degreeMap.set(l.source, (degreeMap.get(l.source) ?? 0) + 1)
-    degreeMap.set(l.target, (degreeMap.get(l.target) ?? 0) + 1)
+    deg.set(l.source, (deg.get(l.source) ?? 0) + 1)
+    deg.set(l.target, (deg.get(l.target) ?? 0) + 1)
   }
-
-  // 5. 构造节点
-  const nodes: KnowledgeGraphNode[] = cards.map((card) => ({
-    id: card.id,
-    label: card.title,
-    cluster: card.tags[0] ?? '未分类',
-    credibility: card.credibility,
-    degree: degreeMap.get(card.id) ?? 0,
-    raw: card,
+  const nodes: KnowledgeGraphNode[] = cards.map(card => ({
+    id: card.id, label: card.title, cluster: card.tags[0] ?? '未分类', credibility: card.credibility,
+    degree: deg.get(card.id) ?? 0, ...(opts.tagHubs ? { type: 'card' as const } : {}), raw: card,
   }))
-
+  if (opts.tagHubs) {
+    for (const [id, degree] of deg) {
+      if (id.startsWith('tag:')) {
+        nodes.push({ id, label: id.slice(4), cluster: id.slice(4), credibility: 'medium', degree, type: 'tag' })
+      }
+    }
+  }
   return { nodes, links }
 }
 
-/**
- * 只计数的图概要（knowledge_graph 工具专用）：与默认模式 buildGraph 的
- * { nodes.length, links.length } 严格同值，但不物化节点/边对象——
- * related 边 O(E) 键去重、co-author 边按作者分组 Σk(k-1)/2（同作者对唯一）、
- * co-tag 边按标签索引逐标签枚举对并全局去重 O(Σ k_t²)。工具只要规模数字时
- * 避免全配对边的对象分配（215 卡 ≈ 2 万+边对象的构建与丢弃）。
- */
-export function countGraphSummary(cards: readonly KnowledgeCard[]): { nodeCount: number; edgeCount: number } {
-  if (!cards || cards.length === 0) return { nodeCount: 0, edgeCount: 0 }
-  const ids = new Set<string>()
-  for (const c of cards) ids.add(c.id)
+export function buildGraph(
+  cards: readonly KnowledgeCard[],
+  options: BuildGraphOptions = {},
+): KnowledgeGraphData {
+  const { coTag = true, coAuthor = true, tagHubs = false } = options
+  if (!cards || cards.length === 0) return { nodes: [], links: [] }
 
-  // 显式 related 边（无向键去重；与 buildGraph 的 related 段同口径）
-  const related = new Set<string>()
-  for (const card of cards) {
-    if (!Array.isArray(card.related)) continue
-    for (const targetId of card.related) {
-      if (!ids.has(targetId) || targetId === card.id) continue
-      const [a, b] = card.id < targetId ? [card.id, targetId] : [targetId, card.id]
-      related.add(`${a}:${b}`)
+  const n = cards.length
+  const idToIdx = new Map<string, number>()
+  const ids = new Array<string>(n)
+  for (let i = 0; i < n; i++) {
+    const id = cards[i]!.id
+    ids[i] = id
+    idToIdx.set(id, i)
+  }
+  if (idToIdx.size !== n) return buildGraphDeduplicated(cards, { coTag, coAuthor, tagHubs })
+
+  const links: KnowledgeGraphLink[] = []
+  const degrees = new Int32Array(n)
+  const relatedSeen = new Set<number>()
+
+  const pushRelated = (i: number, related: readonly string[] | undefined): void => {
+    if (!Array.isArray(related) || related.length === 0) return
+    const idA = ids[i]!
+    for (let r = 0; r < related.length; r++) {
+      const targetId = related[r]!
+      const j = idToIdx.get(targetId)
+      if (j === undefined || j === i) continue
+      const pairKey = (i < j ? i : j) * n + (i < j ? j : i)
+      if (relatedSeen.has(pairKey)) continue
+      relatedSeen.add(pairKey)
+      links.push({ source: idA < targetId ? idA : targetId, target: idA < targetId ? targetId : idA, kind: 'related', weight: 2 })
+      degrees[i]! += 1
+      degrees[j]! += 1
     }
   }
 
-  // co-tag 边：标签 → 成员卡索引，逐标签枚举对；全局 Set 去重后的大小即边数。
-  // 卡内重复标签先去重（对齐 buildGraph 的 Set(cardA.tags) 语义，防自配对）。
-  const byTag = new Map<string, string[]>()
-  for (const card of cards) {
-    const seen = new Set<string>()
-    for (const tag of card.tags) {
-      if (seen.has(tag)) continue
-      seen.add(tag)
-      const members = byTag.get(tag)
-      if (members === undefined) byTag.set(tag, [card.id])
-      else members.push(card.id)
+  // 0. Obsidian 式标签 hub 模式（零字符串 linkKey）
+  if (tagHubs) {
+    const hubIdToIdx = new Map<string, number>()
+    const hubNames: string[] = []
+    const hubIds: string[] = []
+    const hubDegrees: number[] = []
+    const trimmedTags: string[] = []
+
+    for (let i = 0; i < n; i++) {
+      const card = cards[i]!
+      const idA = ids[i]!
+      pushRelated(i, card.related)
+      const tags = card.tags
+      trimmedTags.length = 0
+      for (let t = 0; t < tags.length; t++) {
+        const raw = tags[t]
+        const name = raw ? raw.trim() : ''
+        if (!name) continue
+        let dup = false
+        for (let k = 0; k < trimmedTags.length; k++) if (trimmedTags[k] === name) { dup = true; break }
+        if (dup) continue
+        trimmedTags.push(name)
+        let hIdx = hubIdToIdx.get(name)
+        let hubId: string
+        if (hIdx === undefined) {
+          hIdx = hubNames.length
+          hubId = 'tag:' + name
+          hubIdToIdx.set(name, hIdx)
+          hubNames.push(name)
+          hubIds.push(hubId)
+          hubDegrees.push(0)
+        } else {
+          hubId = hubIds[hIdx]!
+        }
+        links.push({ source: idA, target: hubId, kind: 'tag-hub', weight: 1 })
+        degrees[i]! += 1
+        hubDegrees[hIdx]! += 1
+      }
+    }
+
+    const nodes = new Array<KnowledgeGraphNode>(n + hubNames.length)
+    for (let i = 0; i < n; i++) {
+      const card = cards[i]!
+      nodes[i] = {
+        id: ids[i]!, label: card.title, cluster: card.tags[0] ?? '未分类',
+        credibility: card.credibility, degree: degrees[i]!, type: 'card', raw: card,
+      }
+    }
+    for (let h = 0; h < hubNames.length; h++) {
+      const name = hubNames[h]!
+      nodes[n + h] = { id: hubIds[h]!, label: name, cluster: name, credibility: 'medium', degree: hubDegrees[h]!, type: 'tag' }
+    }
+    return { nodes, links }
+  }
+
+  let idsSorted = true
+  for (let i = 1; i < n; i++) {
+    if (!(ids[i - 1]! < ids[i]!)) { idsSorted = false; break }
+  }
+
+  // 1. 显式 related 关联边
+  for (let i = 0; i < n; i++) pushRelated(i, cards[i]!.related)
+
+  // 2. 共享 tag (co-tag) 关联边：倒排索引 + 游标前推 + L1 紧凑累加器
+  if (coTag) {
+    const tagList: number[][] = []
+    const tagToId = new Map<string, number>()
+    const cardUniqueTagIds = new Array<number[]>(n)
+    for (let i = 0; i < n; i++) {
+      const tags = cards[i]!.tags
+      const uniqueIds: number[] = []
+      for (let t = 0; t < tags.length; t++) {
+        const tag = tags[t]!
+        let tid = tagToId.get(tag)
+        if (tid === undefined) {
+          tid = tagList.length
+          tagToId.set(tag, tid)
+          tagList.push([i])
+          uniqueIds.push(tid)
+        } else {
+          let dup = false
+          for (let u = 0; u < uniqueIds.length; u++) if (uniqueIds[u] === tid) { dup = true; break }
+          if (!dup) {
+            tagList[tid]!.push(i)
+            uniqueIds.push(tid)
+          }
+        }
+      }
+      cardUniqueTagIds[i] = uniqueIds
+    }
+    const cursors = new Int32Array(tagList.length)
+    const counts = new Uint16Array(n)
+    const touched = new Int32Array(n)
+    for (let i = 0; i < n; i++) {
+      const uniqueIds = cardUniqueTagIds[i]!
+      if (uniqueIds.length === 0) continue
+      let touchedLen = 0
+      for (let u = 0; u < uniqueIds.length; u++) {
+        const tid = uniqueIds[u]!
+        const posting = tagList[tid]!
+        let c = cursors[tid]!
+        while (c < posting.length && posting[c]! <= i) c++
+        cursors[tid] = c
+        for (let k = c; k < posting.length; k++) {
+          const j = posting[k]!
+          const prev = counts[j]!
+          if (prev === 0) touched[touchedLen++] = j
+          counts[j] = prev + 1
+        }
+      }
+      if (touchedLen === 0) continue
+      const idA = ids[i]!
+      let degI = degrees[i]!
+      for (let k = 0; k < touchedLen; k++) {
+        const j = touched[k]!
+        const weight = counts[j]!
+        counts[j] = 0
+        const idB = ids[j]!
+        if (idsSorted || idA < idB) links.push({ source: idA, target: idB, kind: 'co-tag', weight })
+        else links.push({ source: idB, target: idA, kind: 'co-tag', weight })
+        degI += 1
+        degrees[j]! += 1
+      }
+      degrees[i] = degI
     }
   }
-  const coTag = new Set<string>()
-  for (const members of byTag.values()) {
-    for (let i = 0; i < members.length; i++) {
-      for (let j = i + 1; j < members.length; j++) {
-        const a = members[i]!
-        const b = members[j]!
-        coTag.add(a < b ? `${a}:${b}` : `${b}:${a}`)
+
+  // 3. 同作者 (co-author) 关联边：O(N) 一次 trim 分组
+  if (coAuthor) {
+    const byAuthor = new Map<string, number[]>()
+    for (let i = 0; i < n; i++) {
+      const author = cards[i]!.source.author.trim()
+      if (!author || author === 'manual' || author === '手工') continue
+      const group = byAuthor.get(author)
+      if (group === undefined) byAuthor.set(author, [i])
+      else group.push(i)
+    }
+    for (const members of byAuthor.values()) {
+      for (let a = 0; a < members.length; a++) {
+        const i = members[a]!
+        const idA = ids[i]!
+        let degI = degrees[i]!
+        for (let b = a + 1; b < members.length; b++) {
+          const j = members[b]!
+          const idB = ids[j]!
+          if (idsSorted || idA < idB) links.push({ source: idA, target: idB, kind: 'co-author', weight: 1 })
+          else links.push({ source: idB, target: idA, kind: 'co-author', weight: 1 })
+          degI += 1
+          degrees[j]! += 1
+        }
+        degrees[i] = degI
       }
     }
   }
 
-  // co-author 边：同作者对唯一（空/'manual'/'手工' 不参与），Σ k(k-1)/2。
-  const byAuthor = new Map<string, number>()
-  for (const card of cards) {
-    const author = card.source.author.trim()
-    if (!author || author === 'manual' || author === '手工') continue
-    byAuthor.set(author, (byAuthor.get(author) ?? 0) + 1)
+  const nodes = new Array<KnowledgeGraphNode>(n)
+  for (let i = 0; i < n; i++) {
+    const card = cards[i]!
+    nodes[i] = {
+      id: ids[i]!, label: card.title, cluster: card.tags[0] ?? '未分类',
+      credibility: card.credibility, degree: degrees[i]!, raw: card,
+    }
   }
-  let coAuthor = 0
-  for (const k of byAuthor.values()) coAuthor += (k * (k - 1)) / 2
-
-  return { nodeCount: cards.length, edgeCount: related.size + coTag.size + coAuthor }
+  return { nodes, links }
 }
 
+/** 只计数的图概要（knowledge_graph 工具专用）：标签位图 + SWAR popcount，与 buildGraph 严格同值。 */
+export function countGraphSummary(cards: readonly KnowledgeCard[]): { nodeCount: number; edgeCount: number } {
+  if (!cards || cards.length === 0) return { nodeCount: 0, edgeCount: 0 }
+  const n = cards.length
+  const idToIdx = new Map<string, number>()
+  let uniqueCount = 0
+  for (let i = 0; i < n; i++) {
+    const id = cards[i]!.id
+    if (!idToIdx.has(id)) idToIdx.set(id, uniqueCount++)
+  }
+  const allUnique = uniqueCount === n
+
+  const related = new Set<number>()
+  const byAuthor = new Map<string, number>()
+  for (let i = 0; i < n; i++) {
+    const card = cards[i]!
+    const rel = card.related
+    if (Array.isArray(rel) && rel.length > 0) {
+      const idxA = allUnique ? i : idToIdx.get(card.id)!
+      for (let r = 0; r < rel.length; r++) {
+        const idxB = idToIdx.get(rel[r]!)
+        if (idxB === undefined || idxB === idxA) continue
+        related.add((idxA < idxB ? idxA : idxB) * uniqueCount + (idxA < idxB ? idxB : idxA))
+      }
+    }
+    const author = card.source.author.trim()
+    if (author && author !== 'manual' && author !== '手工') {
+      byAuthor.set(author, (byAuthor.get(author) ?? 0) + 1)
+    }
+  }
+
+  let coTagCount = 0
+  if (uniqueCount <= BITSET_MAX_NODES) {
+    const words = (uniqueCount + 31) >>> 5
+    const tagBits = new Map<string, Uint32Array>()
+    const cardBitsets = Array.from({ length: uniqueCount }, (): Uint32Array[] => [])
+    for (let i = 0; i < n; i++) {
+      const card = cards[i]!
+      const idx = allUnique ? i : idToIdx.get(card.id)!
+      const word = idx >>> 5
+      const bit = 1 << (idx & 31)
+      const list = cardBitsets[idx]!
+      for (let t = 0; t < card.tags.length; t++) {
+        const tag = card.tags[t]!
+        let bits = tagBits.get(tag)
+        if (bits === undefined) { bits = new Uint32Array(words); tagBits.set(tag, bits) }
+        if ((bits[word]! & bit) === 0) { bits[word] = bits[word]! | bit; list.push(bits) }
+      }
+    }
+    const row = new Uint32Array(words)
+    for (let i = 0; i < uniqueCount; i++) {
+      const list = cardBitsets[i]!
+      if (list.length === 0) continue
+      const startW = i >>> 5
+      let src: Uint32Array
+      if (list.length === 1) {
+        src = list[0]!
+      } else {
+        const b0 = list[0]!
+        for (let w = startW; w < words; w++) row[w] = b0[w]!
+        for (let k = 1; k < list.length; k++) {
+          const bk = list[k]!
+          for (let w = startW; w < words; w++) row[w] = row[w]! | bk[w]!
+        }
+        src = row
+      }
+      const bitPos = i & 31
+      if (bitPos < 31) {
+        const masked = src[startW]! & (~0 << (bitPos + 1))
+        if (masked !== 0) coTagCount += popcount32(masked)
+      }
+      for (let w = startW + 1; w < words; w++) {
+        const v = src[w]!
+        if (v !== 0) coTagCount += popcount32(v)
+      }
+    }
+  } else {
+    const byTag = new Map<string, number[]>()
+    for (let i = 0; i < n; i++) {
+      const idx = allUnique ? i : idToIdx.get(cards[i]!.id)!
+      for (const tag of new Set(cards[i]!.tags)) {
+        const members = byTag.get(tag)
+        if (members === undefined) byTag.set(tag, [idx])
+        else members.push(idx)
+      }
+    }
+    const pairs = new Set<number>()
+    for (const members of byTag.values()) {
+      for (let i = 0; i < members.length; i++) {
+        const a = members[i]!
+        for (let j = i + 1; j < members.length; j++) {
+          const b = members[j]!
+          if (a !== b) pairs.add((a < b ? a : b) * uniqueCount + (a < b ? b : a))
+        }
+      }
+    }
+    coTagCount = pairs.size
+  }
+
+  let coAuthor = 0
+  for (const k of byAuthor.values()) coAuthor += (k * (k - 1)) / 2
+  return { nodeCount: n, edgeCount: related.size + coTagCount + coAuthor }
+}

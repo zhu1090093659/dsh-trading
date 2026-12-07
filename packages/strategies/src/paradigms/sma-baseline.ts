@@ -4,7 +4,7 @@
  * 入场：收盘价站上 SMA200 牛市生命线，全仓持有。
  * 出场：收盘价跌破 SMA200 熊市防线，空仓避险。
  *
- * compute 自包含（内联滚动 SMA，与 @dshtrading/indicators math.ts 同式）：
+ * compute 自包含（单遍标量滚动 SMA，零中间数组分配，与 @dshtrading/indicators math.ts 同式）：
  * 策略管理（覆盖内置）可经 compute.toString() 导出完整可编译源码。
  */
 import type { StrategyDefinition, StrategySignal } from '../types.ts'
@@ -19,6 +19,9 @@ export const smaBaselineStrategy: StrategyDefinition = {
   ],
   compute(bars, params) {
     const period = Math.max(10, Math.round(params.period ?? 200))
+    const n = bars.length
+    const signals: StrategySignal[] = []
+    if (n < period) return signals
 
     // 价格文案小数位自适应（与 ../price-format.ts 同式；compute 需自包含）：
     // ≥1 默认 2 位，2 位舍入丢第 3 位有效小数时升 3 位
@@ -26,53 +29,58 @@ export const smaBaselineStrategy: StrategyDefinition = {
       if (!Number.isFinite(value)) return '—'
       const abs = Math.abs(value)
       if (abs < 1) return value.toFixed(abs >= 0.01 ? 4 : 6)
-      return value.toFixed(Math.abs(Number(value.toFixed(2)) - value) < 1e-9 ? 2 : 3)
+      const scaled = value * 100
+      return value.toFixed(Math.abs(Math.round(scaled) - scaled) < 1e-7 ? 2 : 3)
     }
 
-    const smaOf = (values: number[], period: number): Array<number | undefined> => {
-      const out: Array<number | undefined> = new Array(values.length).fill(undefined)
-      if (!Number.isFinite(period) || period < 1 || values.length < period) return out
-      let sum = 0
-      for (let index = 0; index < values.length; index++) {
-        sum += values[index] as number
-        if (index >= period) sum -= values[index - period] as number
-        if (index >= period - 1) out[index] = sum / period
-      }
-      return out
+    let sum = 0
+    let badCount = 0
+    for (let i = 0; i < period - 1; i++) {
+      const c = bars[i]!.close
+      if (c - c === 0) sum += c
+      else badCount++
     }
-
-    const closes = bars.map((b) => b.close)
-    const smaValues = smaOf(closes, period)
-    const signals: StrategySignal[] = []
     let inPosition = false
 
-    for (let i = period - 1; i < bars.length; i++) {
-      const currentClose = bars[i].close
-      const currentSma = smaValues[i]
-      if (currentSma === undefined) continue
+    for (let i = period - 1; i < n; i++) {
+      const bar = bars[i]!
+      const currentClose = bar.close
+      if (currentClose - currentClose === 0) sum += currentClose
+      else badCount++
+      if (i >= period) {
+        const old = bars[i - period]!.close
+        if (old - old === 0) sum -= old
+        else badCount--
+      }
+      if (badCount > 0) continue
 
+      const currentSma = sum / period
       if (!inPosition && currentClose > currentSma) {
+        const cText = fmtPrice(currentClose)
+        const sText = fmtPrice(currentSma)
         signals.push({
           index: i,
-          time: bars[i].openTime,
+          time: bar.openTime,
           action: 'entry',
           direction: 'long',
           price: currentClose,
-          reason: `收盘价 (${fmtPrice(currentClose)}) 站上长期基线 SMA(${period}) (${fmtPrice(currentSma)})，确立多头趋势`,
+          reason: `收盘价 (${cText}) 站上长期基线 SMA(${period}) (${sText})，确立多头趋势`,
           reasonKey: 'strat.sma-baseline.reason.entry',
-          reasonParams: { close: fmtPrice(currentClose), period, sma: fmtPrice(currentSma) },
+          reasonParams: { close: cText, period, sma: sText },
         })
         inPosition = true
       } else if (inPosition && currentClose < currentSma) {
+        const cText = fmtPrice(currentClose)
+        const sText = fmtPrice(currentSma)
         signals.push({
           index: i,
-          time: bars[i].openTime,
+          time: bar.openTime,
           action: 'exit',
           direction: 'flat',
           price: currentClose,
-          reason: `收盘价 (${fmtPrice(currentClose)}) 跌破长期基线 SMA(${period}) (${fmtPrice(currentSma)})，转入防御避险`,
+          reason: `收盘价 (${cText}) 跌破长期基线 SMA(${period}) (${sText})，转入防御避险`,
           reasonKey: 'strat.sma-baseline.reason.exit',
-          reasonParams: { close: fmtPrice(currentClose), period, sma: fmtPrice(currentSma) },
+          reasonParams: { close: cText, period, sma: sText },
         })
         inPosition = false
       }

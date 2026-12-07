@@ -4,7 +4,7 @@
  * 入场：近 12 个月（约 250 根日 K）累计收益 > 0 且价格高于年线，强动量做多。
  * 出场：动量转负或价格跌破年线，动量衰竭离场。
  *
- * compute 自包含（内联滚动 SMA，与 @dshtrading/indicators math.ts 同式）：
+ * compute 自包含（单遍标量滚动 SMA，零中间数组分配，与 @dshtrading/indicators math.ts 同式）：
  * 策略管理（覆盖内置）可经 compute.toString() 导出完整可编译源码。
  */
 import type { StrategyDefinition, StrategySignal } from '../types.ts'
@@ -19,6 +19,9 @@ export const momentum12mStrategy: StrategyDefinition = {
   ],
   compute(bars, params) {
     const lookback = Math.max(10, Math.round(params.lookbackBars ?? 250))
+    const n = bars.length
+    const signals: StrategySignal[] = []
+    if (n <= lookback) return signals
 
     // 价格文案小数位自适应（与 ../price-format.ts 同式；compute 需自包含）：
     // ≥1 默认 2 位，2 位舍入丢第 3 位有效小数时升 3 位
@@ -26,58 +29,59 @@ export const momentum12mStrategy: StrategyDefinition = {
       if (!Number.isFinite(value)) return '—'
       const abs = Math.abs(value)
       if (abs < 1) return value.toFixed(abs >= 0.01 ? 4 : 6)
-      return value.toFixed(Math.abs(Number(value.toFixed(2)) - value) < 1e-9 ? 2 : 3)
+      const scaled = value * 100
+      return value.toFixed(Math.abs(Math.round(scaled) - scaled) < 1e-7 ? 2 : 3)
     }
 
-    const smaOf = (values: number[], period: number): Array<number | undefined> => {
-      const out: Array<number | undefined> = new Array(values.length).fill(undefined)
-      if (!Number.isFinite(period) || period < 1 || values.length < period) return out
-      let sum = 0
-      for (let index = 0; index < values.length; index++) {
-        sum += values[index] as number
-        if (index >= period) sum -= values[index - period] as number
-        if (index >= period - 1) out[index] = sum / period
-      }
-      return out
+    let sum = 0
+    let badCount = 0
+    for (let i = 0; i < lookback; i++) {
+      const c = bars[i]!.close
+      if (c - c === 0) sum += c
+      else badCount++
     }
-
-    const closes = bars.map((b) => b.close)
-    const smaValues = smaOf(closes, lookback)
-    const signals: StrategySignal[] = []
     let inPosition = false
 
-    for (let i = lookback; i < bars.length; i++) {
-      const currentClose = bars[i].close
-      const pastClose = bars[i - lookback].close
-      const currentSma = smaValues[i]
+    for (let i = lookback; i < n; i++) {
+      const bar = bars[i]!
+      const currentClose = bar.close
+      const pastClose = bars[i - lookback]!.close
+      if (currentClose - currentClose === 0) sum += currentClose
+      else badCount++
+      if (pastClose - pastClose === 0) sum -= pastClose
+      else badCount--
+      if (badCount > 0 || pastClose <= 0) continue
 
-      if (pastClose <= 0 || currentSma === undefined) continue
-
+      const currentSma = sum / lookback
       const momentumReturn = (currentClose - pastClose) / pastClose
 
       if (!inPosition && momentumReturn > 0 && currentClose > currentSma) {
+        const pct = (momentumReturn * 100).toFixed(1)
+        const sText = fmtPrice(currentSma)
         signals.push({
           index: i,
-          time: bars[i].openTime,
+          time: bar.openTime,
           action: 'entry',
           direction: 'long',
           price: currentClose,
-          reason: `近 ${lookback} 周期动量为正 (+${(momentumReturn * 100).toFixed(1)}%) 且位于均线 (${fmtPrice(currentSma)}) 之上，确认强动量`,
+          reason: `近 ${lookback} 周期动量为正 (+${pct}%) 且位于均线 (${sText}) 之上，确认强动量`,
           reasonKey: 'strat.momentum-12m.reason.entry',
-          reasonParams: { n: lookback, pct: (momentumReturn * 100).toFixed(1), sma: fmtPrice(currentSma) },
+          reasonParams: { n: lookback, pct, sma: sText },
         })
         inPosition = true
       } else if (inPosition && (momentumReturn <= 0 || currentClose < currentSma)) {
         const exitCause = momentumReturn <= 0 ? '动量转为负值' : '跌破基准均线'
+        const pct = (momentumReturn * 100).toFixed(1)
+        const sText = fmtPrice(currentSma)
         signals.push({
           index: i,
-          time: bars[i].openTime,
+          time: bar.openTime,
           action: 'exit',
           direction: 'flat',
           price: currentClose,
-          reason: `${exitCause} (${(momentumReturn * 100).toFixed(1)}% / SMA ${fmtPrice(currentSma)})，动量衰减平仓`,
+          reason: `${exitCause} (${pct}% / SMA ${sText})，动量衰减平仓`,
           reasonKey: 'strat.momentum-12m.reason.exit',
-          reasonParams: { cause: momentumReturn <= 0 ? 'momentumNegative' : 'belowBaseline', pct: (momentumReturn * 100).toFixed(1), sma: fmtPrice(currentSma) },
+          reasonParams: { cause: momentumReturn <= 0 ? 'momentumNegative' : 'belowBaseline', pct, sma: sText },
         })
         inPosition = false
       }

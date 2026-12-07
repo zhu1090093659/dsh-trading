@@ -16,6 +16,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { dshHomeDir } from '@dshtrading/dsh-home'
 import { validateKnowledgeCard } from './validate.ts'
 import { createFileKnowledgeCardStore } from './knowledge-fs.ts'
+import { searchKnowledgeStore } from './store-snapshot.ts'
 import {
   createKnowledgeBundle,
   parseKnowledgeBundle,
@@ -325,7 +326,6 @@ export function createKnowledgeSearchTool(store: KnowledgeCardStore) {
         detail?: unknown
       }
 
-      const allCards = await store.list()
       const queryLower = typeof params.query === 'string' ? params.query.trim().toLowerCase() : ''
       const authorLower = typeof params.author === 'string' ? params.author.trim().toLowerCase() : ''
       const rawTags = typeof params.tags === 'string' ? params.tags.split(',').map((t) => t.trim().toLowerCase()).filter(Boolean) : []
@@ -345,67 +345,20 @@ export function createKnowledgeSearchTool(store: KnowledgeCardStore) {
       // detail=full 时单卡输出约 1-2KB：上限收口到 20，避免一次调用向上下文倾倒百卡全文。
       const effectiveLimit = detail === 'full' ? Math.min(limit, 20) : limit
 
-      const matched = allCards.filter((card) => {
-        if (targetSourceType && card.source.type !== targetSourceType) {
-          return false
-        }
-        if (targetCredibility && card.credibility !== targetCredibility) {
-          return false
-        }
-        if (updatedAfterMs !== undefined) {
-          const updatedAtMs = Date.parse(card.updatedAt)
-          if (Number.isNaN(updatedAtMs) || updatedAtMs < updatedAfterMs) return false
-        }
-        if (publishedAfterMs !== undefined) {
-          const publishedAt = card.source.publishedAt
-          const publishedAtMs = publishedAt === undefined ? Number.NaN : Date.parse(publishedAt)
-          if (Number.isNaN(publishedAtMs) || publishedAtMs < publishedAfterMs) return false
-        }
-        if (targetCluster && (card.tags[0] ?? '').trim().toLowerCase() !== targetCluster) {
-          return false
-        }
-        if (authorLower && !card.source.author.toLowerCase().includes(authorLower)) {
-          return false
-        }
-        if (rawTags.length > 0) {
-          const cardTagsLower = card.tags.map((t) => t.toLowerCase())
-          const hasOverlap = rawTags.some((t) => cardTagsLower.includes(t))
-          if (!hasOverlap) return false
-        }
-        if (queryLower) {
-          const titleMatch = card.title.toLowerCase().includes(queryLower)
-          const summaryMatch = card.summary.toLowerCase().includes(queryLower)
-          const claimsMatch = card.coreClaims.some((c) => c.toLowerCase().includes(queryLower))
-          const tagsMatch = card.tags.some((t) => t.toLowerCase().includes(queryLower))
-          const authorMatch = card.source.author.toLowerCase().includes(queryLower)
-          if (!titleMatch && !summaryMatch && !claimsMatch && !tagsMatch && !authorMatch) {
-            return false
-          }
-        }
-        return true
+      const { matchedCount, results } = await searchKnowledgeStore(store, {
+        queryLower,
+        authorLower,
+        rawTags,
+        targetCluster,
+        targetSourceType,
+        targetCredibility,
+        updatedAfterMs,
+        publishedAfterMs,
+        effectiveLimit,
       })
-
-      // 相关度排序：标签命中（受控主题词）权重最高，其次标题、核心论点、摘要/作者；
-      // 同分或无 query 时按 updatedAt 倒序。
-      const scored = matched.map((card) => {
-        let score = 0
-        if (queryLower) {
-          if (card.tags.some((t) => t.toLowerCase().includes(queryLower))) score += 4
-          if (card.title.toLowerCase().includes(queryLower)) score += 3
-          if (card.coreClaims.some((c) => c.toLowerCase().includes(queryLower))) score += 2
-          if (card.summary.toLowerCase().includes(queryLower)) score += 1
-          if (card.source.author.toLowerCase().includes(queryLower)) score += 1
-        }
-        return { card, score }
-      })
-      scored.sort((a, b) =>
-        b.score - a.score
-        || new Date(b.card.updatedAt).getTime() - new Date(a.card.updatedAt).getTime(),
-      )
-      const results = scored.slice(0, effectiveLimit).map((s) => s.card)
 
       const lines: string[] = [
-        `[knowledge_search] 匹配到 ${matched.length} 张卡片 (展示前 ${results.length} 项${detail === 'full' ? ', detail=full' : ''}):`,
+        `[knowledge_search] 匹配到 ${matchedCount} 张卡片 (展示前 ${results.length} 项${detail === 'full' ? ', detail=full' : ''}):`,
       ]
 
       for (const card of results) {

@@ -12,8 +12,8 @@ export function priceDigits(value: number | undefined): number {
   if (value === undefined || !Number.isFinite(value)) return 2
   const abs = Math.abs(value)
   if (abs < 1) return abs >= 0.01 ? 4 : 6
-  const rounded = Number(value.toFixed(2))
-  return Math.abs(rounded - value) < 1e-9 ? 2 : 3
+  const scaled = value * 100
+  return Math.abs(Math.round(scaled) - scaled) < 1e-7 ? 2 : 3
 }
 
 /** 价格文本：undefined/NaN → '—'，否则按 priceDigits 定点舍入。 */

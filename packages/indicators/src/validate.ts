@@ -476,45 +476,19 @@ function checkIndicatorTrialOutputs(outputs: unknown, barsLength: number): strin
   return undefined
 }
 
-export function validateCustomIndicator(raw: unknown, options?: { runner?: ComputeRunner; trialTimeoutMs?: number | undefined }): ValidationResult {
-  const checked = checkCustomIndicatorStructure(raw)
-  if (!checked.ok) return checked
-  const { id, title, pane, params, computeSource, defaultParamsMap, input } = checked
+type ValidatedStructure = Extract<ReturnType<typeof checkCustomIndicatorStructure>, { ok: true }>
 
-  const sampleScenarios = createSampleBars()
-  const scenarioNames: Array<keyof typeof sampleScenarios> = ['uptrend', 'downtrend', 'flat', 'gap', 'short']
-  const runner = options?.runner ?? defaultJsRunner
-  const trialTimeoutMs = options?.trialTimeoutMs ?? DEFAULT_TRIAL_TIMEOUT_MS
+const INDICATOR_SCENARIOS: ReadonlyArray<keyof ReturnType<typeof createSampleBars>> = [
+  'uptrend', 'downtrend', 'flat', 'gap', 'short',
+]
 
-  for (const scenario of scenarioNames) {
-    const bars = sampleScenarios[scenario]
-    let outputs: IndicatorOutput[]
-    try {
-      outputs = runner(computeSource, bars, defaultParamsMap, trialTimeoutMs)
-    } catch (error) {
-      return { ok: false, reason: `在 ${scenario} 样例数据上试算执行报错: ${String((error as { message?: string })?.message ?? error)}` }
-    }
-
-    const outputReason = checkIndicatorTrialOutputs(outputs, bars.length)
-    if (outputReason !== undefined) return { ok: false, reason: outputReason }
-  }
-
+function finalizeValidatedIndicator(checked: ValidatedStructure): ValidationResult {
+  const { id, title, pane, params, computeSource, input } = checked
   const computeFn = compileComputeSource(computeSource)
-
-  // 6. 默认适用范围（可选）：结构不合法即拒收——半截的 scope 表会让实例带着
-  // 无法解释的「适用/不适用」落地，比不写更糟。
   const defaultApplyScope = checkApplyScope(input.defaultApplyScope)
   if (defaultApplyScope.error !== undefined) return { ok: false, reason: defaultApplyScope.error }
-
-  const definition: IndicatorDefinition = {
-    id,
-    title,
-    pane,
-    params,
-    compute: computeFn,
-    ...(defaultApplyScope.scope !== undefined ? { defaultApplyScope: defaultApplyScope.scope } : {}),
-  }
-
+  const scopeExtra = defaultApplyScope.scope !== undefined ? { defaultApplyScope: defaultApplyScope.scope } : {}
+  const definition: IndicatorDefinition = { id, title, pane, params, compute: computeFn, ...scopeExtra }
   const record: CustomIndicatorRecord = {
     id,
     title,
@@ -523,10 +497,31 @@ export function validateCustomIndicator(raw: unknown, options?: { runner?: Compu
     computeSource,
     createdAt: typeof input.createdAt === 'number' ? input.createdAt : Date.now(),
     description: typeof input.description === 'string' ? input.description.trim() : undefined,
-    ...(defaultApplyScope.scope !== undefined ? { defaultApplyScope: defaultApplyScope.scope } : {}),
+    ...scopeExtra,
+  }
+  return { ok: true, definition, record }
+}
+
+export function validateCustomIndicator(raw: unknown, options?: { runner?: ComputeRunner; trialTimeoutMs?: number | undefined }): ValidationResult {
+  const checked = checkCustomIndicatorStructure(raw)
+  if (!checked.ok) return checked
+  const sampleScenarios = createSampleBars()
+  const runner = options?.runner ?? defaultJsRunner
+  const trialTimeoutMs = options?.trialTimeoutMs ?? DEFAULT_TRIAL_TIMEOUT_MS
+
+  for (const scenario of INDICATOR_SCENARIOS) {
+    const bars = sampleScenarios[scenario]
+    let outputs: IndicatorOutput[]
+    try {
+      outputs = runner(checked.computeSource, bars, checked.defaultParamsMap, trialTimeoutMs)
+    } catch (error) {
+      return { ok: false, reason: `在 ${scenario} 样例数据上试算执行报错: ${String((error as { message?: string })?.message ?? error)}` }
+    }
+    const outputReason = checkIndicatorTrialOutputs(outputs, bars.length)
+    if (outputReason !== undefined) return { ok: false, reason: outputReason }
   }
 
-  return { ok: true, definition, record }
+  return finalizeValidatedIndicator(checked)
 }
 
 /**
@@ -541,18 +536,15 @@ export async function validateCustomIndicatorAsync(
 ): Promise<ValidationResult> {
   const checked = checkCustomIndicatorStructure(raw)
   if (!checked.ok) return checked
-  const { id, title, pane, params, computeSource, defaultParamsMap, input } = checked
-
   const sampleScenarios = createSampleBars()
-  const scenarioNames: Array<keyof typeof sampleScenarios> = ['uptrend', 'downtrend', 'flat', 'gap', 'short']
   const runner = options?.runner ?? workerComputeRunner
   const trialTimeoutMs = options?.trialTimeoutMs ?? DEFAULT_TRIAL_TIMEOUT_MS
 
-  for (const scenario of scenarioNames) {
+  for (const scenario of INDICATOR_SCENARIOS) {
     const bars = sampleScenarios[scenario]
     let outputs: IndicatorOutput[]
     try {
-      outputs = await runner(computeSource, bars, { ...defaultParamsMap }, trialTimeoutMs) as IndicatorOutput[]
+      outputs = await runner(checked.computeSource, bars, { ...checked.defaultParamsMap }, trialTimeoutMs) as IndicatorOutput[]
     } catch (error) {
       return { ok: false, reason: `在 ${scenario} 样例数据上试算执行报错: ${String((error as { message?: string })?.message ?? error)}` }
     }
@@ -560,28 +552,5 @@ export async function validateCustomIndicatorAsync(
     if (outputReason !== undefined) return { ok: false, reason: outputReason }
   }
 
-  const computeFn = compileComputeSource(computeSource)
-  // 与同步入口同一套校验：客户端走的是这条（indicator-load 的 register 吃它的
-  // definition），默认适用范围漏在这里等于自定义指标永远拿不到这条通道。
-  const defaultApplyScope = checkApplyScope(input.defaultApplyScope)
-  if (defaultApplyScope.error !== undefined) return { ok: false, reason: defaultApplyScope.error }
-  const definition: IndicatorDefinition = {
-    id,
-    title,
-    pane,
-    params,
-    compute: computeFn,
-    ...(defaultApplyScope.scope !== undefined ? { defaultApplyScope: defaultApplyScope.scope } : {}),
-  }
-  const record: CustomIndicatorRecord = {
-    id,
-    title,
-    pane,
-    params,
-    computeSource,
-    createdAt: typeof input.createdAt === 'number' ? input.createdAt : Date.now(),
-    description: typeof input.description === 'string' ? input.description.trim() : undefined,
-    ...(defaultApplyScope.scope !== undefined ? { defaultApplyScope: defaultApplyScope.scope } : {}),
-  }
-  return { ok: true, definition, record }
+  return finalizeValidatedIndicator(checked)
 }

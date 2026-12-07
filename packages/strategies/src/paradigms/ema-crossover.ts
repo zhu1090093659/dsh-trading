@@ -4,7 +4,7 @@
  * 入场：EMA(fast) 上穿 EMA(slow) 金叉做多。
  * 出场：EMA(fast) 下穿 EMA(slow) 死叉离场。
  *
- * compute 自包含（内联标准 EMA，与 @dshtrading/indicators math.ts 同式）：
+ * compute 自包含（单遍标量双 EMA 融合，零中间数组分配，与 @dshtrading/indicators math.ts 同式）：
  * 策略管理（覆盖内置）可经 compute.toString() 导出完整可编译源码。
  */
 import type { StrategyDefinition, StrategySignal } from '../types.ts'
@@ -21,6 +21,9 @@ export const emaCrossoverStrategy: StrategyDefinition = {
   compute(bars, params) {
     const fastP = Math.max(2, Math.round(params.fastPeriod ?? 20))
     const slowP = Math.max(fastP + 1, Math.round(params.slowPeriod ?? 60))
+    const n = bars.length
+    const signals: StrategySignal[] = []
+    if (n <= slowP) return signals
 
     // 价格文案小数位自适应（与 ../price-format.ts 同式；compute 需自包含）：
     // ≥1 默认 2 位，2 位舍入丢第 3 位有效小数时升 3 位
@@ -28,73 +31,74 @@ export const emaCrossoverStrategy: StrategyDefinition = {
       if (!Number.isFinite(value)) return '—'
       const abs = Math.abs(value)
       if (abs < 1) return value.toFixed(abs >= 0.01 ? 4 : 6)
-      return value.toFixed(Math.abs(Number(value.toFixed(2)) - value) < 1e-9 ? 2 : 3)
+      const scaled = value * 100
+      return value.toFixed(Math.abs(Math.round(scaled) - scaled) < 1e-7 ? 2 : 3)
     }
 
-    const emaOf = (values: number[], period: number): Array<number | undefined> => {
-      const out: Array<number | undefined> = new Array(values.length).fill(undefined)
-      if (!Number.isFinite(period) || period < 1 || values.length < period) return out
-      const k = 2 / (period + 1)
-      let seed = 0
-      for (let index = 0; index < period; index++) seed += values[index] as number
-      let prev = seed / period
-      out[period - 1] = prev
-      for (let index = period; index < values.length; index++) {
-        prev = (values[index] as number) * k + prev * (1 - k)
-        out[index] = prev
-      }
-      return out
-    }
+    const kFast = 2 / (fastP + 1)
+    const oneMinusKFast = 1 - kFast
+    const kSlow = 2 / (slowP + 1)
+    const oneMinusKSlow = 1 - kSlow
 
-    const closes = bars.map((b) => b.close)
-    const fastEma = emaOf(closes, fastP)
-    const slowEma = emaOf(closes, slowP)
-    const signals: StrategySignal[] = []
+    let fastSeed = 0
+    let slowSeed = 0
+    for (let i = 0; i < fastP; i++) {
+      const c = bars[i]!.close
+      fastSeed += c
+      slowSeed += c
+    }
+    let currFast = fastSeed / fastP
+    for (let i = fastP; i < slowP; i++) {
+      const c = bars[i]!.close
+      currFast = c * kFast + currFast * oneMinusKFast
+      slowSeed += c
+    }
+    let currSlow = slowSeed / slowP
+    let prevFast = currFast
+    let prevSlow = currSlow
     let inPosition = false
 
-    for (let i = 1; i < bars.length; i++) {
-      const prevFast = fastEma[i - 1]
-      const prevSlow = slowEma[i - 1]
-      const currFast = fastEma[i]
-      const currSlow = slowEma[i]
-
-      if (
-        prevFast === undefined
-        || prevSlow === undefined
-        || currFast === undefined
-        || currSlow === undefined
-      ) {
-        continue
-      }
+    for (let i = slowP; i < n; i++) {
+      const bar = bars[i]!
+      const c = bar.close
+      currFast = c * kFast + currFast * oneMinusKFast
+      currSlow = c * kSlow + currSlow * oneMinusKSlow
 
       // 金叉判断
       if (!inPosition && prevFast <= prevSlow && currFast > currSlow) {
+        const fText = fmtPrice(currFast)
+        const sText = fmtPrice(currSlow)
         signals.push({
           index: i,
-          time: bars[i].openTime,
+          time: bar.openTime,
           action: 'entry',
           direction: 'long',
-          price: bars[i].close,
-          reason: `EMA(${fastP}) (${fmtPrice(currFast)}) 上穿 EMA(${slowP}) (${fmtPrice(currSlow)}) 形成金叉`,
+          price: c,
+          reason: `EMA(${fastP}) (${fText}) 上穿 EMA(${slowP}) (${sText}) 形成金叉`,
           reasonKey: 'strat.ema-crossover.reason.entry',
-          reasonParams: { fastP, fast: fmtPrice(currFast), slowP, slow: fmtPrice(currSlow) },
+          reasonParams: { fastP, fast: fText, slowP, slow: sText },
         })
         inPosition = true
       }
       // 死叉判断
       else if (inPosition && prevFast >= prevSlow && currFast < currSlow) {
+        const fText = fmtPrice(currFast)
+        const sText = fmtPrice(currSlow)
         signals.push({
           index: i,
-          time: bars[i].openTime,
+          time: bar.openTime,
           action: 'exit',
           direction: 'flat',
-          price: bars[i].close,
-          reason: `EMA(${fastP}) (${fmtPrice(currFast)}) 下穿 EMA(${slowP}) (${fmtPrice(currSlow)}) 形成死叉`,
+          price: c,
+          reason: `EMA(${fastP}) (${fText}) 下穿 EMA(${slowP}) (${sText}) 形成死叉`,
           reasonKey: 'strat.ema-crossover.reason.exit',
-          reasonParams: { fastP, fast: fmtPrice(currFast), slowP, slow: fmtPrice(currSlow) },
+          reasonParams: { fastP, fast: fText, slowP, slow: sText },
         })
         inPosition = false
       }
+
+      prevFast = currFast
+      prevSlow = currSlow
     }
 
     return signals

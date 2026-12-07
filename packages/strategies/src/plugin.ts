@@ -1,21 +1,11 @@
 /**
- * @dshtrading/strategies/plugin —— 策略 Agent 产出管线 host 半插件
+ * @dshtrading/strategies/plugin —— 策略与选股器 Agent 产出管线 host 半插件
  * （issue #31 / P2，dataplane 行同款先例：subpath 插件模块）。
  *
  * patch 行：id `dsh-trading-strategies` / name `@dshtrading/strategies/plugin`
  * （base 拥有该共享行——策略引擎市场无关，铁律 #4）。
  *
- * 职责：
- * - provide `tradingStrategies` 服务（file store 单实例：桥与工具共享同一缓存）。
- * - `strategy_author`：提交 → 结构/语法/试算/信号序列校验（vm 熔断）→ 落盘
- *   ~/.dsh/strategies/custom.json（tmp+rename 原子写）；写后 emit tradingEvents('strategies')。
- *   同 id 再提交即覆盖；id 为内置范式 → 覆盖该内置策略（策略管理，2026-09-07）。
- * - `strategy_delete` / `strategy_reset`：删除（自定义移除 / 内置落墓碑）与
- *   恢复出厂（清覆盖 + 墓碑），覆盖 + 墓碑模型见 management.ts。
- * - `strategy_backtest`：对策略（自定义 ∪ 6 大范式，经墓碑/覆盖合成）+ 标的
- *   + 周期跑纯函数引擎 run()，返回 8 指标 + 交易流水 + 净值曲线。
- *
- * 红线（铁律 #3）：策略层永不触发 place_order——本插件只读行情 + 本地回测。
+ * 红线（铁律 #3）：策略层永不触发 place_order——本插件只读行情 + 本地回测/扫描。
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { Service } from '@deepseek-ai/cordis'
@@ -31,26 +21,20 @@ import type { BuiltinTombstonesStore } from './builtin-tombstones.ts'
 import { isBuiltinStrategyId, isBuiltinScreenerId } from './management.ts'
 import { createFileCustomScreenerStore } from './custom-screener-fs.ts'
 import type { CustomScreenerRecord, CustomScreenerStore } from './custom-screener.ts'
-
-// 桥（client-ui-trading node 半）经本子路径取 file store（knowledge/tool 同款再导出先例）。
-export { createFileCustomStrategyStore }
-export { createFileBuiltinTombstonesStore }
-export { createFileCustomScreenerStore }
-export { isBuiltinStrategyId, isBuiltinScreenerId } from './management.ts'
-// 桥（node 半）保存策略/选股器前的落盘前校验入口（vm 熔断）。
-export { validateCustomStrategyNode, validateCustomScreenerNode } from './validate-node.ts'
 import { compileStrategySource } from './validate.ts'
 import { nodeScreenerEvaluateRunner, validateCustomStrategyNode, validateCustomScreenerNode } from './validate-node.ts'
 import type { BacktestResult, Kline, StrategyDefinition, StrategyHorizon, StrategyParamSpec } from './types.ts'
 import type { ScreenerColumnSpec, ScreenerDefinition } from './screeners/types.ts'
 
-/** Cordis 插件名 = patch 行 id（TEMPLATES §8），市场无关共享行命名空间。 */
-export const name = 'dsh-trading-strategies'
+export { createFileCustomStrategyStore }
+export { createFileBuiltinTombstonesStore }
+export { createFileCustomScreenerStore }
+export { isBuiltinStrategyId, isBuiltinScreenerId } from './management.ts'
+export { validateCustomStrategyNode, validateCustomScreenerNode } from './validate-node.ts'
 
-/** 本插件不硬依赖任何服务（headless 宿主零要求）；tools/注册表经 ctx.inject 声明。 */
+export const name = 'dsh-trading-strategies'
 export const inject: string[] = []
 
-/** 行情服务键映射（与 client-ui-trading/bridge 的 MARKET_SERVICE_KEYS 同词汇；本地副本避免跨包依赖）。 */
 const MARKET_SERVICE_KEYS: Record<string, string> = {
   crypto: 'tradingCryptoMarketData',
   us: 'tradingUsMarketData',
@@ -58,25 +42,20 @@ const MARKET_SERVICE_KEYS: Record<string, string> = {
   hk: 'tradingHkMarketData',
 }
 
-/** 默认存储路径：$DSH_HOME/strategies/custom.json（缺省 ~/.dsh）。 */
 export function defaultStorePath(): string {
   return path.join(dshHomeDir(), 'strategies', 'custom.json')
 }
 
-/** 默认墓碑路径：$DSH_HOME/strategies/builtin-tombstones.json（策略管理）。 */
 export function defaultTombstonesStorePath(): string {
   return path.join(dshHomeDir(), 'strategies', 'builtin-tombstones.json')
 }
 
-/** 默认自定义选股器路径：$DSH_HOME/strategies/custom-screeners.json（选股器管理）。 */
 export function defaultScreenerStorePath(): string {
   return path.join(dshHomeDir(), 'strategies', 'custom-screeners.json')
 }
 
-/** SDK 服务键：自定义策略 store 单实例（桥与工具共享同一缓存）。 */
 export const TRADING_STRATEGIES_KEY = 'tradingStrategies'
 
-/** tradingEvents 的最小发布面（鸭式，不定死接口；总线缺席时静默降级）。 */
 export interface TradingEventsPublisher {
   emit(store: 'strategies'): void
 }
@@ -85,7 +64,6 @@ function eventsOf(ctx: Context): TradingEventsPublisher | undefined {
   return (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingEvents', false) as TradingEventsPublisher | undefined
 }
 
-/** 注册表 + 老部署回退的行情解析面（与桥同款 registry-first 语义）。 */
 export interface StrategyMarketDataResolver {
   (market: string): MarketDataService | undefined
 }
@@ -95,24 +73,171 @@ export function createMarketDataResolver(ctx: Context): StrategyMarketDataResolv
     const registry = (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get?.('tradingMarketDataRegistry', false) as
       | { active(m: string): { service: MarketDataService } | undefined }
       | undefined
-    if (registry !== undefined) {
-      return registry.active(market)?.service
-    }
-    // 老部署回退：市场键直读（无 router/registry 的旧宿主）。
+    if (registry !== undefined) return registry.active(market)?.service
     const key = MARKET_SERVICE_KEYS[market]
     return key === undefined ? undefined : (ctx as unknown as { get?: (k: string) => unknown }).get?.(key) as MarketDataService | undefined
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* 策略 / 选股器工具共享执行骨架（保留下方 10 个字面 defineTool 声明）      */
+/* ------------------------------------------------------------------ */
+
+interface RosterMutableStore<T extends { id: string }> {
+  get(id: string): Promise<T | undefined>
+  save(record: T): Promise<void>
+  remove(id: string, archive?: boolean): Promise<boolean>
+}
+
+function parseJsonArraySafe<T>(raw: string): T[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? (parsed as T[]) : []
+  } catch {
+    return []
+  }
+}
+
+function formatParamSpecs(specs: readonly StrategyParamSpec[]) {
+  return specs.map(spec => ({ key: spec.key, label: spec.label, default: spec.default, min: spec.min, max: spec.max }))
+}
+
+function formatColumnSpecs(columns: readonly ScreenerColumnSpec[]) {
+  return columns.map(column => ({
+    key: column.key,
+    label: column.label,
+    ...(column.format !== undefined ? { format: column.format } : {}),
+  }))
+}
+
+async function isTombstoned(tombstones: BuiltinTombstonesStore | undefined, id: string): Promise<boolean> {
+  if (tombstones === undefined) return false
+  return (await tombstones.list()).includes(id)
+}
+
+async function persistAuthoredRecord<T extends { id: string }>(
+  store: RosterMutableStore<T>,
+  tombstones: BuiltinTombstonesStore | undefined,
+  record: T,
+  overridesBuiltin: boolean,
+  onWritten?: (record: T) => void,
+): Promise<void> {
+  if (overridesBuiltin) {
+    const previousOverride = await store.get(record.id)
+    if (previousOverride !== undefined) await store.remove(record.id, true)
+    await tombstones?.remove(record.id)
+  }
+  await store.save(record)
+  onWritten?.(record)
+}
+
+async function executeRosterDelete<T extends { id: string }>(
+  raw: unknown,
+  cfg: {
+    toolName: string
+    noun: 'strategy' | 'screener'
+    builtinHiddenText: string
+    resetTool: string
+    isBuiltin: (id: string) => boolean
+    store: RosterMutableStore<T>
+    tombstones?: BuiltinTombstonesStore
+    onDeleted?: (id: string, scope: 'custom' | 'builtin', removed: boolean) => void
+  },
+): Promise<string> {
+  const args = (raw ?? {}) as { id?: unknown }
+  const id = typeof args.id === 'string' ? args.id.trim() : ''
+  if (!id) throw new Error(`${cfg.toolName}: id is required`)
+  if (cfg.isBuiltin(id)) {
+    await cfg.tombstones?.add(id)
+    const discardedOverride = await cfg.store.remove(id, true)
+    cfg.onDeleted?.(id, 'builtin', true)
+    return JSON.stringify({
+      ok: true,
+      scope: 'builtin',
+      deleted: true,
+      discardedOverride,
+      note: `Built-in ${cfg.noun} "${id}" is now tombstoned — ${cfg.builtinHiddenText}. Call ${cfg.resetTool} to restore the factory default.`,
+    })
+  }
+  const removed = await cfg.store.remove(id)
+  cfg.onDeleted?.(id, 'custom', removed)
+  return JSON.stringify({
+    ok: true,
+    scope: 'custom',
+    deleted: removed,
+    note: removed
+      ? `Deleted custom ${cfg.noun} "${id}".`
+      : `"${id}" was not found in the custom ${cfg.noun} library (built-in ids are handled by tombstone — double-check the id).`,
+  })
+}
+
+async function executeRosterReset<T extends { id: string }>(
+  raw: unknown,
+  cfg: {
+    toolName: string
+    noun: 'strategy' | 'screener'
+    notBuiltinDesc: string
+    customPlural: string
+    deleteTool: string
+    isBuiltin: (id: string) => boolean
+    store: RosterMutableStore<T>
+    tombstones?: BuiltinTombstonesStore
+    onReset?: (id: string, changed: boolean) => void
+  },
+): Promise<string> {
+  const args = (raw ?? {}) as { id?: unknown }
+  const id = typeof args.id === 'string' ? args.id.trim() : ''
+  if (!id) throw new Error(`${cfg.toolName}: id is required`)
+  if (!cfg.isBuiltin(id)) {
+    throw new Error(
+      `${cfg.toolName}: "${id}" is not a ${cfg.notBuiltinDesc} id — custom ${cfg.customPlural} have no factory default; use ${cfg.deleteTool} to remove them`,
+    )
+  }
+  const removedOverride = await cfg.store.remove(id, true)
+  const liftedTombstone = await cfg.tombstones?.remove(id) ?? false
+  const changed = removedOverride || liftedTombstone
+  cfg.onReset?.(id, changed)
+  return JSON.stringify({
+    ok: true,
+    reset: true,
+    changed,
+    removedOverride,
+    liftedTombstone,
+    note: changed
+      ? `Built-in ${cfg.noun} "${id}" restored to factory default (override/tombstone cleared).`
+      : `"${id}" was already at factory default — nothing to restore.`,
+  })
+}
+
+function parseScreenerSpecs(record: CustomScreenerRecord): { params: StrategyParamSpec[]; columns: ScreenerColumnSpec[] } {
+  return {
+    params: parseJsonArraySafe<StrategyParamSpec>(record.paramsJson),
+    columns: parseJsonArraySafe<ScreenerColumnSpec>(record.columnsJson),
+  }
+}
+
+function screenerRecordEntry(record: CustomScreenerRecord) {
+  const { params, columns } = parseScreenerSpecs(record)
+  return {
+    id: record.id,
+    title: record.title,
+    summary: record.summary,
+    params: formatParamSpecs(params),
+    columns: formatColumnSpecs(columns),
+    createdAt: record.createdAt,
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* 策略工具族（5 个字面 defineTool 声明）                                 */
+/* ------------------------------------------------------------------ */
+
 export interface StrategyAuthorToolOptions {
   store: CustomStrategyStore
-  /** 可选：墓碑表（覆盖内置 id 时顺带恢复删除标记，策略管理语义）。 */
   tombstones?: BuiltinTombstonesStore
-  /** 可选：策略成功落盘后的回调（issue #30：事件总线 emit('strategies') 接线点）。 */
   onWritten?: (record: CustomStrategyRecord) => void
 }
 
-/** strategy_author 工厂（独立导出便于单测）。 */
 export function createStrategyAuthorTool(options: StrategyAuthorToolOptions) {
   const { store, tombstones, onWritten } = options
   return defineTool({
@@ -131,12 +256,12 @@ export function createStrategyAuthorTool(options: StrategyAuthorToolOptions) {
       title: {
         type: 'string',
         required: true,
-        description: 'Display name (1-32 chars), e.g. "double-MA stop loss and take profit".'
+        description: 'Display name (1-32 chars), e.g. "double-MA stop loss and take profit".',
       },
       horizon: {
         type: 'string',
         required: true,
-        description: 'Strategy horizon: "short" (intraday), "swing" (days to weeks) or "long" (months or more).'
+        description: 'Strategy horizon: "short" (intraday), "swing" (days to weeks) or "long" (months or more).',
       },
       summary: {
         type: 'string',
@@ -184,15 +309,7 @@ export function createStrategyAuthorTool(options: StrategyAuthorToolOptions) {
       }
 
       const overridesBuiltin = isBuiltinStrategyId(result.record.id)
-      if (overridesBuiltin) {
-        // 覆盖内置 = 恢复该 id 的删除标记（墓碑 + 覆盖并存无意义，author 即「要回它」）。
-        // 上一次覆盖记录将被本次 save 顶掉：先归档删除再落盘，旧修改可找回。
-        const previousOverride = await store.get(result.record.id)
-        if (previousOverride !== undefined) await store.remove(result.record.id, true)
-        await tombstones?.remove(result.record.id)
-      }
-      await store.save(result.record)
-      onWritten?.(result.record)
+      await persistAuthoredRecord(store, tombstones, result.record, overridesBuiltin, onWritten)
 
       const specSummary = result.definition.params.map(p => `${p.key}=${p.default}`).join(', ')
       const scopeNote = overridesBuiltin
@@ -209,15 +326,9 @@ export function createStrategyAuthorTool(options: StrategyAuthorToolOptions) {
 
 export interface StrategyListToolOptions {
   store: CustomStrategyStore
-  /** 可选：墓碑表（内置删除状态回显）。 */
   tombstones?: BuiltinTombstonesStore
 }
 
-/**
- * strategy_list 工厂（issue #86 / G3）：名册 + 覆盖 + 墓碑三态一次读全。
- * 此前 strategy_delete / strategy_backtest 都要 id 而 agent 拿不到 id，
- * 只能让用户口述或去读 ~/.dsh-trading/strategies/custom.json。
- */
 export function createStrategyListTool(options: StrategyListToolOptions) {
   return defineTool({
     name: 'strategy_list',
@@ -240,7 +351,7 @@ export function createStrategyListTool(options: StrategyListToolOptions) {
         name: definition.name,
         horizon: definition.horizon,
         summary: definition.summary,
-        params: definition.params.map(spec => ({ key: spec.key, label: spec.label, default: spec.default, min: spec.min, max: spec.max })),
+        params: formatParamSpecs(definition.params),
         overridden: overridden.has(definition.id),
         deleted: deleted.includes(definition.id),
       }))
@@ -253,34 +364,16 @@ export function createStrategyListTool(options: StrategyListToolOptions) {
           summary: record.summary,
           createdAt: record.createdAt,
         }))
-      // 墓碑表策略/选股器混装（'scr.' 前缀天然隔离 id 空间）：本工具只回本族的墓碑，
-      // 否则模型会把已删的内置选股器当成「已删的内置策略」（2026-09-08 审查 P2-6）。
-      const deletedStrategies = deleted.filter(id => isBuiltinStrategyId(id))
-      return JSON.stringify({ ok: true, paradigms, custom, deleted: deletedStrategies })
+      return JSON.stringify({ ok: true, paradigms, custom, deleted: deleted.filter(id => isBuiltinStrategyId(id)) })
     },
   })
 }
 
 export interface ScreenerListToolOptions {
   store: CustomScreenerStore
-  /** 可选：墓碑表（内置选股器删除状态回显）。 */
   tombstones?: BuiltinTombstonesStore
 }
 
-/** 选股器记录 → 名册条目（paramsJson/columnsJson 解析复用 parseScreenerSpecs，坏数据降级为空数组）。 */
-function screenerRecordEntry(record: CustomScreenerRecord) {
-  const { params, columns } = parseScreenerSpecs(record)
-  return {
-    id: record.id,
-    title: record.title,
-    summary: record.summary,
-    params: params.map(spec => ({ key: spec.key, label: spec.label, default: spec.default, min: spec.min, max: spec.max })),
-    columns: columns.map(column => ({ key: column.key, label: column.label, ...(column.format !== undefined ? { format: column.format } : {}) })),
-    createdAt: record.createdAt,
-  }
-}
-
-/** screener_list 工厂（issue #86 / G3）：选股器名册三态一次读全。 */
 export function createScreenerListTool(options: ScreenerListToolOptions) {
   return defineTool({
     name: 'screener_list',
@@ -302,43 +395,23 @@ export function createScreenerListTool(options: ScreenerListToolOptions) {
         id: definition.id,
         name: definition.name,
         summary: definition.summary,
-        params: definition.params.map(spec => ({ key: spec.key, label: spec.label, default: spec.default, min: spec.min, max: spec.max })),
-        columns: definition.columns.map(column => ({
-          key: column.key,
-          label: column.label,
-          ...(column.format !== undefined ? { format: column.format } : {}),
-        })),
+        params: formatParamSpecs(definition.params),
+        columns: formatColumnSpecs(definition.columns),
         overridden: overridden.has(definition.id),
         deleted: deleted.includes(definition.id),
       }))
-      const custom = records
-        .filter(record => !isBuiltinScreenerId(record.id))
-        .map(record => screenerRecordEntry(record))
-      // 只回选股器族的墓碑（与 strategy_list 对称，2026-09-08 审查 P2-6）。
-      const deletedScreeners = deleted.filter(id => isBuiltinScreenerId(id))
-      return JSON.stringify({ ok: true, paradigms, custom, deleted: deletedScreeners })
+      const custom = records.filter(record => !isBuiltinScreenerId(record.id)).map(screenerRecordEntry)
+      return JSON.stringify({ ok: true, paradigms, custom, deleted: deleted.filter(id => isBuiltinScreenerId(id)) })
     },
   })
 }
 
 export interface StrategyBacktestToolOptions {
   store: CustomStrategyStore
-  /** 可选：墓碑表（内置删除后回测拒绝并引导恢复，策略管理语义）。 */
   tombstones?: BuiltinTombstonesStore
   marketData: StrategyMarketDataResolver
 }
 
-/** 查询墓碑表（缺席或未命中 = 未删）。 */
-async function isTombstoned(tombstones: BuiltinTombstonesStore | undefined, id: string): Promise<boolean> {
-  if (tombstones === undefined) return false
-  return (await tombstones.list()).includes(id)
-}
-
-/**
- * 自定义或范式策略 → 回测用 StrategyDefinition（自定义 compute 经编译落定）。
- * 覆盖 + 墓碑合成：store 同 id 记录优先（含内置覆盖）；墓碑命中的 id 一律
- * 视为不存在（含误留覆盖记录的边界——删除语义优先）。
- */
 export async function resolveStrategyDefinition(
   store: CustomStrategyStore,
   strategyId: string,
@@ -347,27 +420,17 @@ export async function resolveStrategyDefinition(
   if (await isTombstoned(options?.tombstones, strategyId)) return undefined
   const record = await store.get(strategyId)
   if (record !== undefined) {
-    let params: StrategyParamSpec[] = []
-    try {
-      const parsed = JSON.parse(record.paramsJson) as StrategyParamSpec[]
-      if (Array.isArray(parsed)) params = parsed
-    } catch {
-      params = []
-    }
     try {
       return {
         id: record.id,
         horizon: record.horizon,
         name: record.title,
         summary: record.summary,
-        params,
+        params: parseJsonArraySafe<StrategyParamSpec>(record.paramsJson),
         compute: compileStrategySource(record.computeSource),
       }
     } catch {
-      // 损坏的记录（如手改 custom.json）：与 GUI 名册同语义——回落出厂内置，
-      // 不让一次裸编译错误替换掉友好的 unknown-strategy 文案。
-      if (isBuiltinStrategyId(record.id)) return getStrategyById(record.id)
-      return undefined
+      return isBuiltinStrategyId(record.id) ? getStrategyById(record.id) : undefined
     }
   }
   return getStrategyById(strategyId)
@@ -379,7 +442,6 @@ export interface StrategyBacktestToolDeps {
   marketData: StrategyMarketDataResolver
 }
 
-/** strategy_backtest 工厂（独立导出便于单测）。 */
 export function createStrategyBacktestTool(deps: StrategyBacktestToolDeps) {
   return defineTool({
     name: 'strategy_backtest',
@@ -461,9 +523,6 @@ export function createStrategyBacktestTool(deps: StrategyBacktestToolDeps) {
         throw new Error(`strategy_backtest: no klines returned for ${symbol} (${market}, ${interval}) — check the symbol/interval vocabulary`)
       }
 
-      // 参数覆盖（issue #86 / G3）：UI 侧参数是 localStorage-only，agent 复现用户调过的
-      // 参数组合此前做不到；这里按声明校验 + clamp，并回显实际生效值。
-      // 解析收敛到 parseParamsOverride（与 screener_run 同一份实现）。
       const paramsJson = typeof args.paramsJson === 'string' && args.paramsJson.trim() ? args.paramsJson.trim() : undefined
       const { requested, effective: effectiveParams, override: paramsOverride } = parseParamsOverride(
         paramsJson,
@@ -494,16 +553,10 @@ export function createStrategyBacktestTool(deps: StrategyBacktestToolDeps) {
 export interface StrategyDeleteToolOptions {
   store: CustomStrategyStore
   tombstones?: BuiltinTombstonesStore
-  /** 可选：删除成功后的回调（emit('strategies') 接线点；幂等未命中也通知，GUI 对账无害）。 */
   onDeleted?: (id: string, scope: 'custom' | 'builtin', removed: boolean) => void
 }
 
-/**
- * strategy_delete 工厂（策略管理）：自定义策略 = 移除记录；内置范式 = 落墓碑
- * （出厂代码不动，strategy_reset 可恢复）。覆盖 + 墓碑模型见 management.ts。
- */
 export function createStrategyDeleteTool(options: StrategyDeleteToolOptions) {
-  const { store, tombstones, onDeleted } = options
   return defineTool({
     name: 'strategy_delete',
     description:
@@ -522,52 +575,26 @@ export function createStrategyDeleteTool(options: StrategyDeleteToolOptions) {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: value }],
     },
-    async execute(raw) {
-      const args = (raw ?? {}) as { id?: unknown }
-      const id = typeof args.id === 'string' ? args.id.trim() : ''
-      if (!id) {
-        throw new Error('strategy_delete: id is required')
-      }
-      if (isBuiltinStrategyId(id)) {
-        await tombstones?.add(id)
-        // 内置删除丢弃覆盖记录：归档后可找回（出厂代码由墓碑/恢复语义保证）。
-        const discardedOverride = await store.remove(id, true)
-        onDeleted?.(id, 'builtin', true)
-        return JSON.stringify({
-          ok: true,
-          scope: 'builtin',
-          deleted: true,
-          discardedOverride,
-          note: `Built-in strategy "${id}" is now tombstoned — hidden from the roster and backtest. Call strategy_reset to restore the factory default.`,
-        })
-      }
-      const removed = await store.remove(id)
-      onDeleted?.(id, 'custom', removed)
-      return JSON.stringify({
-        ok: true,
-        scope: 'custom',
-        deleted: removed,
-        note: removed
-          ? `Deleted custom strategy "${id}".`
-          : `"${id}" was not found in the custom strategy library (built-in ids are handled by tombstone — double-check the id).`,
-      })
-    },
+    execute: (raw) => executeRosterDelete(raw, {
+      toolName: 'strategy_delete',
+      noun: 'strategy',
+      builtinHiddenText: 'hidden from the roster and backtest',
+      resetTool: 'strategy_reset',
+      isBuiltin: isBuiltinStrategyId,
+      store: options.store,
+      tombstones: options.tombstones,
+      onDeleted: options.onDeleted,
+    }),
   })
 }
 
 export interface StrategyResetToolOptions {
   store: CustomStrategyStore
   tombstones?: BuiltinTombstonesStore
-  /** 可选：恢复成功后的回调（emit('strategies') 接线点）。 */
   onReset?: (id: string, changed: boolean) => void
 }
 
-/**
- * strategy_reset 工厂（策略管理）：恢复内置策略出厂默认——清覆盖记录与墓碑。
- * 仅对内置范式 id 有意义；自定义策略无出厂版本，明确报错引导 strategy_delete。
- */
 export function createStrategyResetTool(options: StrategyResetToolOptions) {
-  const { store, tombstones, onReset } = options
   return defineTool({
     name: 'strategy_reset',
     description:
@@ -585,50 +612,30 @@ export function createStrategyResetTool(options: StrategyResetToolOptions) {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: value }],
     },
-    async execute(raw) {
-      const args = (raw ?? {}) as { id?: unknown }
-      const id = typeof args.id === 'string' ? args.id.trim() : ''
-      if (!id) {
-        throw new Error('strategy_reset: id is required')
-      }
-      if (!isBuiltinStrategyId(id)) {
-        throw new Error(
-          `strategy_reset: "${id}" is not a built-in paradigm strategy id — custom strategies have no factory default; use strategy_delete to remove them`,
-        )
-      }
-      // 恢复出厂丢弃覆盖记录：归档后可找回。
-      const removedOverride = await store.remove(id, true)
-      const liftedTombstone = await tombstones?.remove(id) ?? false
-      const changed = removedOverride || liftedTombstone
-      onReset?.(id, changed)
-      return JSON.stringify({
-        ok: true,
-        reset: true,
-        changed,
-        removedOverride,
-        liftedTombstone,
-        note: changed
-          ? `Built-in strategy "${id}" restored to factory default (override/tombstone cleared).`
-          : `"${id}" was already at factory default — nothing to restore.`,
-      })
-    },
+    execute: (raw) => executeRosterReset(raw, {
+      toolName: 'strategy_reset',
+      noun: 'strategy',
+      notBuiltinDesc: 'built-in paradigm strategy',
+      customPlural: 'strategies',
+      deleteTool: 'strategy_delete',
+      isBuiltin: isBuiltinStrategyId,
+      store: options.store,
+      tombstones: options.tombstones,
+      onReset: options.onReset,
+    }),
   })
 }
 
+/* ------------------------------------------------------------------ */
+/* 选股器工具族（5 个字面 defineTool 声明）                               */
+/* ------------------------------------------------------------------ */
+
 export interface ScreenerAuthorToolOptions {
   store: CustomScreenerStore
-  /** 可选：墓碑表（覆盖内置选股器时顺带恢复删除标记）。 */
   tombstones?: BuiltinTombstonesStore
-  /** 可选：选股器成功落盘后的回调（emit('strategies') 接线点）。 */
   onWritten?: (record: CustomScreenerRecord) => void
 }
 
-/**
- * screener_author 工厂（选股器管理）：提交 → 结构/语法/多场景试算校验（vm 熔断）
- * → 落盘。evaluate(bars, params) 返回 ScreenerMatch | null（单时点截面判断，
- * 无信号序列语义）。id 为内置选股器（'scr.*'）→ 覆盖该内置（strategy_reset/
- * screener_reset 可恢复出厂）。
- */
 export function createScreenerAuthorTool(options: ScreenerAuthorToolOptions) {
   const { store, tombstones, onWritten } = options
   return defineTool({
@@ -647,7 +654,7 @@ export function createScreenerAuthorTool(options: ScreenerAuthorToolOptions) {
       title: {
         type: 'string',
         required: true,
-        description: 'Display name (1-32 chars), e.g. "price-volume double confirmation".'
+        description: 'Display name (1-32 chars), e.g. "price-volume double confirmation".',
       },
       summary: {
         type: 'string',
@@ -702,15 +709,7 @@ export function createScreenerAuthorTool(options: ScreenerAuthorToolOptions) {
       }
 
       const overridesBuiltin = isBuiltinScreenerId(result.record.id)
-      if (overridesBuiltin) {
-        // 覆盖内置 = 恢复该 id 的删除标记（author 即「要回它」）。
-        // 上一次覆盖记录将被本次 save 顶掉：先归档删除再落盘，旧修改可找回。
-        const previousOverride = await store.get(result.record.id)
-        if (previousOverride !== undefined) await store.remove(result.record.id, true)
-        await tombstones?.remove(result.record.id)
-      }
-      await store.save(result.record)
-      onWritten?.(result.record)
+      await persistAuthoredRecord(store, tombstones, result.record, overridesBuiltin, onWritten)
 
       const columnKeys = result.definition.columns.map((c) => c.key).join(', ')
       return (
@@ -728,16 +727,10 @@ export function createScreenerAuthorTool(options: ScreenerAuthorToolOptions) {
 export interface ScreenerDeleteToolOptions {
   store: CustomScreenerStore
   tombstones?: BuiltinTombstonesStore
-  /** 可选：删除成功后的回调（emit('strategies') 接线点）。 */
   onDeleted?: (id: string, scope: 'custom' | 'builtin', removed: boolean) => void
 }
 
-/**
- * screener_delete 工厂（选股器管理）：自定义选股器 = 移除记录；内置选股器 =
- * 落墓碑（出厂代码不动，screener_reset 可恢复）。与 strategy_delete 共用墓碑表。
- */
 export function createScreenerDeleteTool(options: ScreenerDeleteToolOptions) {
-  const { store, tombstones, onDeleted } = options
   return defineTool({
     name: 'screener_delete',
     description:
@@ -756,52 +749,26 @@ export function createScreenerDeleteTool(options: ScreenerDeleteToolOptions) {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: value }],
     },
-    async execute(raw) {
-      const args = (raw ?? {}) as { id?: unknown }
-      const id = typeof args.id === 'string' ? args.id.trim() : ''
-      if (!id) {
-        throw new Error('screener_delete: id is required')
-      }
-      if (isBuiltinScreenerId(id)) {
-        await tombstones?.add(id)
-        // 内置删除丢弃覆盖记录：归档后可找回。
-        const discardedOverride = await store.remove(id, true)
-        onDeleted?.(id, 'builtin', true)
-        return JSON.stringify({
-          ok: true,
-          scope: 'builtin',
-          deleted: true,
-          discardedOverride,
-          note: `Built-in screener "${id}" is now tombstoned — hidden from the GUI screener roster. Call screener_reset to restore the factory default.`,
-        })
-      }
-      const removed = await store.remove(id)
-      onDeleted?.(id, 'custom', removed)
-      return JSON.stringify({
-        ok: true,
-        scope: 'custom',
-        deleted: removed,
-        note: removed
-          ? `Deleted custom screener "${id}".`
-          : `"${id}" was not found in the custom screener library (built-in ids are handled by tombstone — double-check the id).`,
-      })
-    },
+    execute: (raw) => executeRosterDelete(raw, {
+      toolName: 'screener_delete',
+      noun: 'screener',
+      builtinHiddenText: 'hidden from the GUI screener roster',
+      resetTool: 'screener_reset',
+      isBuiltin: isBuiltinScreenerId,
+      store: options.store,
+      tombstones: options.tombstones,
+      onDeleted: options.onDeleted,
+    }),
   })
 }
 
 export interface ScreenerResetToolOptions {
   store: CustomScreenerStore
   tombstones?: BuiltinTombstonesStore
-  /** 可选：恢复成功后的回调（emit('strategies') 接线点）。 */
   onReset?: (id: string, changed: boolean) => void
 }
 
-/**
- * screener_reset 工厂（选股器管理）：恢复内置选股器出厂默认——清覆盖记录与墓碑。
- * 仅对内置选股器 id 有意义；自定义选股器无出厂版本，明确报错引导 screener_delete。
- */
 export function createScreenerResetTool(options: ScreenerResetToolOptions) {
-  const { store, tombstones, onReset } = options
   return defineTool({
     name: 'screener_reset',
     description:
@@ -819,44 +786,24 @@ export function createScreenerResetTool(options: ScreenerResetToolOptions) {
       schema: { type: 'string' },
       render: (_args, value) => [{ type: 'text', text: value }],
     },
-    async execute(raw) {
-      const args = (raw ?? {}) as { id?: unknown }
-      const id = typeof args.id === 'string' ? args.id.trim() : ''
-      if (!id) {
-        throw new Error('screener_reset: id is required')
-      }
-      if (!isBuiltinScreenerId(id)) {
-        throw new Error(
-          `screener_reset: "${id}" is not a built-in screener id — custom screeners have no factory default; use screener_delete to remove them`,
-        )
-      }
-      // 恢复出厂丢弃覆盖记录：归档后可找回。
-      const removedOverride = await store.remove(id, true)
-      const liftedTombstone = await tombstones?.remove(id) ?? false
-      const changed = removedOverride || liftedTombstone
-      onReset?.(id, changed)
-      return JSON.stringify({
-        ok: true,
-        reset: true,
-        changed,
-        removedOverride,
-        liftedTombstone,
-        note: changed
-          ? `Built-in screener "${id}" restored to factory default (override/tombstone cleared).`
-          : `"${id}" was already at factory default — nothing to restore.`,
-      })
-    },
+    execute: (raw) => executeRosterReset(raw, {
+      toolName: 'screener_reset',
+      noun: 'screener',
+      notBuiltinDesc: 'built-in screener',
+      customPlural: 'screeners',
+      deleteTool: 'screener_delete',
+      isBuiltin: isBuiltinScreenerId,
+      store: options.store,
+      tombstones: options.tombstones,
+      onReset: options.onReset,
+    }),
   })
 }
 
-/** Host plugin body：provide store 服务 + 注册策略工具族（host 平面，全会话可见）。 */
 export function apply(ctx: Context): void {
   const store = createFileCustomStrategyStore(defaultStorePath())
   const tombstones = createFileBuiltinTombstonesStore(defaultTombstonesStorePath())
   const screenerStore = createFileCustomScreenerStore(defaultScreenerStorePath())
-  // Service 单实例（issue #33 收口模式，同 indicators 的 tradingCustomIndicators）：
-  // 桥（client-ui-trading node 半）经 ctx.get 解包 .store/.tombstones 复用同一
-  // 实例——此前桥自建第二个 file store，工具写入与桥缓存互不感知（跨实例 stale 窗口）。
   new StrategiesStoreService(ctx, { store, tombstones, screenerStore })
 
   ctx.inject(['tools'] as never, (toolCtx) => {
@@ -873,13 +820,10 @@ export function apply(ctx: Context): void {
     register(createStrategyBacktestTool({ store, tombstones, marketData: createMarketDataResolver(ctx) }))
     register(createStrategyDeleteTool({ store, tombstones, onDeleted: () => events() }))
     register(createStrategyResetTool({ store, tombstones, onReset: () => events() }))
-    // 选股器管理工具族（选股器管理，2026-09-07）。
     register(createScreenerAuthorTool({ store: screenerStore, tombstones, onWritten: () => events() }))
     register(createScreenerDeleteTool({ store: screenerStore, tombstones, onDeleted: () => events() }))
     register(createScreenerResetTool({ store: screenerStore, tombstones, onReset: () => events() }))
     register(createScreenerListTool({ store: screenerStore, tombstones }))
-    // 扫描调度（issue #86 / G4）：registry-first 解析 provider 与行情服务，
-    // 老部署（无 registry）回落市场键直读——与 createMarketDataResolver 同纪律。
     const marketDataFallback = createMarketDataResolver(ctx)
     register(createScreenerRunTool({
       store: screenerStore,
@@ -898,7 +842,6 @@ export function apply(ctx: Context): void {
 /* screener_run（issue #86 / G4）：host 侧扫描调度                       */
 /* ------------------------------------------------------------------ */
 
-/** 扫描护栏（对齐 client-ui-strategies 视图层口径，显式回显给模型）。 */
 const SCREENER_SCAN_CONCURRENCY = 5
 const SCREENER_KLINE_WINDOW = 500
 const SCREENER_DEFAULT_POOL = 100
@@ -906,10 +849,8 @@ const SCREENER_MAX_POOL = 500
 const SCREENER_RESULT_LIMIT = 50
 const SCREENER_EVAL_TIMEOUT_MS = 1000
 const SCREENER_FETCH_TIMEOUT_MS = 8000
-/** 单次扫描总预算：超时后不再领取新标的（agent 工具无取消通道，用预算收敛成本）。 */
 const SCREENER_TOTAL_BUDGET_MS = 90_000
 
-/** 解析后的选股器：内置（可信代码）或自定义（源码经 vm 熔断 runner 执行）。 */
 export type ResolvedScreener =
   | { kind: 'builtin'; definition: ScreenerDefinition }
   | {
@@ -922,29 +863,6 @@ export type ResolvedScreener =
     evaluateSource: string
   }
 
-function parseScreenerSpecs(record: CustomScreenerRecord): { params: StrategyParamSpec[]; columns: ScreenerColumnSpec[] } {
-  let params: StrategyParamSpec[] = []
-  let columns: ScreenerColumnSpec[] = []
-  try {
-    const parsed = JSON.parse(record.paramsJson) as StrategyParamSpec[]
-    if (Array.isArray(parsed)) params = parsed
-  } catch {
-    params = []
-  }
-  try {
-    const parsed = JSON.parse(record.columnsJson) as ScreenerColumnSpec[]
-    if (Array.isArray(parsed)) columns = parsed
-  } catch {
-    columns = []
-  }
-  return { params, columns }
-}
-
-/**
- * 选股器解析（覆盖 + 墓碑合成，与 resolveStrategyDefinition 同模型）：
- * 墓碑命中 → undefined；自定义记录优先（覆盖内置同 id）；损坏记录回落内置
- * 出厂定义，非内置损坏记录视为不存在（与名册语义一致）。
- */
 export async function resolveScreener(
   store: CustomScreenerStore,
   screenerId: string,
@@ -954,7 +872,6 @@ export async function resolveScreener(
   const record = await store.get(screenerId)
   if (record !== undefined) {
     try {
-      // 编译探针：损坏/不可编译的源码不进入扫描循环（否则每个标的都失败）。
       compileStrategySource(record.evaluateSource)
       const { params, columns } = parseScreenerSpecs(record)
       return {
@@ -978,7 +895,6 @@ export async function resolveScreener(
   return builtin === undefined ? undefined : { kind: 'builtin', definition: builtin }
 }
 
-/** 单次 await 的超时熔断（数据源挂死不能让一次工具调用无限期占用）。 */
 async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined
   try {
@@ -993,7 +909,6 @@ async function withTimeout<T>(promise: Promise<T>, ms: number, label: string): P
   }
 }
 
-/** 解析 paramsJson（strategy_backtest / screener_run 共用：声明键校验 + clamp + 默认值补齐）。 */
 function parseParamsOverride(
   paramsJson: string | undefined,
   specs: readonly StrategyParamSpec[],
@@ -1036,22 +951,12 @@ function parseParamsOverride(
 export interface ScreenerRunToolDeps {
   store: CustomScreenerStore
   tombstones?: BuiltinTombstonesStore
-  /** registry-first 解析（provider 标签 + 行情服务）。 */
   active: (market: string) => { provider: string; service: MarketDataService } | undefined
-  /** 老部署回退：市场键直读行情服务（无 registry 时）。 */
   fallback?: (market: string) => MarketDataService | undefined
-  /** 单次扫描总预算 ms（缺省 90s；测试注入小值/假时钟）。 */
   budgetMs?: number
-  /** 注入时钟（测试用；缺省 Date.now）。 */
   now?: () => number
 }
 
-/**
- * screener_run 工厂（issue #86 / G4）：把选股器从「只对 UI 可用」提升为 agent 可跑。
- * 扫描调度 = 名册 → 截断扫描池 → 受限并发拉 500 根日 K → 纯函数 evaluate；
- * 数据不足（evaluate 返回 null）静默跳过，单标的失败只计数不中断。
- * 只读行情 + 本地计算，无交易语义（铁律 #3 不涉及）。
- */
 export function createScreenerRunTool(deps: ScreenerRunToolDeps) {
   return defineTool({
     name: 'screener_run',
@@ -1109,7 +1014,6 @@ export function createScreenerRunTool(deps: ScreenerRunToolDeps) {
       const active = deps.active(market)
       const service = active?.service ?? deps.fallback?.(market)
       if (service === undefined) {
-        // 市场键是开放小写 slug（crypto|us|cn|hk 为内置）；把「键写错」与「没装连接器」分开说。
         throw new Error(
           `screener_run: no market data service for market "${market}" — market keys are lowercase slugs (crypto | us | cn | hk); `
           + 'if the key is right, install/activate a market connector for it first.',
@@ -1163,7 +1067,6 @@ export function createScreenerRunTool(deps: ScreenerRunToolDeps) {
 
       const worker = async (): Promise<void> => {
         while (cursor < pool.length) {
-          // 预算检查在领取标的之前：超时后不再发起新请求（在途请求由各自超时兜底）。
           if (now() > deadline) {
             deadlineExceeded = true
             return
@@ -1240,12 +1143,9 @@ export function createScreenerRunTool(deps: ScreenerRunToolDeps) {
   })
 }
 
-/** 策略 store 服务（桥与工具的单实例共享点，issue #33 收口模式）。 */
 export class StrategiesStoreService extends Service {
   readonly store: CustomStrategyStore
-  /** 内置墓碑表（策略/选股器管理共用；桥 DELETE/POST /strategies/* 与工具共享）。 */
   readonly tombstones: BuiltinTombstonesStore
-  /** 自定义选股器 store（选股器管理）。 */
   readonly screenerStore: CustomScreenerStore
   constructor(
     ctx: Context,

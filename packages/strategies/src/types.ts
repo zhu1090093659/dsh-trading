@@ -89,4 +89,6 @@ export interface BacktestOptions {
   readonly initialCapital?: number // 默认 100,000
   readonly feeRate?: number        // 单边费率，默认 0.001（千分之一）
   readonly slippage?: number       // 滑点比例或点数，默认 0
+  /** 是否保留逐根净值曲线（默认 true，惰性物化 EquityPoint 对象；传 false 跳过净值缓冲用于纯参数扫描）。 */
+  readonly includeEquity?: boolean
 }

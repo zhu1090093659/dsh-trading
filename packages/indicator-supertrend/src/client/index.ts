@@ -1,39 +1,15 @@
 /**
  * 超级趋势（社区指标示例/spike，client 半）：证明第三方指标插件可以只经
  * tradingIndicators 服务接入——本包不依赖 @dshtrading/indicators 的运行时
- * （ATR 本地实现，类型 type-only import），不注册任何 slot，与行情壳零耦合。
+ * （ATR 与超级趋势单遍标量融合实现，类型 type-only import），不注册任何 slot，与行情壳零耦合。
  *
  * 接入方式 = ctx.inject(['tradingIndicators'], …)（服务可用时回调才触发；
  * cordis 依赖解析保证晚于提供方 provide）→ register(definition) 上榜。
-  *
+ *
  * i18n-allow: 独立示例插件，指标标题/参数文案本期不进词典（与预置指标中文 title 同口径）。
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type { IndicatorDefinition, Kline, Series } from '@dshtrading/indicators'
-
-/** Wilder 平滑 ATR（本地实现：社区指标自带数学内核的形态）。 */
-function atr(highs: readonly number[], lows: readonly number[], closes: readonly number[], period: number): Series {
-  const n = closes.length
-  const out: Array<number | undefined> = new Array(n).fill(undefined)
-  if (!Number.isFinite(period) || period < 1 || n <= period) return out
-  const tr: number[] = [highs[0]! - lows[0]!]
-  for (let index = 1; index < n; index++) {
-    tr.push(Math.max(
-      highs[index]! - lows[index]!,
-      Math.abs(highs[index]! - closes[index - 1]!),
-      Math.abs(lows[index]! - closes[index - 1]!),
-    ))
-  }
-  let prev = 0
-  for (let index = 0; index < period; index++) prev += tr[index]!
-  prev /= period
-  out[period] = prev
-  for (let index = period + 1; index < n; index++) {
-    prev = (prev * (period - 1) + tr[index]!) / period
-    out[index] = prev
-  }
-  return out
-}
+import type { IndicatorDefinition, Kline } from '@dshtrading/indicators'
 
 /** 超级趋势 definition：多空分段双色 Area 趋势带（上升趋势多头绿带 + 向上淡绿阴影，下降趋势空头红带 + 向下淡红阴影）。 */
 export function supertrendDefinition(): IndicatorDefinition {
@@ -47,42 +23,76 @@ export function supertrendDefinition(): IndicatorDefinition {
     ],
     compute(bars: readonly Kline[], params: Readonly<Record<string, number>>) {
       const n = bars.length
-      const highs = bars.map(bar => bar.high)
-      const lows = bars.map(bar => bar.low)
-      const closes = bars.map(bar => bar.close)
-      const atrSeries = atr(highs, lows, closes, params.period)
-      const upValues: Array<number | undefined> = new Array(n).fill(undefined)
-      const downValues: Array<number | undefined> = new Array(n).fill(undefined)
-      let trend = 1
-      let finalUpper = 0
-      let finalLower = 0
-      let started = false
-      for (let index = 0; index < n; index++) {
-        const av = atrSeries[index]
-        if (av === undefined) continue
-        const mid = (highs[index]! + lows[index]!) / 2
-        const upper = mid + params.mult * av
-        const lower = mid - params.mult * av
-        if (!started) {
-          finalUpper = upper
-          finalLower = lower
-          started = true
-          trend = 1
-          upValues[index] = finalLower
-          continue
-        }
-        // band 收敛规则：新带更紧或趋势未破旧带时沿用新/旧带（标准 SuperTrend）。
-        finalUpper = (upper < finalUpper || closes[index - 1]! > finalUpper) ? upper : finalUpper
-        finalLower = (lower > finalLower || closes[index - 1]! < finalLower) ? lower : finalLower
-        if (trend === 1 && closes[index]! < finalLower) trend = -1
-        else if (trend === -1 && closes[index]! > finalUpper) trend = 1
+      const period = params.period ?? 10
+      const mult = params.mult ?? 3
+      const upValues: Array<number | undefined> = new Array(n)
+      const downValues: Array<number | undefined> = new Array(n)
 
-        if (trend === 1) {
-          upValues[index] = finalLower
-        } else {
-          downValues[index] = finalUpper
+      if (!Number.isInteger(period) || period < 1 || !Number.isFinite(mult) || n < period) {
+        upValues.fill(undefined)
+        downValues.fill(undefined)
+      } else {
+        const pMinus1 = period - 1
+        const invP = 1 / period
+        const b0 = bars[0]!
+        let prevClose = b0.close
+        let trSum = b0.high - b0.low
+        for (let i = 0; i < pMinus1; i++) {
+          upValues[i] = undefined
+          downValues[i] = undefined
+        }
+        for (let i = 1; i < period; i++) {
+          const b = bars[i]!
+          const h = b.high
+          const l = b.low
+          const hl = h - l
+          const hc = h >= prevClose ? h - prevClose : prevClose - h
+          const lc = l >= prevClose ? l - prevClose : prevClose - l
+          trSum += hl > hc ? (hl > lc ? hl : lc) : (hc > lc ? hc : lc)
+          prevClose = b.close
+        }
+
+        // 种子落在 index = period - 1（前 period 根 TR 均值），从 index = period 起逐根计入 tr[period]。
+        let atr = trSum * invP
+        const seedBar = bars[pMinus1]!
+        const seedMid = (seedBar.high + seedBar.low) * 0.5
+        let finalUpper = seedMid + mult * atr
+        let finalLower = seedMid - mult * atr
+        let trend = 1
+        upValues[pMinus1] = finalLower
+        downValues[pMinus1] = undefined
+
+        for (let i = period; i < n; i++) {
+          const b = bars[i]!
+          const h = b.high
+          const l = b.low
+          const c = b.close
+          const hl = h - l
+          const hc = h >= prevClose ? h - prevClose : prevClose - h
+          const lc = l >= prevClose ? l - prevClose : prevClose - l
+          const tr = hl > hc ? (hl > lc ? hl : lc) : (hc > lc ? hc : lc)
+          atr = (atr * pMinus1 + tr) * invP
+
+          const mid = (h + l) * 0.5
+          const upper = mid + mult * atr
+          const lower = mid - mult * atr
+          // band 收敛规则：新带更紧或前收已破旧带时更新轨道（标准 SuperTrend）。
+          finalUpper = (upper < finalUpper || prevClose > finalUpper) ? upper : finalUpper
+          finalLower = (lower > finalLower || prevClose < finalLower) ? lower : finalLower
+          if (trend === 1 && c < finalLower) trend = -1
+          else if (trend === -1 && c > finalUpper) trend = 1
+
+          if (trend === 1) {
+            upValues[i] = finalLower
+            downValues[i] = undefined
+          } else {
+            upValues[i] = undefined
+            downValues[i] = finalUpper
+          }
+          prevClose = c
         }
       }
+
       return [
         {
           key: 'UP',

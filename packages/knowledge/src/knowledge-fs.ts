@@ -8,6 +8,7 @@
 import { createRecordStoreAdapter, readStoreText, SKIP_WRITE } from '@dshtrading/dsh-home'
 import type { KnowledgeCard, KnowledgeCardStore } from './types.ts'
 import { canonicalizeCardAuthor } from './authors.ts'
+import { KNOWLEDGE_STORE_SNAPSHOT, type SnapshotCapableKnowledgeStore, type StoreSnapshot } from './store-snapshot.ts'
 
 const LOG_PREFIX = '[dsh-trading/knowledge] failed to atomic flush knowledge cards to'
 
@@ -58,7 +59,11 @@ export function createFileKnowledgeCardStore(filePath: string): KnowledgeCardSto
     encode: table => [...table.values()],
   })
 
-  return {
+  let lastMap: Map<string, KnowledgeCard> | null = null
+  let snapshotVersion = 0
+  let cachedSnapshot: StoreSnapshot | null = null
+
+  const facade: SnapshotCapableKnowledgeStore = {
     async list(): Promise<readonly KnowledgeCard[]> {
       const map = await store.load()
       return [...map.values()]
@@ -85,6 +90,7 @@ export function createFileKnowledgeCardStore(filePath: string): KnowledgeCardSto
         onDisk.set(card.id, canonicalizeCardAuthor({ ...card }))
         return onDisk
       })
+      cachedSnapshot = null
     },
     async saveMany(cards: readonly KnowledgeCard[]): Promise<void> {
       if (cards.length === 0) return
@@ -93,6 +99,7 @@ export function createFileKnowledgeCardStore(filePath: string): KnowledgeCardSto
         for (const card of cards) onDisk.set(card.id, canonicalizeCardAuthor({ ...card }))
         return onDisk
       })
+      cachedSnapshot = null
     },
     async delete(id: string): Promise<boolean> {
       let existed = false
@@ -100,7 +107,18 @@ export function createFileKnowledgeCardStore(filePath: string): KnowledgeCardSto
         existed = onDisk.delete(id)
         return existed ? onDisk : SKIP_WRITE
       })
+      if (existed) cachedSnapshot = null
       return existed
     },
+    async [KNOWLEDGE_STORE_SNAPSHOT](): Promise<StoreSnapshot> {
+      const map = await store.load()
+      if (cachedSnapshot === null || lastMap !== map) {
+        lastMap = map
+        snapshotVersion += 1
+        cachedSnapshot = { version: snapshotVersion, cards: Array.from(map.values()) }
+      }
+      return cachedSnapshot
+    },
   }
+  return facade
 }

@@ -5,18 +5,92 @@
  * 锁内新鲜读盘 + 原子写 + 落盘成功后才发布缓存（2026-10-09 多进程互相覆盖事故修复；
  * issue #31 落盘形状不变）。
  * remove(archive=true) 会先把被删记录归档到 sidecar 文件（<path>.archive.jsonl，
- * JSONL 追加）——策略管理（覆盖 + 墓碑）丢弃用户 override 时可找回（2026-09-07）。
+ * JSONL 追加）——策略/选股器管理丢弃用户 override 时可找回（2026-09-07）。
  */
 import { appendFile, mkdir, readFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
 import { createRecordStoreAdapter, readStoreText, SKIP_WRITE } from '@dshtrading/dsh-home'
 import type { CustomStrategyRecord, CustomStrategyStore } from './custom.ts'
 
-const LOG_PREFIX = '[dsh-trading/strategies] failed to atomic flush custom strategies to'
-
 export interface ArchiveCapableStore extends CustomStrategyStore {
   /** 删除前把记录追加归档（archive=false 保持旧行为，无归档）。 */
   remove(id: string, archive?: boolean): Promise<boolean>
+}
+
+export interface GenericArchiveRecordStore<T extends { id: string }> {
+  list(): Promise<T[]>
+  get(id: string): Promise<T | undefined>
+  save(record: T): Promise<void>
+  remove(id: string, archive?: boolean): Promise<boolean>
+}
+
+/** 策略 / 选股器共用的可归档文件持久化存储工厂（跨进程排他锁 + 原子写 + JSONL 归档）。 */
+export function createArchiveFileStore<T extends { id: string }>(
+  filePath: string,
+  labels: { plural: string; singular: string },
+): GenericArchiveRecordStore<T> {
+  const flushPrefix = `[dsh-trading/strategies] failed to atomic flush custom ${labels.plural} to`
+  const readPrefix = `[dsh-trading/strategies] failed to read custom ${labels.plural} from ${filePath}:`
+
+  function decode(text: string | undefined): Map<string, T> {
+    if (text === undefined) return new Map<string, T>()
+    try {
+      const parsed: unknown = JSON.parse(text)
+      const map = new Map<string, T>()
+      if (Array.isArray(parsed)) {
+        for (const item of parsed) {
+          if (item && typeof item.id === 'string') map.set(item.id, item as T)
+        }
+      }
+      return map
+    } catch (err) {
+      console.error(readPrefix, err)
+      return new Map<string, T>()
+    }
+  }
+
+  const store = createRecordStoreAdapter<Map<string, T>>({
+    filePath,
+    logPrefix: flushPrefix,
+    readFromDisk: () => readStoreText(filePath, readPrefix),
+    decode,
+    encode: table => [...table.values()],
+  })
+
+  return {
+    async list() {
+      const map = await store.load()
+      return [...map.values()]
+    },
+    async get(id) {
+      const map = await store.load()
+      return map.get(id)
+    },
+    async save(record) {
+      await store.commit((onDisk) => {
+        onDisk.set(record.id, { ...record })
+        return onDisk
+      })
+    },
+    async remove(id, archive = false) {
+      let existed = false
+      let removedRecord: T | undefined
+      await store.commit((onDisk) => {
+        removedRecord = onDisk.get(id)
+        existed = onDisk.delete(id)
+        return existed ? onDisk : SKIP_WRITE
+      })
+      if (existed && archive && removedRecord !== undefined) {
+        try {
+          await mkdir(dirname(filePath), { recursive: true })
+          await appendFile(`${filePath}.archive.jsonl`, `${JSON.stringify(removedRecord)}\n`)
+        } catch (error) {
+          console.error(`[dsh-trading/strategies] failed to archive removed ${labels.singular} record:`, error)
+        }
+      }
+      return existed
+    },
+  }
 }
 
 /** 归档读取（策略管理测试用）：同路径 .archive.jsonl 的记录行。 */
@@ -40,70 +114,5 @@ export async function readArchivedStrategyRecords(archivePath: string): Promise<
 }
 
 export function createFileCustomStrategyStore(filePath: string): CustomStrategyStore {
-  /** 读盘/解析失败的日志前缀（坏 JSON 与非 ENOENT 读失败同一条，与既有 load 口径逐字一致）。 */
-  const READ_FAILED = `[dsh-trading/strategies] failed to read custom strategies from ${filePath}:`
-
-  /** 文本 → 表：坏 JSON 降级空表并打日志，坏形状（非数组 / 缺 id）静默丢弃（不外包）。 */
-  function decode(text: string | undefined): Map<string, CustomStrategyRecord> {
-    if (text === undefined) return new Map<string, CustomStrategyRecord>()
-    try {
-      const parsed: unknown = JSON.parse(text)
-      const map = new Map<string, CustomStrategyRecord>()
-      if (Array.isArray(parsed)) {
-        for (const item of parsed) {
-          if (item && typeof item.id === 'string') map.set(item.id, item)
-        }
-      }
-      return map
-    } catch (err) {
-      console.error(READ_FAILED, err)
-      return new Map<string, CustomStrategyRecord>()
-    }
-  }
-
-  const store = createRecordStoreAdapter<Map<string, CustomStrategyRecord>>({
-    filePath,
-    logPrefix: LOG_PREFIX,
-    // 新鲜读盘（坏 JSON/坏形同既有 load 口径降级空表）；供 load 与锁内重读共用。
-    readFromDisk: () => readStoreText(filePath, READ_FAILED),
-    decode,
-    encode: table => [...table.values()],
-  })
-
-  return {
-    async list() {
-      const map = await store.load()
-      return [...map.values()]
-    },
-    async get(id) {
-      const map = await store.load()
-      return map.get(id)
-    },
-    async save(record) {
-      await store.commit((onDisk) => {
-        onDisk.set(record.id, { ...record })
-        return onDisk
-      })
-    },
-    async remove(id, archive = false) {
-      let existed = false
-      let removedRecord: CustomStrategyRecord | undefined
-      await store.commit((onDisk) => {
-        removedRecord = onDisk.get(id)
-        existed = onDisk.delete(id)
-        return existed ? onDisk : SKIP_WRITE
-      })
-      if (existed && archive && removedRecord !== undefined) {
-        // 归档先于主文件重写：归档失败仅告警，不阻断删除（墓碑语义已生效）。
-        try {
-          const archivePath = `${filePath}.archive.jsonl`
-          await mkdir(dirname(filePath), { recursive: true })
-          await appendFile(archivePath, `${JSON.stringify(removedRecord)}\n`)
-        } catch (error) {
-          console.error('[dsh-trading/strategies] failed to archive removed strategy record:', error)
-        }
-      }
-      return existed
-    },
-  }
+  return createArchiveFileStore<CustomStrategyRecord>(filePath, { plural: 'strategies', singular: 'strategy' })
 }

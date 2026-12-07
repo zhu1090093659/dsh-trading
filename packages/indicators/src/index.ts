@@ -30,6 +30,7 @@ export {
   type DvZScoreRegime,
   type DvZScoreRejectCounts,
   type DvZScoreSide,
+  type DvZScoreSimulateOptions,
   type DvZScoreSimulationResult,
   type DvZScoreStatus,
   type DvZScoreTriggerMode,
