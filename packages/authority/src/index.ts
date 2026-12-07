@@ -504,8 +504,11 @@ export function verifyGrantDocument(
   }
   const issuedAt = Date.parse(payload.issuedAt)
   const expiresAt = Date.parse(payload.expiresAt)
-  if (Number.isNaN(issuedAt) || Number.isNaN(expiresAt)) {
+  if (!Number.isFinite(issuedAt) || !Number.isFinite(expiresAt)) {
     return { ok: false, reason: 'malformed', detail: 'issuedAt / expiresAt 不是可解析的时间戳', payload, keyId: trusted.keyId }
+  }
+  if (!Number.isFinite(now)) {
+    return { ok: false, reason: 'malformed', detail: '判定时钟 now 不是有限毫秒时间戳（' + String(now) + '）—— fail-closed 拒绝', payload, keyId: trusted.keyId }
   }
   if (now < issuedAt) {
     return { ok: false, reason: 'not-yet-valid', detail: '授权尚未生效（issuedAt ' + payload.issuedAt + '）', payload, keyId: trusted.keyId }
@@ -526,20 +529,49 @@ function readTextOrUndefined(file: string): string | undefined {
   }
 }
 
-/** 指纹含属主与权限位：光看 mtime/size 会让一次 chown/chmod 逃过缓存。 */
+/** 指纹含 dev/ino/属主与权限位：光看 mtime/size 会让一次 chown/chmod/替换逃过缓存。 */
 function stampOf(file: string): string {
   try {
     const stat = statSync(file)
-    return stat.uid + ':' + stat.mode + ':' + stat.mtimeMs + ':' + stat.size
+    return stat.dev + ':' + stat.ino + ':' + stat.uid + ':' + stat.mode + ':' + stat.mtimeMs + ':' + stat.size
   } catch {
     return 'missing'
   }
+}
+
+/** 祖先链指纹：任何祖先目录 chmod/chown/替换（或路径中 symlink 重指向）都立即令缓存失效。 */
+function ancestorChainStamp(real: string): string {
+  const parts: string[] = [real]
+  for (let cursor = dirname(real); ; cursor = dirname(cursor)) {
+    parts.push(cursor + '=' + stampOf(cursor))
+    if (dirname(cursor) === cursor) break
+  }
+  return parts.join('|')
+}
+
+function isCacheTimeValid(verification: GrantVerification, now: number): boolean {
+  const { reason, payload } = verification
+  if (reason === 'granted') {
+    return Number.isFinite(now) && payload !== undefined
+      && now >= Date.parse(payload.issuedAt) && now < Date.parse(payload.expiresAt)
+  }
+  if (reason === 'not-yet-valid') {
+    return Number.isFinite(now) && payload !== undefined && now < Date.parse(payload.issuedAt)
+  }
+  if (reason === 'expired') {
+    return Number.isFinite(now) && payload !== undefined && now >= Date.parse(payload.expiresAt)
+  }
+  if (reason === 'malformed' && payload !== undefined) {
+    return !Number.isFinite(now)
+  }
+  return true
 }
 
 interface CacheEntry {
   grantStamp: string
   keysStamp: string
   dirStamp: string
+  ancestorsStamp: string
   /** 隔离检查的输入（euid / 允许属主 / dev opt-in）——它们一变，结论就不能复用。 */
   planeKey: string
   isolation: PlaneIsolationReport
@@ -562,7 +594,7 @@ function planeKeyOf(
 }
 
 /**
- * 判定一个平面目录：先做隔离检查，再验签（两者都按 stat 指纹缓存，文件/属主一变立刻重算）。
+ * 判定一个平面目录：先做隔离检查，再验签（两者都按 stat 指纹缓存，文件/属主/祖先权限一变立刻重算）。
  * 目录不存在时隔离检查返回 dir-missing，验签照旧走到「没有信任锚」——该结论在有 uid 语义的
  * 平台上成立；无 uid 语义的平台（Windows）在能力门就先返回 no-uid-semantics。
  */
@@ -574,16 +606,14 @@ export function inspectPlane(dir: string, options: AuthorityOptions = {}): Plane
   const grantStamp = stampOf(grantFile)
   const keysStamp = stampOf(keysFile)
   const dirStamp = stampOf(dir)
+  const ancestorsStamp = ancestorChainStamp(resolveRealPath(dir))
   const semantics = options.uidSemantics ?? hasUidSemantics()
   const planeKey = planeKeyOf(options.euid ?? processEuid(), env, semantics)
   const cached = cache.get(dir)
   if (cached !== undefined && cached.grantStamp === grantStamp && cached.keysStamp === keysStamp
-    && cached.dirStamp === dirStamp && cached.planeKey === planeKey) {
-    // 与时间相关的判定（expired / not-yet-valid）不能吃缓存：文件没变，时间在走。
-    const payload = cached.verification.payload
-    const timeStable = cached.verification.reason !== 'granted' || payload === undefined
-      || (now >= Date.parse(payload.issuedAt) && now < Date.parse(payload.expiresAt))
-    if (timeStable) return { isolation: cached.isolation, verification: cached.verification }
+    && cached.dirStamp === dirStamp && cached.ancestorsStamp === ancestorsStamp && cached.planeKey === planeKey
+    && isCacheTimeValid(cached.verification, now)) {
+    return { isolation: cached.isolation, verification: cached.verification }
   }
   const isolation = inspectPlaneIsolation(dir, { ...options, env })
   const verification = verifyGrantDocument(
@@ -592,7 +622,7 @@ export function inspectPlane(dir: string, options: AuthorityOptions = {}): Plane
     now,
     { allowDevGrant: devOptIn(env) },
   )
-  cache.set(dir, { grantStamp, keysStamp, dirStamp, planeKey, isolation, verification })
+  cache.set(dir, { grantStamp, keysStamp, dirStamp, ancestorsStamp, planeKey, isolation, verification })
   return { isolation, verification }
 }
 

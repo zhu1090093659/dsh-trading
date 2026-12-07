@@ -77,9 +77,12 @@ export function createHoldingsStore(driver: HoldingsBookDriver): HoldingsStore {
 
     async confirm(ids, edits = {}) {
       return mutate((book) => {
-        // 先整体解析/校验全部 edits（坏 edits 整体拒绝，抛出即不落盘），未知 id 静默跳过（幂等确认）。
+        // 先整体解析/校验全部 edits（坏 edits 整体拒绝，抛出即不落盘），重复或未知 id 静默跳过（幂等确认）。
         const plan: { id: string; item: Holding }[] = []
+        const seen = new Set<string>()
         for (const id of ids) {
+          if (seen.has(id)) continue
+          seen.add(id)
           const stagedItem = book.staged.find(h => h.id === id)
           if (stagedItem === undefined) continue
           plan.push({ id, item: applyHoldingEdits(stagedItem, edits[id] ?? {}) })

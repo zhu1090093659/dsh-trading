@@ -62,6 +62,8 @@ export const TRADING_EVENTS_KEY = 'tradingEvents'
 export class TradingEventsService extends Service {
   private readonly revisions = new Map<TradingEventStore, number>()
   private readonly listeners = new Set<TradingEventListener>()
+  private readonly pending: TradingEvent[] = []
+  private dispatching = false
 
   constructor(ctx: Context, serviceName: string = TRADING_EVENTS_KEY) {
     super(ctx, serviceName)
@@ -73,18 +75,31 @@ export class TradingEventsService extends Service {
   }
 
   /**
-   * 发布失效信号：revision 自增 + 同步扇出给全部订阅者。
+   * 发布失效信号：revision 自增 + 同步 FIFO 扇出给全部订阅者。
+   * 重入 emit 排队在当前事件之后派发，保证任意订阅者看到的同 store revision 严格单调递增；
    * 监听器抛错不阻断其他监听器（错误打到 console，总线不因消费者崩溃）。
    */
   emit(store: TradingEventStore): TradingEvent {
     const revision = this.revision(store) + 1
     this.revisions.set(store, revision)
     const event: TradingEvent = { store, revision }
-    for (const listener of this.listeners) {
+    this.pending.push(event)
+    if (!this.dispatching) {
+      this.dispatching = true
       try {
-        listener(event)
-      } catch (error) {
-        console.error('[dsh-trading/eventbus] listener crashed:', error)
+        while (this.pending.length > 0) {
+          const next = this.pending.shift()!
+          for (const listener of [...this.listeners]) {
+            if (!this.listeners.has(listener)) continue
+            try {
+              listener(next)
+            } catch (error) {
+              console.error('[dsh-trading/eventbus] listener crashed:', error)
+            }
+          }
+        }
+      } finally {
+        this.dispatching = false
       }
     }
     return event
