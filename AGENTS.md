@@ -44,6 +44,6 @@ DSH 交易插件 monorepo，按市场组织 bundle（crypto/us/cn/hk）。本文
 
 ## 交易会话守则
 
-正式分析标的、行业或宏观主题前，先用当前可用 `knowledge_search` 检索本地知识库；主题宽泛时先 `knowledge_graph` 看主体分布，再按 cluster 搜索、`knowledge_get` 读全文。工具不可用应如实说明，不能伪称已查库；无命中说明「知识库无相关沉淀」。卡片须标 id、核查 updatedAt 与素材发布时间，仅作观点线索，不替代原始披露和权威数据；过时宏观/政策观点降权，转述不等于背书，对外明示不构成投资建议。
+正式分析标的、行业或宏观主题前，先用当前可用 `knowledge_search` 检索本地知识库；主题宽泛时先 `knowledge_graph` 看主体分布，再按 cluster 搜索、`knowledge_get` 读全文。工具不可用应如实说明，不能伪称已查库；无命中说明「知识库无相关沉淀」。卡片须标 id、核查 updatedAt 与素材发布时间，仅作观点线索，不替代原始披露和权威数据；过时宏观/政策观点降权，转述不等于背书，对内分析不附免责套话，仅对外发布时明示不构成投资建议。
 
 新结论可建议用户按 knowledge-curation 查重后入库，不自动写库。交易日志遵守 trading-notes-setup 的双轨 append-only、先闸门后记账契约；外部工作区的便携守则由该 skill 写入 `.trading-journal/AGENTS.md`。
