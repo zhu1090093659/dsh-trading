@@ -1,5 +1,11 @@
 # @dshtrading/client-ui-indicators
 
+## 0.12.2
+
+### Patch Changes
+
+- @dshtrading/indicators@0.12.2
+
 ## 0.12.1
 
 ### Patch Changes

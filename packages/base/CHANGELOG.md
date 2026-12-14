@@ -1,5 +1,22 @@
 # @dshtrading/base
 
+## 0.12.2
+
+### Patch Changes
+
+- 修复 Windows 平台桌面脚本属性测试在 NTFS 下的 POSIX 权限位断言（`desktop/tests/scripts.pbt.test.mjs`），并为 `@dshtrading/holdings` 跨实例写盘属性测试增加超时与临时目录清理重试，补齐 `0.12.x` 全平台桌面构建与 GitHub Release 产物。
+  - @dshtrading/api@0.12.2
+  - @dshtrading/connector-jin10@0.12.2
+  - @dshtrading/connector-polymarket@0.12.2
+  - @dshtrading/dsh-home@0.12.2
+  - @dshtrading/eventbus@0.12.2
+  - @dshtrading/holdings@0.12.2
+  - @dshtrading/indicators@0.12.2
+  - @dshtrading/knowledge@0.12.2
+  - @dshtrading/router@0.12.2
+  - @dshtrading/strategies@0.12.2
+  - @dshtrading/watchlist@0.12.2
+
 ## 0.12.1
 
 ### Patch Changes

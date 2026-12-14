@@ -1,5 +1,12 @@
 # @dshtrading/connector-qmt
 
+## 0.12.2
+
+### Patch Changes
+
+- @dshtrading/api@0.12.2
+- @dshtrading/authority@0.12.2
+
 ## 0.12.1
 
 ### Patch Changes

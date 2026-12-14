@@ -1,5 +1,7 @@
 # @dshtrading/client-ui-masters-quotes
 
+## 0.12.2
+
 ## 0.12.1
 
 ## 0.12.0

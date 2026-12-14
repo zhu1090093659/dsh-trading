@@ -1,5 +1,13 @@
 # @dshtrading/kit-crypto
 
+## 0.12.2
+
+### Patch Changes
+
+- @dshtrading/api@0.12.2
+- @dshtrading/indicators@0.12.2
+- @dshtrading/knowledge@0.12.2
+
 ## 0.12.1
 
 ### Patch Changes

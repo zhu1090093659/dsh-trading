@@ -1,5 +1,12 @@
 # @dshtrading/kit-global
 
+## 0.12.2
+
+### Patch Changes
+
+- Updated dependencies
+  - @dshtrading/base@0.12.2
+
 ## 0.12.1
 
 ### Patch Changes
