@@ -1,5 +1,12 @@
 # @dshtrading/indicators
 
+## 0.12.0
+
+### Patch Changes
+
+- @dshtrading/api@0.12.0
+- @dshtrading/dsh-home@0.12.0
+
 ## 0.11.0
 
 ### Minor Changes

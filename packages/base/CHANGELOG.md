@@ -1,5 +1,29 @@
 # @dshtrading/base
 
+## 0.12.0
+
+### Minor Changes
+
+- 0.12.0 升级适配 DSH 宿主 SDK `0.3.0-rc.1` 世代，完成全仓连接器与核心域架构整合及安全不变量加固：
+
+  - **DSH 宿主 SDK 升级至 `0.3.0-rc.1` 世代**：全家族插件与桌面端内置宿主运行时统一对齐 `@deepseek-ai/dsh@0.3.0-rc.1` 与稳定版 `cordis@4.2.0` / `cosmokit@1.10.0` / `schemastery@3.20.0`，适配 `ToolCallParent.host` 执行宿主改名与 `SessionProjectionRegistry` 强制 `sessionData` 注入；因宿主跨代升级，现有桌面用户需下载本版完整安装包更新。
+  - **核心域与连接器架构整合及缺陷修复**：落地抗损坏原子落盘 `RecordStore`、共享连接器与 UI 原语套件，整合 24 个市场连接器、6 个市场 kit、前端存储与桌面脚本；修复 OKX 交易边界、路由器幂等重注册、图表未定义 CSS token、多处持仓/自选/工具网关不变量缺陷，并补齐百余条历史故障确定性属性测试。
+  - **分析热路径与构建效率优化**：优化行情指标与知识库检索热路径，并行化并缓存全仓构建、类型检查与覆盖率门禁。
+
+### Patch Changes
+
+- @dshtrading/api@0.12.0
+- @dshtrading/connector-jin10@0.12.0
+- @dshtrading/connector-polymarket@0.12.0
+- @dshtrading/dsh-home@0.12.0
+- @dshtrading/eventbus@0.12.0
+- @dshtrading/holdings@0.12.0
+- @dshtrading/indicators@0.12.0
+- @dshtrading/knowledge@0.12.0
+- @dshtrading/router@0.12.0
+- @dshtrading/strategies@0.12.0
+- @dshtrading/watchlist@0.12.0
+
 ## 0.11.0
 
 ### Patch Changes
