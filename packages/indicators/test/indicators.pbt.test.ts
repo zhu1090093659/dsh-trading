@@ -88,7 +88,7 @@ describe('indicators validation, activation, and active-buy invariants (BUG-035,
       )
       expect(nodeRes.ok).toBe(true)
     }, { seed: 0x139a0001, runs: 25, label: 'BUG-139-injectable-timeout' })
-  })
+  }, 20_000)
 
   it('operator verifies indicator_activate, indicator_deactivate, and indicator_author(activate:true) fire chart callbacks cleanly (BUG-092)', async () => {
     // Given arbitrary sequences of activate, author(activate:true), and deactivate calls

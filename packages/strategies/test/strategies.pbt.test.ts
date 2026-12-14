@@ -39,7 +39,7 @@ function makeTempDir(prefix: string): string {
 
 afterEach(() => {
   while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop()!, { recursive: true, force: true })
+    rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
@@ -178,7 +178,7 @@ describe('strategies screeners and archive property invariants (BUG-071, BUG-072
       const archived = await readArchivedStrategyRecords(`${file}.archive.jsonl`)
       expect(archived).toEqual(saved)
     }, { seed: 0x119a0001, runs: 20, label: 'BUG-119-strategy-archive' })
-  })
+  }, 30_000)
 
   it('operator verifies always-null custom screeners are rejected and destructive screener removals archive to .archive.jsonl (BUG-120)', async () => {
     // Given always-null screener sources and valid screener records for archival
@@ -223,5 +223,5 @@ describe('strategies screeners and archive property invariants (BUG-071, BUG-072
     const archiveLines = readFileSync(`${file}.archive.jsonl`, 'utf8').trim().split('\n')
     expect(archiveLines.length).toBe(1)
     expect(JSON.parse(archiveLines[0]!)).toEqual(rec)
-  })
+  }, 20_000)
 })

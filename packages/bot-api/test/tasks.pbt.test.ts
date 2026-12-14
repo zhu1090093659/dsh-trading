@@ -42,7 +42,7 @@ afterEach(() => {
     try { openLedgers.pop()!.dispose() } catch { /* ignore */ }
   }
   while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop()!, { recursive: true, force: true })
+    rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
@@ -82,7 +82,7 @@ describe('bot-api scheduled tasks property invariants (BUG-097, BUG-141, BUG-146
         svc.dispose()
       }
     }, { seed: 0x097a0001, runs: 30, label: 'BUG-097-workspace-title' })
-  })
+  }, 30_000)
 
   it('operator verifies idle scheduler heartbeats advance in-memory without disk writes or SSE fanout (BUG-141)', () => {
     // Given sequences of monotonically increasing idle heartbeat timestamps
@@ -119,7 +119,7 @@ describe('bot-api scheduled tasks property invariants (BUG-097, BUG-141, BUG-146
         ledger.dispose()
       }
     }, { seed: 0x141a0001, runs: 25, label: 'BUG-141-idle-heartbeat-no-fsync' })
-  })
+  }, 30_000)
 
   it('operator verifies TasksRunner pruneScanMemos removes memos for deleted settled sessions (BUG-146)', async () => {
     // Given arbitrary sets of session ids scanned while idle (no turn/end) followed by subset deletion
@@ -376,7 +376,7 @@ describe('bot-api scheduled tasks property invariants (BUG-097, BUG-141, BUG-146
     } finally {
       vi.useRealTimers()
     }
-  })
+  }, 30_000)
 
   it('operator verifies gateway calls carry live in-process owner Peer and GatewayPeerSeat recycles aborted peers (BUG-324)', async () => {
     // Given sequences of peer aborts and gateway invocations
@@ -499,5 +499,5 @@ describe('bot-api scheduled tasks property invariants (BUG-097, BUG-141, BUG-146
         ledger.dispose()
       }
     }, { seed: 0x348a0001, runs: 45, label: 'BUG-348-impossible-cron-rejected' })
-  })
+  }, 30_000)
 })

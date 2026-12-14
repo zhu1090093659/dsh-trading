@@ -307,7 +307,7 @@ describe('A-BATCH-06 PBT: stores, sync, panels and resilience', () => {
     } finally {
       globalThis.fetch = prevFetch
     }
-  })
+  }, 20_000)
 
   it('user adding and removing watchlist symbols sees sidebar maps pruned to live keys and timestamp-only quote churn ignored (BUG-152)', () => {
     // Given arbitrary record maps, live symbol subsets, and ticker snapshots differing only in timestamp

@@ -344,7 +344,7 @@ describe('kit-cn property-based regressions', () => {
       const readBack = await cache.readShares('sse', dateComplete)
       expect(readBack).toEqual(validSse)
     } finally {
-      rmSync(dir, { recursive: true, force: true })
+      rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
     }
     expect(verified).toBe(30)
   })

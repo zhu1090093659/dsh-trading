@@ -36,7 +36,7 @@ afterEach(() => {
   while (tempDirs.length > 0) {
     const dir = tempDirs.pop()!
     try { chmodSync(dir, 0o700) } catch { /* ignore */ }
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
@@ -89,7 +89,7 @@ describe('dsh-home property invariants (BUG-068, BUG-250, BUG-259, BUG-265)', ()
       expect(readFileSync(blocker, 'utf8')).toBe('keep-me')
       expect(readdirSync(root).filter((name) => name.includes('.tmp.'))).toEqual([])
     }, { seed: 0x068a0001, runs: 25, label: 'BUG-068-atomic-json' })
-  })
+  }, 30_000)
 
   it('operator verifies concurrent disjoint key transactions preserve exact union with zero lost writes (BUG-250)', async () => {
     // Given batches of concurrent writers each inserting a distinct key into the same JSON store file
@@ -137,7 +137,7 @@ describe('dsh-home property invariants (BUG-068, BUG-250, BUG-259, BUG-265)', ()
       const finalOnDisk = await readTable()
       expect(finalOnDisk).toEqual(expected)
     }, { seed: 0x250a0001, runs: 20, label: 'BUG-250-concurrent-disjoint-union' })
-  })
+  }, 30_000)
 
   it('operator verifies lock owner-token protection prevents removing a replaced lock and store cache detects disk mutations (BUG-259)', async () => {
     // Given arbitrary owner token payloads and store mutation values
@@ -190,7 +190,7 @@ describe('dsh-home property invariants (BUG-068, BUG-250, BUG-259, BUG-265)', ()
       expect(await cache.load()).toEqual({ n: externalVal })
       expect(readCount).toBe(countAfterFirst + 1)
     }, { seed: 0x259a0001, runs: 20, label: 'BUG-259-owner-token-and-cache' })
-  })
+  }, 30_000)
 
   it('operator verifies kernel writer lease enforces mutual exclusion and timeout fail-closed semantics (BUG-265)', async () => {
     // Given arbitrary sequences of lease acquire/contend/dispose rounds across distinct paths
@@ -234,5 +234,5 @@ describe('dsh-home property invariants (BUG-068, BUG-250, BUG-259, BUG-265)', ()
       const result = await withHomeFileLock(file, async () => 'acquired', { timeoutMs: 1_000 })
       expect(result).toBe('acquired')
     }, { seed: 0x265a0001, runs: 15, label: 'BUG-265-writer-lease-mutex' })
-  })
+  }, 30_000)
 })

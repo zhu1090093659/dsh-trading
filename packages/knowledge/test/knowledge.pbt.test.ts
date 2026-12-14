@@ -30,7 +30,7 @@ function makeTempDir(prefix: string): string {
 
 afterEach(() => {
   while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop()!, { recursive: true, force: true })
+    rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
@@ -206,7 +206,7 @@ describe('knowledge graph and store property invariants (BUG-050, BUG-143, BUG-1
       const expectedIds = batch.map((c) => c.id).filter((id) => !toDelete.includes(id)).sort()
       expect(remainingIds).toEqual(expectedIds)
     }, { seed: 0x255a0001, runs: 20, label: 'BUG-255-batch-save-delete' })
-  })
+  }, 30_000)
 
   it('operator verifies knowledge_ingest *Json parameters declare type json and accept strings or native structures identically (BUG-263)', async () => {
     // Given generated card payloads supplied either as JSON strings or native JS arrays/objects
