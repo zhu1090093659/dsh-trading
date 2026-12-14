@@ -68,7 +68,7 @@ function buildPayloadZip(packages: Array<{ name: string; version: string; extra?
       entries[`packages/@dshtrading/${pkg.name}/${relative}`] = strToU8(content)
     }
   }
-  return zipSync(entries)
+  return zipSync(entries, { mtime: new Date('2026-09-04T00:00:00.000Z') })
 }
 
 function releasePayload(tag: string, assets: Array<{ name: string }>, body: string = '## What changed\n- What changed in this version') {
@@ -118,6 +118,7 @@ interface Harness {
     payload: { file: string; sha256: string; bytes: number }
     packages: Array<{ name: string; version: string }>
   }
+  zip: Uint8Array
   calls: string[]
 }
 
@@ -170,7 +171,7 @@ function makeHarness(options: {
     ...(options.checkTtlMs === undefined ? {} : { checkTtlMs: options.checkTtlMs }),
     ...(options.autoInstall === 'default' ? {} : { autoInstall: options.autoInstall ?? false }),
   })
-  return { service, statePath, profileRoot: profile.root, packagesDir: profile.packagesDir, release, releases, manifest, calls }
+  return { service, statePath, profileRoot: profile.root, packagesDir: profile.packagesDir, release, releases, manifest, zip, calls }
 }
 
 function installedVersion(packagesDir: string, name: string): string {
@@ -214,7 +215,7 @@ afterEach(() => {
   while (cleanup.length > 0) {
     const dir = cleanup.pop()
     if (dir === undefined) continue
-    rmSync(dir, { recursive: true, force: true })
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
@@ -910,8 +911,7 @@ describe('UpdaterService 的后台自动下载安装与重启就绪（autoInstal
           }
           if (url.includes('updates-manifest')) return stubResponse({ text: JSON.stringify(harness.manifest) })
           if (url.includes('trading-update')) {
-            const zip = buildPayloadZip([{ name: 'base', version: TARGET_VERSION }])
-            return stubResponse({ bytes: zip })
+            return stubResponse({ bytes: harness.zip })
           }
           throw new Error('unexpected fetch: ' + url)
         }) as unknown as typeof fetch,
@@ -968,7 +968,7 @@ describe('UpdaterService 的后台自动下载安装与重启就绪（autoInstal
           if (url.includes('/releases')) return stubResponse({ json: harness.releases })
           if (url.includes('updates-manifest')) return stubResponse({ text: JSON.stringify(harness.manifest) })
           if (url.includes('trading-update')) {
-            return stubResponse({ bytes: buildPayloadZip([{ name: 'base', version: TARGET_VERSION }]) })
+            return stubResponse({ bytes: harness.zip })
           }
           throw new Error('unexpected fetch: ' + url)
         }) as unknown as typeof fetch,
