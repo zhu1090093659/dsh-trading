@@ -37,6 +37,7 @@ import {
   signLiveTradingGrant,
 } from '../src/sign.ts'
 
+const HAS_UID_SEMANTICS = processEuid() !== undefined
 const tempDirs: string[] = []
 
 function makeTempDir(prefix: string): string {
@@ -85,7 +86,7 @@ describe('authority property invariants (BUG-212, BUG-252)', () => {
     }, { seed: 0x212a0001, runs: 80, label: 'BUG-212-dir-not-configured' })
   })
 
-  it('operator verifies same-UID and group/other writable planes always fail closed with plane-not-isolated (BUG-212)', () => {
+  it.skipIf(!HAS_UID_SEMANTICS)('operator verifies same-UID and group/other writable planes always fail closed with plane-not-isolated (BUG-212)', () => {
     // Given a real temporary authority plane containing a cryptographically valid Ed25519 grant
     const currentUid = processEuid()
     expect(currentUid).toBeDefined()

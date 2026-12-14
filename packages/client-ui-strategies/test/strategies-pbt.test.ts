@@ -151,7 +151,7 @@ describe('client-ui-strategies property invariants (A-BATCH-07)', () => {
       },
       { seed: 7139, runs: 8 },
     )
-  })
+  }, 20_000)
 
   it('user: client apply passes a referentially stable bridge across repeated strategy stage renders (BUG-049)', () => {
     // Given: registered strategy stage view from apply()

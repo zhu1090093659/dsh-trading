@@ -88,9 +88,14 @@ for (const name of order) {
     console.log(String(output).split('\n').slice(-2).join('\n'));
     published.push(name + '@' + pkg.version);
   } catch (err) {
-    // pnpm writes publish errors to stdout; keep both plus the exit code.
-    const detail = [String(err.stdout ?? ''), String(err.stderr ?? ''), String(err.message ?? '')]
-      .join('\n').trim().split('\n').slice(-4).join(' | ');
+    // pnpm 11 writes publish diagnostics to stdout/stderr followed by a multi-line JS stack;
+    // keep the leading non-stack diagnostic lines so auth/registry errors are never buried.
+    const lines = [String(err.stdout ?? ''), String(err.stderr ?? ''), String(err.message ?? '')]
+      .join('\n')
+      .split('\n')
+      .map((l) => l.trim())
+      .filter((l) => l.length > 0 && !l.startsWith('at '));
+    const detail = (lines.length > 0 ? lines.slice(0, 6) : [String(err.message ?? 'unknown error')]).join(' | ');
     failed.push(name + '@' + pkg.version + ': ' + detail);
   }
 }
