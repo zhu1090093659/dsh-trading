@@ -1,5 +1,22 @@
 # @dshtrading/base
 
+## 0.12.1
+
+### Patch Changes
+
+- 修复 Windows 平台 `@dshtrading/authority` POSIX 权限隔离属性用例未按无 UID 语义跳过、macOS 策略回测复合属性用例并发超时，以及发布脚本 `scripts/publish-npm.mjs` 报错信息截断问题。
+  - @dshtrading/api@0.12.1
+  - @dshtrading/connector-jin10@0.12.1
+  - @dshtrading/connector-polymarket@0.12.1
+  - @dshtrading/dsh-home@0.12.1
+  - @dshtrading/eventbus@0.12.1
+  - @dshtrading/holdings@0.12.1
+  - @dshtrading/indicators@0.12.1
+  - @dshtrading/knowledge@0.12.1
+  - @dshtrading/router@0.12.1
+  - @dshtrading/strategies@0.12.1
+  - @dshtrading/watchlist@0.12.1
+
 ## 0.12.0
 
 ### Minor Changes

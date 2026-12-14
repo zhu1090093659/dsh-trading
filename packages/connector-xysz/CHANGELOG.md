@@ -1,5 +1,11 @@
 # @dshtrading/connector-xysz
 
+## 0.12.1
+
+### Patch Changes
+
+- @dshtrading/api@0.12.1
+
 ## 0.12.0
 
 ### Patch Changes
