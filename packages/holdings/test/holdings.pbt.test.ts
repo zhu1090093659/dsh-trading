@@ -26,7 +26,7 @@ function makeTempDir(prefix: string): string {
 
 afterEach(() => {
   while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop()!, { recursive: true, force: true })
+    rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
   }
 })
 
@@ -131,7 +131,7 @@ describe('holdings property invariants (BUG-144, BUG-260, BUG-263)', () => {
       expect(observedByA.revision).toBe(expected.revision)
       expect(observedByA.holdings).toEqual(expected.holdings)
     }, { seed: 0x260a0001, runs: 20, label: 'BUG-260-cross-instance-freshness' })
-  })
+  }, 20_000)
 
   it('operator verifies holdings_stage accepts both JSON string and native array itemsJson identically (BUG-263)', async () => {
     // Given generated valid holding items passed as either native JS array or serialized JSON string

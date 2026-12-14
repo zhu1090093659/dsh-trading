@@ -234,7 +234,9 @@ test('operator verifies restore-mygo-dotfiles restores arbitrary hidden subtrees
         assert.equal(rep.copied, 3);
         assert.equal(fs.readFileSync(path.join(bundle, dotFileRel), 'utf8'), `dot:${payload}`);
         assert.equal(fs.readFileSync(path.join(bundle, nestedDotRel), 'utf8'), `nested:${payload}`);
-        assert.equal(fs.statSync(path.join(bundle, dotFileRel)).mode & 0o777, 0o640);
+        if (process.platform !== 'win32') {
+          assert.equal(fs.statSync(path.join(bundle, dotFileRel)).mode & 0o777, 0o640);
+        }
         const check = restore({ source, bundle, check: true });
         assert.equal(check.missing, 0);
       }
