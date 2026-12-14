@@ -1,5 +1,17 @@
 # @dshtrading/client-ui-trading
 
+## 0.12.3
+
+### Patch Changes
+
+- @dshtrading/api@0.12.3
+- @dshtrading/holdings@0.12.3
+- @dshtrading/indicators@0.12.3
+- @dshtrading/knowledge@0.12.3
+- @dshtrading/router@0.12.3
+- @dshtrading/strategies@0.12.3
+- @dshtrading/watchlist@0.12.3
+
 ## 0.12.2
 
 ### Patch Changes

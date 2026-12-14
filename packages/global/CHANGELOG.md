@@ -1,5 +1,12 @@
 # @dshtrading/global
 
+## 0.12.3
+
+### Patch Changes
+
+- @dshtrading/kit-global@0.12.3
+- @dshtrading/connector-jin10@0.12.3
+
 ## 0.12.2
 
 ### Patch Changes

@@ -1,5 +1,22 @@
 # @dshtrading/base
 
+## 0.12.3
+
+### Patch Changes
+
+- 补齐 `knowledge` / `strategies` / `dsh-home` / `bot-api` / `indicators` / `client-ui-trading` / `authority` / `kit-cn` 磁盘与 VM 慢属性测试超时上限和 Windows NTFS `rmSync` 重试，并固定 `client-ui-updater` 测试 `zipSync` 时间戳以消除跨 2 秒边界引发的 `UPDATER_HASH_MISMATCH` 竞态，完成 `0.12.x` 全平台桌面构建与 GitHub Release 发布。
+  - @dshtrading/api@0.12.3
+  - @dshtrading/connector-jin10@0.12.3
+  - @dshtrading/connector-polymarket@0.12.3
+  - @dshtrading/dsh-home@0.12.3
+  - @dshtrading/eventbus@0.12.3
+  - @dshtrading/holdings@0.12.3
+  - @dshtrading/indicators@0.12.3
+  - @dshtrading/knowledge@0.12.3
+  - @dshtrading/router@0.12.3
+  - @dshtrading/strategies@0.12.3
+  - @dshtrading/watchlist@0.12.3
+
 ## 0.12.2
 
 ### Patch Changes

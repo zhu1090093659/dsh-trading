@@ -1,5 +1,12 @@
 # @dshtrading/kit-futures
 
+## 0.12.3
+
+### Patch Changes
+
+- Updated dependencies
+  - @dshtrading/base@0.12.3
+
 ## 0.12.2
 
 ### Patch Changes

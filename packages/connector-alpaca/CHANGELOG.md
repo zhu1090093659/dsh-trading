@@ -1,5 +1,12 @@
 # @dshtrading/connector-alpaca
 
+## 0.12.3
+
+### Patch Changes
+
+- @dshtrading/api@0.12.3
+- @dshtrading/authority@0.12.3
+
 ## 0.12.2
 
 ### Patch Changes

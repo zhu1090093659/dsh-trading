@@ -1,5 +1,11 @@
 # @dshtrading/connector-eastmoney
 
+## 0.12.3
+
+### Patch Changes
+
+- @dshtrading/api@0.12.3
+
 ## 0.12.2
 
 ### Patch Changes

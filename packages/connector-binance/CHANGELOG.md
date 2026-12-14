@@ -1,5 +1,13 @@
 # @dshtrading/connector-binance
 
+## 0.12.3
+
+### Patch Changes
+
+- @dshtrading/api@0.12.3
+- @dshtrading/authority@0.12.3
+- @dshtrading/indicators@0.12.3
+
 ## 0.12.2
 
 ### Patch Changes

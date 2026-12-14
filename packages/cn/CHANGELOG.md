@@ -1,5 +1,18 @@
 # @dshtrading/cn
 
+## 0.12.3
+
+### Patch Changes
+
+- @dshtrading/kit-cn@0.12.3
+- @dshtrading/connector-akshare@0.12.3
+- @dshtrading/connector-eastmoney@0.12.3
+- @dshtrading/connector-hithink@0.12.3
+- @dshtrading/connector-qmt@0.12.3
+- @dshtrading/connector-tencent@0.12.3
+- @dshtrading/connector-tushare@0.12.3
+- @dshtrading/connector-xysz@0.12.3
+
 ## 0.12.2
 
 ### Patch Changes
