@@ -64,7 +64,7 @@ export interface ToolGatewayHandle {
   readonly descriptorPath: string | null; readonly config: ResolvedToolGatewayConfig; dispose(): Promise<void>
 }
 
-const GATEWAY_PARENT: ToolCallParent = { token: Symbol('dsh.trading.tool-gateway') as unknown as ToolExecutionToken, environment: undefined }
+const GATEWAY_PARENT: ToolCallParent = { token: Symbol('dsh.trading.tool-gateway') as unknown as ToolExecutionToken, host: undefined }
 const isPlainRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v)
 
 export const familyOfTool = (toolName: string): string => familyOfToolName(toolName)

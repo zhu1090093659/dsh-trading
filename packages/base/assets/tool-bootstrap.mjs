@@ -310,7 +310,7 @@ function resetToControlled(state, session) {
       try {
         agent.ctx.emit('tools/presentation-changed', { mode: 'native', session: session?.id })
       } catch {
-        // Cordis 4.2.0-alpha.3 emit isolates and rethrows sync listener errors as AggregateError;
+        // Cordis >=4.2.0 emit isolates and rethrows sync listener errors as AggregateError;
         // observer failures must never abort session reset.
       }
     }
@@ -350,7 +350,7 @@ function applyPresentation(agent, state, policy) {
     try {
       agent.ctx.emit('tools/presentation-changed', { mode: 'code', session: agent.session?.id })
     } catch {
-      // Cordis 4.2.0-alpha.3 emit isolates and rethrows sync listener errors as AggregateError;
+      // Cordis >=4.2.0 emit isolates and rethrows sync listener errors as AggregateError;
       // observer failures must never abort presentation switching.
     }
   }

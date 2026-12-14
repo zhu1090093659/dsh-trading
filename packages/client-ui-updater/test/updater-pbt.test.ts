@@ -62,7 +62,7 @@ describe('client-ui-updater property invariants', () => {
 
         const env = {
           familyVersion: '0.10.0',
-          hostVersion: '0.2.3-alpha.4',
+          hostVersion: '0.3.0-rc.1',
           profileRoot: undefined,
           desktopMarker: undefined,
           packagesRoot: undefined,
@@ -135,7 +135,7 @@ describe('client-ui-updater property invariants', () => {
         const svc = new UpdaterService({
           env: {
             familyVersion: startupVersion,
-            hostVersion: '0.2.3-alpha.4',
+            hostVersion: '0.3.0-rc.1',
             profileRoot: dir,
             desktopMarker: undefined,
             packagesRoot: path.join(dir, 'node_modules', '@dshtrading'),
@@ -164,7 +164,7 @@ describe('client-ui-updater property invariants', () => {
           schema: badSchema,
           version: '0.12.0',
           tag: 'v0.12.0',
-          host: '@deepseek-ai/dsh@0.2.3-alpha.4',
+          host: '@deepseek-ai/dsh@0.3.0-rc.1',
           payload: { file: 'trading-update-v0.12.0.zip', sha256: 'abc', bytes: 10 },
           packages: [],
         })

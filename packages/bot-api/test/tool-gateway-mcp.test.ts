@@ -2,6 +2,7 @@
  * 外部工具调用网关 MCP（Streamable HTTP）、OpenAPI 3.1 与高级安全策略 BDD 测试（零 mock、零 sleep）。
  */
 import { Context } from '@deepseek-ai/cordis'
+import PersistedSessionDataService from '@deepseek-ai/dsh-session-data-persisted'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
 import ToolRuntime, { defineTool } from '@deepseek-ai/dsh-tools'
@@ -36,6 +37,7 @@ const TEST_TOKEN = 'c'.repeat(64)
 
 async function bootMcpHarness() {
   const ctx = new Context()
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
   await ctx.plugin(ToolRuntime)

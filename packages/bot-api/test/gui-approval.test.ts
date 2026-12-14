@@ -75,9 +75,9 @@ interface GuiRuntime {
 /** 真宿主 runtime：官方四件套（session/agent/loop/审批）+ 它们要求的官方服务。 */
 async function bootRuntime(sessionId: string = SESSION_ID): Promise<GuiRuntime> {
   const ctx = new Context()
+  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionProjectionRegistry)
   await ctx.plugin(SystemPrompt)
-  await ctx.plugin(PersistedSessionDataService)
   await ctx.plugin(SessionStore)
   await ctx.plugin(AgentRegistry)
   await ctx.plugin(LlmRuntime)

@@ -30,10 +30,10 @@ export const SATELLITE_OWNED_PACKAGES = new Set(['@dshtrading/bot', '@dshtrading
 const SATELLITE_BUNDLES = new Set(['@dshtrading/bot']);
 
 export const REGISTRY_DEPENDENCIES = {
-  '@deepseek-ai/dsh-tools': '0.2.3-alpha.4',
-  '@deepseek-ai/dsh-agent-preset-registry': '0.2.3-alpha.4',
-  '@deepseek-ai/dsh-computer-use': '0.2.3-alpha.4',
-  '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native': '0.2.3-alpha.4',
+  '@deepseek-ai/dsh-tools': '0.3.0-rc.1',
+  '@deepseek-ai/dsh-agent-preset-registry': '0.3.0-rc.1',
+  '@deepseek-ai/dsh-computer-use': '0.3.0-rc.1',
+  '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native': '0.3.0-rc.1',
 };
 export const PROFILE_BUNDLES = [
   '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app',

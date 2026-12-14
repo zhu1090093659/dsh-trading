@@ -10,7 +10,7 @@
 
 第 3 问是唯一的验收门槛：**答不出一个可执行检测点就是「未满足」**，不允许写「已评估」。判定列只有三种取值：`满足`（有可执行检测点且在 CI 里跑）、`部分满足`（有检测点但不覆盖该缝的失效形态）、`未满足`（没有检测点，已登记进 §C 缺口清单）。
 
-官方版本锚：DSH cohort **0.2.3-alpha.4**（`pnpm-workspace.yaml` 的 `overrides` 块钉定，`minimumReleaseAgeExclude` 只负责放行发布冷却窗口），patch 引擎 `@deepseek-ai/cordis-plugin-loader@1.2.0-alpha.3`（实际解析版本见 `pnpm-lock.yaml`）。换 cohort 时本文件与 §C 一起重审。
+官方版本锚：DSH cohort **0.3.0-rc.1**（`pnpm-workspace.yaml` 的 `overrides` 块钉定，`minimumReleaseAgeExclude` 只负责放行发布冷却窗口），patch 引擎 `@deepseek-ai/cordis-plugin-loader@1.2.0`（实际解析版本见 `pnpm-lock.yaml`）。换 cohort 时本文件与 §C 一起重审。
 
 ---
 
@@ -81,8 +81,8 @@
 
 ### B1 官方 `dsh-schedule`
 
-- **① 实现细节（2026-12-06 按 0.2.3-alpha.4 复核）**：它的 peer 集含 `dsh-api-session-controller@0.2.3-alpha.4`（官方 0.2.3-alpha.4 延续其对 web 栈连接层的依赖），「bot 不踩 web 栈」的冲突**依旧成立**；投递目标已含新会话（`session` / `new_once` / `new` + `agentPreset`），亦非 experimental bundle。
-- **④ 新增的硬理由**：官方 `ScheduleService` **没有投递前否决钩子**——交易端在「任务真正跑起来」之前要先过人工确认门、requestId 幂等、有界扇出与重启对账，这四项义务无处挂载，所以调度循环不能改调官方服务（详见 [SDK cohort 升级记录（0.2.3-alpha.4）](../../.agents/notes/implemented/process/2026-12-06-sdk-upgrade-npm-0.2.3-alpha.4.md) 与 [侧栏定时任务](../../.agents/notes/implemented/feature/2026-09-04-sidebar-scheduled-tasks.md)）。
+- **① 实现细节（2026-12-14 按 0.3.0-rc.1 复核）**：它的 peer 集含 `dsh-api-session-controller@0.3.0-rc.1`（官方 0.3.0-rc.1 延续其对 web 栈连接层的依赖），「bot 不踩 web 栈」的冲突**依旧成立**；投递目标已含新会话（`session` / `new_once` / `new` + `agentPreset`），亦非 experimental bundle。
+- **④ 新增的硬理由**：官方 `ScheduleService` **没有投递前否决钩子**——交易端在「任务真正跑起来」之前要先过人工确认门、requestId 幂等、有界扇出与重启对账，这四项义务无处挂载，所以调度循环不能改调官方服务（详见 [SDK cohort 升级记录（0.3.0-rc.1）](../../.agents/notes/implemented/process/2026-12-14-sdk-upgrade-npm-0.3.0-rc.1.md) 与 [侧栏定时任务](../../.agents/notes/implemented/feature/2026-09-04-sidebar-scheduled-tasks.md)）。
 - **②③ 检测点**：仓库内仍然零引用（`grep -rn "dsh-schedule" packages/<pkg>/src packages/<pkg>/cordis.patch.yml` 为空），profile bundles 白名单见 §C-4。**判定：部分满足**（白名单断言尚未落地）。前置改造若要推进，先拆 `dsh-api-session-controller → dsh-client-connection` 这条传递 peer 与上面的否决钩子缺口。
 
 ### B2 官方 `dsh-webhook`
@@ -110,7 +110,7 @@
 
 ### B6 `agent` / `agent-loop` 的公开 API（**未来依赖，当前未使用**）
 
-- **① 契约**：官方公开 API（`ctx.agents.get(id).followup()`、profile 声明 `agent-loop` 的 `agents: [{ id, sessionId }]`）。设计文档 §6 的 U9 实测已确认：在 `dsh-base` + `dsh-headless` 组合里可物化，且对已存在 `sessionId` 是**恢复历史而非新建空会话**。
+- **① 契约**：官方公开 API（`ctx.agents.create()` / `ctx.agents.resume()` / `ctx.agents.get(id).followup()`；0.3.0-rc.1 起 `dsh-agent-loop` 移除声明式 `Config.agents` 配置与工厂方法，统一经 `ctx.agents` 管理生命周期）。设计文档 §6 的 U9 实测已确认：在 `dsh-base` + `dsh-headless` 组合里可物化，且对已存在 `sessionId` 是**恢复历史而非新建空会话**。
 - **② 响亮程度：未知（尚无调用方）。** 这是 P3 才落地的缝，本清单提前登记，避免 P3 时以「显然没问题」结案。
 - **③ 检测点：未满足。** P3 落地时必须同批交付三条断言：profile 声明可物化的启动断言；`followup()` 恢复历史而非新建空会话的断言（U9 实测的复现）；扇出节流的不变量断言（设计文档 §13.20）。见 §C-5。
 - **判定**：**未满足**（登记在案；当前零引用，不阻塞 P0/P1/P2）。
