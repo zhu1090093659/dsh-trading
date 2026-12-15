@@ -1,5 +1,19 @@
 # @dshtrading/kit-cn
 
+## 0.12.6
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+  - @dshtrading/base@0.12.6
+  - @dshtrading/api@0.12.6
+  - @dshtrading/connector-akshare@0.12.6
+  - @dshtrading/connector-hithink@0.12.6
+  - @dshtrading/dsh-home@0.12.6
+  - @dshtrading/indicators@0.12.6
+  - @dshtrading/knowledge@0.12.6
+
 ## 0.12.5
 
 ### Patch Changes

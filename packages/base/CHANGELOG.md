@@ -1,5 +1,23 @@
 # @dshtrading/base
 
+## 0.12.6
+
+### Patch Changes
+
+- **裁减无关 DSH 内置插件与官方组合包（`@dshtrading/base` / `@dshtrading/gui`）**：静态禁用 61 条非交易向 DSH 内置插件行，在宿主 `pluginManager` 边界过滤并拦截 24 个不适合交易终端的官方组合包，同时在桌面安装包打包阶段物理移除 90 个零活引用内置包（精简安装包体积约 82 MB）。
+- **修复 Windows MyGo 桌面打包链路**：统一 `stage-mygo-payload.mjs` 报错路径分隔符、修复 `verify-windows-payload.mjs` 在 Windows 下 NSIS 探针路径转义、`build-mygo-win.sh` 改用原生 Go `makensis.exe` 包装与 `7z` Windows 路径转换，并将 Windows 载荷自检接入 `ci.yml`。
+  - @dshtrading/api@0.12.6
+  - @dshtrading/connector-jin10@0.12.6
+  - @dshtrading/connector-polymarket@0.12.6
+  - @dshtrading/dsh-home@0.12.6
+  - @dshtrading/eventbus@0.12.6
+  - @dshtrading/holdings@0.12.6
+  - @dshtrading/indicators@0.12.6
+  - @dshtrading/knowledge@0.12.6
+  - @dshtrading/router@0.12.6
+  - @dshtrading/strategies@0.12.6
+  - @dshtrading/watchlist@0.12.6
+
 ## 0.12.5
 
 ### Patch Changes

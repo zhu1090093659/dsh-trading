@@ -1,5 +1,12 @@
 # @dshtrading/holdings
 
+## 0.12.6
+
+### Patch Changes
+
+- @dshtrading/api@0.12.6
+- @dshtrading/dsh-home@0.12.6
+
 ## 0.12.5
 
 ### Patch Changes

@@ -1,5 +1,22 @@
 # @dshtrading/bot-api
 
+## 0.12.6
+
+### Patch Changes
+
+- @dshtrading/kit-cn@0.12.6
+- @dshtrading/kit-hk@0.12.6
+- @dshtrading/kit-us@0.12.6
+- @dshtrading/api@0.12.6
+- @dshtrading/dsh-home@0.12.6
+- @dshtrading/eventbus@0.12.6
+- @dshtrading/holdings@0.12.6
+- @dshtrading/indicators@0.12.6
+- @dshtrading/kit-crypto@0.12.6
+- @dshtrading/knowledge@0.12.6
+- @dshtrading/strategies@0.12.6
+- @dshtrading/watchlist@0.12.6
+
 ## 0.12.5
 
 ### Patch Changes
