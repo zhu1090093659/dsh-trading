@@ -58,20 +58,36 @@
 
 .statusRow, .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .primaryBtn { background: var(--upd-primary); border-color: var(--upd-primary); }
+.actionLink { text-decoration: none; color: var(--dsw-futu-text-inverse); }
+.actionLink:hover { text-decoration: none; }
+.actionLink:focus-visible { outline: 2px solid var(--upd-primary); outline-offset: 2px; }
 .statusText { color: var(--upd-text-secondary); }
 .statusTextOk { color: var(--upd-ok); }
+.statusTextWarn { color: var(--dsw-futu-warn); font-size: 12.5px; }
 .statusTextError { color: var(--upd-danger); word-break: break-word; margin: 0; font-size: 12.5px; }
 
 .card { display: flex; flex-direction: column; gap: 10px; padding: 14px; border: 1px solid var(--upd-border); border-radius: var(--dsw-futu-radius-lg); }
+.cardHeader { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
 .availableCard { border-color: var(--upd-primary); background: var(--upd-bg-active); }
 .doneCard { border-color: var(--upd-ok); }
 .cardTitle { margin: 0; font-size: 14px; font-weight: 600; color: var(--upd-primary); }
 .doneTitle { color: var(--upd-ok); }
+.manualNotice {
+  margin: 0;
+  padding: 8px 10px;
+  border: 1px solid var(--dsw-futu-warn-border);
+  border-radius: var(--dsw-futu-radius-md);
+  background: var(--dsw-futu-warn-bg);
+  color: var(--dsw-futu-warn);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
 .meta { margin: 0; font-size: 12.5px; color: var(--upd-text-secondary); line-height: 1.5; }
 .notesTitle { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--upd-text-secondary); }
 .currentNotesHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
-.notesBox { display: flex; flex-direction: column; gap: 12px; padding: 10px 12px; border: 1px solid var(--upd-border); border-radius: var(--dsw-futu-radius-md); background: var(--upd-bg-hover); max-height: 340px; overflow: auto; }
+.notesBox { display: flex; flex-direction: column; gap: 12px; padding: 10px 12px; border: 1px solid var(--upd-border); border-radius: var(--dsw-futu-radius-md); background: var(--upd-bg-hover); max-height: 168px; overflow: auto; }
+.availableCardManual .notesBox { max-height: 108px; }
 .notesVersionGroup { display: flex; flex-direction: column; gap: 6px; }
 .notesVersionGroup + .notesVersionGroup { padding-top: 10px; border-top: 1px solid var(--upd-border); }
 .notesVersionHead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }

@@ -1,0 +1,69 @@
+/* GlobalPanelHost: centered modal chrome for official DSH global panels (e.g. PluginManagerPage).
+   Header shares geometry variables declared on body[data-dshtrading-global-panel='on'] in shell-pad.css. */
+
+.mask {
+  position: fixed;
+  inset: 0;
+  z-index: 840;
+  background: var(--dsw-alias-bg-mask-1, var(--dsw-futu-backdrop));
+  backdrop-filter: var(--dsw-mask-blur, blur(2px));
+}
+
+.header {
+  position: fixed;
+  z-index: 851;
+  top: var(--dshtrading-gp-top, 24px);
+  left: var(--dshtrading-gp-left, 24px);
+  width: var(--dshtrading-gp-w, min(1000px, calc(100vw - 48px)));
+  height: var(--dshtrading-gp-header-h, 44px);
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 0 12px 0 18px;
+  border-radius: var(--dsw-radius-panel, 16px) var(--dsw-radius-panel, 16px) 0 0;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dsw-futu-border-default));
+  border-bottom: 1px solid var(--dsw-alias-border-l3, var(--dsw-futu-border-subtle));
+  background: var(--dsw-alias-bg-base, var(--dsw-futu-bg-base));
+  color: var(--dsw-alias-text-primary, var(--dsw-futu-text-primary));
+}
+
+.title {
+  font-size: 14px;
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.close {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--dsw-alias-text-secondary, var(--dsw-futu-text-secondary));
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 140ms ease, color 140ms ease;
+}
+
+.close:hover {
+  background: var(--dsw-alias-fill-hover, var(--dsw-futu-bg-surface-hover));
+  color: var(--dsw-alias-text-primary, var(--dsw-futu-text-primary));
+}
+
+.close:focus-visible {
+  outline: 2px solid var(--dsw-alias-primary, var(--dsw-futu-border-active));
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .close { transition: none; }
+}

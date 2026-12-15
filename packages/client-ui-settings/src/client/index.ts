@@ -15,10 +15,13 @@ import {
 } from './trading-settings-controller.ts'
 import { TradingSettingsSection, type TradingMarketTabEntry } from './TradingSettingsSection.tsx'
 import { MarketProviderPanel } from './MarketProviderPanel.tsx'
+import { PluginsLauncherIcon, PluginsLauncherSection } from './PluginsLauncherSection.tsx'
 import { en, zh } from './locales.ts'
 
 const NS = 'dshtrading.settings'
 const SETTINGS_ENTRY_ID = 'dsh-trading-market-router'
+const PLUGINS_LAUNCHER_ID = 'dshtrading-plugins'
+const OFFICIAL_PLUGINS_ID = 'plugins'
 
 const resolveSlotLabel = (label: unknown): string | undefined =>
   typeof label === 'function' ? (label as () => string)() : typeof label === 'string' ? label : undefined
@@ -125,4 +128,74 @@ export function apply(ctx: ClientContext): void {
       }, MarketProviderPanel)
     }
   })
+
+  const readService = (name: string): unknown =>
+    typeof (ctx as unknown as { get?: (key: string, strict?: boolean) => unknown }).get === 'function'
+      ? (ctx as unknown as { get(key: string, strict?: boolean): unknown }).get(name, false)
+      : undefined
+
+  const openPlugins = (): boolean => {
+    const nav = readService('pluginNavigation') as { openList?: () => void } | undefined
+    if (typeof nav?.openList === 'function') {
+      nav.openList()
+      return true
+    }
+    const layout = readService('layout') as { selectPanel?: (id: string | null) => void } | undefined
+    const mainEntries = (ctx.slots as unknown as { entries(key: string): readonly { options: { key?: string } }[] }).entries('main')
+    if (mainEntries.some((entry) => entry.options.key === OFFICIAL_PLUGINS_ID) && typeof layout?.selectPanel === 'function') {
+      layout.selectPanel(OFFICIAL_PLUGINS_ID)
+      return true
+    }
+    return false
+  }
+
+  ctx.slots.inject('settings.section', () => {
+    const rawSlots = ctx.slots as unknown as {
+      entries(key: string): readonly { options: { id?: string; key?: string } }[]
+      subscribe(key: string, fn: () => void): () => void
+    }
+    let unregister: (() => void) | undefined
+    let syncing = false
+    const sync = (): void => {
+      if (syncing) return
+      syncing = true
+      try {
+        const hasOfficial = rawSlots.entries('settings.section').some((entry) => entry.options.id === OFFICIAL_PLUGINS_ID)
+        const hasNav = typeof (readService('pluginNavigation') as { openList?: unknown } | undefined)?.openList === 'function'
+        const hasPanel = rawSlots.entries('main').some((entry) => entry.options.key === OFFICIAL_PLUGINS_ID)
+        if (!hasOfficial && (hasNav || hasPanel)) {
+          unregister ??= ctx.slots.register({
+            name: 'settings.section',
+            id: PLUGINS_LAUNCHER_ID,
+            order: 15,
+            label: () => t('plugins.nav'),
+            locale: NS,
+            inject: () => ({ openPlugins }),
+          }, PluginsLauncherSection)
+        } else if (unregister !== undefined) {
+          const dispose = unregister
+          unregister = undefined
+          dispose()
+        }
+      } finally {
+        syncing = false
+      }
+    }
+    const offMain = rawSlots.subscribe('main', sync)
+    const offSections = rawSlots.subscribe('settings.section', sync)
+    sync()
+    return () => {
+      offMain()
+      offSections()
+      unregister?.()
+      unregister = undefined
+    }
+  })
+
+  ctx.slots.inject('settings.section.icon', () => ctx.slots.register({
+    name: 'settings.section.icon',
+    id: PLUGINS_LAUNCHER_ID,
+    order: 15,
+    label: () => t('plugins.nav'),
+  }, PluginsLauncherIcon as never))
 }

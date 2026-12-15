@@ -9,6 +9,7 @@ import p from '../../../dsh-i18n/src/ui/primitives.module.css'
 import type { UpdaterApplyStep, UpdaterChangelogEntry, UpdaterLatest, UpdaterSnapshot } from '../updater-service.ts'
 import { desktopBridge, fetchUpdaterState, requestUpdaterApply, requestUpdaterCheck, requestUpdaterSettings } from './api.ts'
 import { UPDATE_AVAILABLE_EVENT, type UpdateBadgeStatus, type UpdaterLocaleKey } from './contract.ts'
+import { formatLocalDateTime, formatLocalDay } from './format-time.ts'
 import { ReleaseNotesView } from './ReleaseNotesView.tsx'
 import css from './updater-panel.module.css'
 
@@ -22,12 +23,6 @@ const PHASE_KEYS: Record<UpdaterApplyStep, UpdaterLocaleKey> = {
   download: 'phase.download',
   verify: 'phase.verify',
   install: 'phase.install',
-}
-
-function formatDay(iso: string | undefined): string {
-  if (!iso) return ''
-  const parsed = new Date(iso)
-  return Number.isNaN(parsed.getTime()) ? '' : parsed.toISOString().slice(0, 10)
 }
 
 function NotesSection({
@@ -48,7 +43,7 @@ function NotesSection({
         <span className={css.notesTitle}>{showRange ? t('notesRangeTitle', { from: fromVersion, to: toVersion }) : t('notesTitle')}</span>
         <div className={css.notesBox}>
           {changelogEntries.map((entry) => {
-            const day = formatDay(entry.publishedAt)
+            const day = formatLocalDay(entry.publishedAt)
             return (
               <section key={entry.tagName} className={css.notesVersionGroup}>
                 {showVersionHead && (
@@ -79,6 +74,7 @@ function NotesSection({
 export function UpdaterPanel({ t }: UpdaterPanelProps) {
   const [state, setState] = useState<UpdaterSnapshot | undefined>(undefined)
   const [actionError, setActionError] = useState<string | undefined>(undefined)
+  const [checkFeedback, setCheckFeedback] = useState<'manual' | 'available' | undefined>(undefined)
   const [busy, setBusy] = useState<{ check?: boolean; settings?: boolean }>({})
   const applyBusyRef = useRef(false)
 
@@ -108,15 +104,25 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
   const runAction = async (key: 'check' | 'settings', fn: () => Promise<UpdaterSnapshot>) => {
     setBusy((prev) => ({ ...prev, [key]: true }))
     setActionError(undefined)
-    try { setState(await fn()) }
-    catch (error) { setActionError(error instanceof Error ? error.message : String(error)) }
-    finally { setBusy((prev) => ({ ...prev, [key]: false })) }
+    if (key === 'check') setCheckFeedback(undefined)
+    try {
+      const next = await fn()
+      setState(next)
+      if (key === 'check' && next.check.status === 'ok' && next.check.available && next.apply.phase !== 'running' && !next.restartRequired) {
+        setCheckFeedback(next.check.latest?.payloadAvailable ? 'available' : 'manual')
+      }
+    } catch (error) {
+      setActionError(error instanceof Error ? error.message : String(error))
+    } finally {
+      setBusy((prev) => ({ ...prev, [key]: false }))
+    }
   }
 
   const handleApply = async () => {
     if (applyBusyRef.current) return
     applyBusyRef.current = true
     setActionError(undefined)
+    setCheckFeedback(undefined)
     try { setState(await requestUpdaterApply()); void refresh() }
     catch (error) { setActionError(error instanceof Error ? error.message : String(error)) }
     finally { applyBusyRef.current = false }
@@ -128,7 +134,8 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
   const progress = state?.progress
   const latest = check?.latest
   const releasesUrl = latest?.url ?? DEFAULT_RELEASES_URL
-  const publishedDay = formatDay(latest?.publishedAt)
+  const publishedDay = formatLocalDay(latest?.publishedAt)
+  const checkedAtLocal = formatLocalDateTime(check?.at)
   const hasUpdate = check?.available === true && !restartRequired
   const changelogEntries = latest?.changelog ?? []
 
@@ -167,17 +174,22 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
 
           <div className={css.statusRow}>
             {check?.status === 'error' && <span className={cx(css.statusText, css.statusTextError)}>{t('checkError', { message: check.error ?? '' })}</span>}
-            {check?.status === 'ok' && !hasUpdate && !restartRequired && !running && <span className={cx(css.statusText, css.statusTextOk)}>{t('upToDate')}</span>}
-            {check?.at !== undefined
-              ? <span className={css.statusText}>{t('lastCheck')}: {check.at.slice(0, 19).replace('T', ' ')}</span>
+            {check?.status === 'ok' && actionError === undefined && !hasUpdate && !restartRequired && !running && <span className={cx(css.statusText, css.statusTextOk)}>{t('upToDate')}</span>}
+            {checkedAtLocal !== ''
+              ? <span className={css.statusText}>{t('lastCheck')}: {checkedAtLocal}</span>
               : check?.status !== 'ok' && <span className={css.statusText}>{t('never')}</span>}
             <button type="button" className={p.btn} disabled={busy.check || running} onClick={() => { void runAction('check', () => requestUpdaterCheck(true)) }}>
-              {busy.check ? t('checking') : t('checkNow')}
+              {busy.check ? t('checking') : actionError !== undefined ? t('retry') : t('checkNow')}
             </button>
-            {actionError !== undefined && (
-              <button type="button" className={p.btn} onClick={() => { void runAction('check', () => requestUpdaterCheck(true)) }}>{t('retry')}</button>
+            {checkFeedback === 'manual' && hasUpdate && !running && (
+              <span className={cx(css.statusText, css.statusTextWarn)} role="status">{t('checkedManualRequired')}</span>
+            )}
+            {checkFeedback === 'available' && hasUpdate && !running && (
+              <span className={cx(css.statusText, css.statusTextOk)} role="status">{t('checkedAvailable')}</span>
             )}
           </div>
+
+          {actionError !== undefined && <p className={css.statusTextError} role="alert">{actionError}</p>}
 
           {running && (
             <>
@@ -198,19 +210,27 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
           )}
 
           {hasUpdate && latest && !running && (
-            <div className={cx(css.card, css.availableCard)}>
-              <p className={css.cardTitle}>{t('available', { version: latest.version })}</p>
-              {publishedDay !== '' && <p className={css.meta}>{t('publishedAt', { date: publishedDay })}</p>}
-              <NotesSection latest={latest} changelogEntries={changelogEntries} fromVersion={env.familyVersion} toVersion={latest.version} t={t} showEmptyFallback={true} />
-              <div className={css.actions}>
-                {latest.payloadAvailable && <button type="button" className={cx(p.btn, p.btnPrimary, css.primaryBtn)} onClick={() => { void handleApply() }}>{t('applyNow')}</button>}
-                <a className={css.link} href={releasesUrl} target="_blank" rel="noreferrer">{t('viewReleases')}</a>
+            <div className={cx(css.card, css.availableCard, !latest.payloadAvailable && css.availableCardManual)}>
+              <div className={css.cardHeader}>
+                <p className={css.cardTitle}>{t('available', { version: latest.version })}</p>
+                {publishedDay !== '' && <span className={css.meta}>{t('publishedAt', { date: publishedDay })}</span>}
               </div>
               {!latest.payloadAvailable && (
-                <p className={css.meta}>
+                <p className={css.manualNotice} role="status">
                   {latest.hostUpgradeRequired && latest.requiredHostVersion ? t('hostUpgradeRequired', { host: latest.requiredHostVersion }) : t('payloadMissing')}
                 </p>
               )}
+              <div className={css.actions}>
+                {latest.payloadAvailable ? (
+                  <>
+                    <button type="button" className={cx(p.btn, p.btnPrimary, css.primaryBtn)} onClick={() => { void handleApply() }}>{t('applyNow')}</button>
+                    <a className={css.link} href={releasesUrl} target="_blank" rel="noreferrer">{t('viewReleases')}</a>
+                  </>
+                ) : (
+                  <a className={cx(p.btn, p.btnPrimary, css.primaryBtn, css.actionLink)} href={releasesUrl} target="_blank" rel="noreferrer">{t('downloadFullInstaller')}</a>
+                )}
+              </div>
+              <NotesSection latest={latest} changelogEntries={changelogEntries} fromVersion={env.familyVersion} toVersion={latest.version} t={t} showEmptyFallback={true} />
             </div>
           )}
 
@@ -228,13 +248,13 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
             <div className={cx(css.card, css.doneCard)}>
               <p className={cx(css.cardTitle, css.doneTitle)}>{t('readyTitle', { version: readyVersion })}</p>
               <p className={css.meta}>{t('restartHint')}</p>
-              {latest && <NotesSection latest={latest} changelogEntries={changelogEntries} fromVersion={env.familyVersion} toVersion={readyVersion} t={t} showEmptyFallback={false} />}
               <div className={css.actions}>
                 {desktopBridge()?.relaunch
                   ? <button type="button" className={cx(p.btn, p.btnPrimary, css.primaryBtn)} onClick={() => desktopBridge()?.relaunch?.()}>{t('restartNow')}</button>
                   : <span className={css.meta}>{t('restartManual')}</span>}
                 <a className={css.link} href={releasesUrl} target="_blank" rel="noreferrer">{t('viewReleases')}</a>
               </div>
+              {latest && <NotesSection latest={latest} changelogEntries={changelogEntries} fromVersion={env.familyVersion} toVersion={readyVersion} t={t} showEmptyFallback={false} />}
             </div>
           )}
 

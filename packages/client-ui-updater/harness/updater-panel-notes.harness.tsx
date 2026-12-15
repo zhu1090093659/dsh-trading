@@ -115,8 +115,17 @@ let relaunchClicks = 0
   relaunch: () => { relaunchClicks += 1 },
 }
 
+let failNextCheck = false
+
 window.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input instanceof Request ? input.url : input)
+  if (url.includes('/dshtrading/api/updater/check') && failNextCheck) {
+    failNextCheck = false
+    return new Response(JSON.stringify({ ok: false, code: 'UPDATER_BRIDGE_OFFLINE', message: 'GitHub API unreachable' }), {
+      status: 502,
+      headers: { 'content-type': 'application/json' },
+    })
+  }
   if (url.includes('/dshtrading/api/updater/settings') && typeof init?.body === 'string') {
     const body = JSON.parse(init.body) as { autoInstall?: boolean }
     if (typeof body.autoInstall === 'boolean') {
@@ -150,6 +159,8 @@ mountRoot.style.boxSizing = 'border-box'
 
 const frameEl = document.createElement('div')
 frameEl.style.maxWidth = '560px'
+frameEl.style.maxHeight = '640px'
+frameEl.style.overflowY = 'auto'
 frameEl.style.margin = '0 auto'
 frameEl.style.borderRadius = '14px'
 frameEl.style.padding = '20px'
@@ -189,6 +200,8 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   applyTheme,
   checkNoHorizontalOverflow,
   clickCheckNow,
+  getFrameEl: () => frameEl,
+  triggerCheckFailure: () => { failNextCheck = true },
   getRelaunchClicks: () => relaunchClicks,
   setHostUpgradeScenario: () => {
     activeSnapshot = {
@@ -360,11 +373,22 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
       })()`,
       expect: `(() => {
         const text = document.body.innerText;
-        const hasNotice = text.includes('0.3.1-alpha.1') && text.includes('无法增量更新');
+        const frameRect = __h.getFrameEl().getBoundingClientRect();
+        const noticeEl = [...document.querySelectorAll('[role="status"]')].find((el) => el.textContent?.includes('无法增量更新'));
+        const downloadLink = [...document.querySelectorAll('a')].find((a) => a.textContent === '前往 GitHub 下载完整安装包');
+        const hasNotice = Boolean(noticeEl) && text.includes('0.3.1-alpha.1');
+        const hasFeedback = text.includes('已检查，需下载完整安装包');
+        const aboveFold = Boolean(
+          noticeEl && downloadLink
+          && noticeEl.getBoundingClientRect().bottom <= frameRect.bottom + 1
+          && downloadLink.getBoundingClientRect().bottom <= frameRect.bottom + 1,
+        );
+        const cardEl = noticeEl?.closest('div');
+        const cardFits = Boolean(cardEl && cardEl.getBoundingClientRect().bottom <= frameRect.bottom + 1);
         const noApplyBtn = ![...document.querySelectorAll('button')].some((b) => b.textContent === '立即更新');
         return {
-          ok: hasNotice && noApplyBtn && __h.checkNoHorizontalOverflow(),
-          detail: 'hasNotice=' + hasNotice + ' noApplyBtn=' + noApplyBtn,
+          ok: hasNotice && hasFeedback && aboveFold && cardFits && noApplyBtn && __h.checkNoHorizontalOverflow(),
+          detail: 'hasNotice=' + hasNotice + ' hasFeedback=' + hasFeedback + ' aboveFold=' + aboveFold + ' cardFits=' + cardFits + ' noApplyBtn=' + noApplyBtn,
         };
       })()`,
     },
@@ -411,6 +435,23 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
         return {
           ok,
           detail: 'upToDate=' + text.includes('已是最新版本') + ' currentNotes=' + text.includes('当前版本更新说明（0.10.1）'),
+        };
+      })()`,
+    },
+    {
+      name: '07-action-error',
+      run: `(() => {
+        __h.applyTheme(false);
+        __h.triggerCheckFailure();
+        return __h.clickCheckNow();
+      })()`,
+      expect: `(() => {
+        const alert = document.querySelector('[role="alert"]');
+        const retryBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === '重试');
+        const ok = Boolean(alert && alert.textContent?.includes('GitHub API unreachable') && retryBtn);
+        return {
+          ok,
+          detail: 'alert=' + (alert?.textContent ?? 'none') + ' retry=' + Boolean(retryBtn),
         };
       })()`,
     },

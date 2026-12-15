@@ -1,0 +1,40 @@
+/* PluginsLauncherSection: fallback notice when host plugin manager is absent. */
+
+.pending {
+  min-height: 1px;
+}
+
+.unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px 0;
+  color: var(--dsw-alias-text-secondary, var(--dsw-futu-text-secondary));
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+.message {
+  margin: 0;
+}
+
+.retryBtn {
+  appearance: none;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dsw-futu-border-default));
+  border-radius: var(--dsw-futu-radius-md, 6px);
+  background: var(--dsw-alias-bg-base, var(--dsw-futu-bg-base));
+  color: var(--dsw-alias-text-primary, var(--dsw-futu-text-primary));
+  font-size: 12.5px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+
+.retryBtn:hover {
+  background: var(--dsw-alias-fill-hover, var(--dsw-futu-bg-surface-hover));
+}
+
+.retryBtn:focus-visible {
+  outline: 2px solid var(--dsw-alias-primary, var(--dsw-futu-border-active));
+  outline-offset: 2px;
+}

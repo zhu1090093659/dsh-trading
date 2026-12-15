@@ -142,6 +142,15 @@ arm64+x64、win nsis/zip x64）→ GitHub Release 附全部安装包 + SHA256SUM
   2. `MarketDock` 将更新角标轮询升级为四态 `UpdateBadgeState`（挂载即查 + 25s 启动首轮补查 + 更新中 2s 高频 + 空闲 5min + `visibilitychange` 节流刷新）；`MarketSidebar` 在就绪态贴底渲染 `.updateReadyBar`（「新版本 X.Y.Z 已就绪」+ 一键「重启」按钮），更新中显示「更新中…」，仅需手动/跨宿主升级时保持红色「有新版」。
 - **验证**：`packages/client-ui-updater/test/{updater-service,route-handler}.test.ts` 新增 5 例 BDD 测试（默认自动安装、宿主不匹配阻断、失败防重试死循环、开关持久化与开启补装、`POST /settings` 权限与参数校验）、`packages/client-ui-trading/test/updater-badge-api.test.ts` 4 例、KFL `scan` 与双套件 CDP 10 态实渲（updater 6 态 + sidebar 4 态）全部通过。
 
+### D12：首屏状态置顶、本地时区时间与显式检查/错误反馈（2026-12-15）
+
+- **问题根因**：跨宿主世代阻断（D9）时，`.availableCard` 原先将最高 `340px` 的更新说明框排在操作区与 `hostUpgradeRequired` 提示上方，在 `640px` 弹窗内把关键提示与下载链接整体顶出可视区；`上次检查` 直接对 UTC ISO 字符串切片展示导致东八区落后 8 小时；手动点击「检查更新」命中跨世代新版后既无显式反馈也没有启动下载，且 `actionError` 文本从未在 JSX 中渲染。
+- **UI 契约调整（`packages/client-ui-updater`）**：
+  1. **首屏置顶与内框控高**：`.availableCard` 与 `.doneCard` 将告警横幅（`.manualNotice`）和操作区（`立即更新` / `前往 GitHub 下载完整安装包` / `重启应用`）置于 `NotesSection` 上方；`.notesBox` `max-height` 收敛至 `168px`（跨宿主人工引导态 `.availableCardManual` 下为 `108px`），确保整个卡片四边圆角与关键操作全部留在 640px 弹窗首屏内，滚动严格限制在更新说明框内部。
+  2. **本地时区格式化**：新增纯模块 `src/client/format-time.ts`（`formatLocalDateTime` / `formatLocalDay`），将 `check.at` 与 `publishedAt` 按本地时区格式化为 `YYYY-MM-DD HH:mm:ss` / `YYYY-MM-DD`。
+  3. **检查反馈与错误显式呈现**：手动触发 `requestUpdaterCheck(true)` 成功后按结果展示 `checkedManualRequired` / `checkedAvailable` 状态文案；桥请求失败时通过 `role="alert"` 渲染 `actionError` 正文，隐去陈旧「已是最新版本。」并将原检查按钮就地切换为「重试」避免双按钮并列。
+- **验证**：`packages/client-ui-updater/test/format-time.test.ts`（3 例 BDD）+ `harness/updater-panel-notes.harness.tsx`（7 态 CDP 实渲含 `cardFits` 断言与 `07-action-error` 校验，并经逐图核检）。
+
 ### D7：i18n 与门禁
 
 - 新命名空间 dshtrading.updater：本包 locales.ts zh/en 单一来源（typed register）；

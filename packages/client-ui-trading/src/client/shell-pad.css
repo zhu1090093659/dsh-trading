@@ -249,3 +249,39 @@ body[data-dshtrading-macro-open='on'] div:has(> [data-shell-overlay]) > div:nth-
 body[data-dshtrading-prediction-open='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) > * {
   display: none !important;
 }
+
+/* 17) 全局面板（插件管理等 main 非会话面板）居中浮层呈现：
+       绕开对话列折叠（规则 9）与右缘覆盖页签（规则 11-16）对第 2 轨的隐藏，
+       将官方 [data-global-panel] 浮于交易壳之上（z-index: 850），低于官方
+       Modal（1000）与 Menu/Toast/Tooltip（1100），使安装/卸载弹层与菜单天然
+       叠在其上方而无需抬升 DOM 层级；几何变量与 GlobalPanelHost 顶栏共享，
+       不用 transform 居中以免为内部 fixed 元素制造包含块。 */
+body[data-dshtrading-global-panel='on'] {
+  --dshtrading-gp-top: max(24px, var(--dsh-frame-overlay-top, 24px));
+  --dshtrading-gp-header-h: 44px;
+  --dshtrading-gp-w: min(1000px, calc(100vw - 48px));
+  --dshtrading-gp-left: max(24px, calc((100vw - 1000px) / 2));
+  --dshtrading-gp-h: min(820px, calc(100vh - 2 * max(24px, var(--dsh-frame-overlay-top, 24px))));
+}
+
+body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) {
+  display: flex !important;
+}
+
+body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) > [data-global-panel] {
+  display: flex !important;
+  position: fixed !important;
+  z-index: 850 !important;
+  top: calc(var(--dshtrading-gp-top) + var(--dshtrading-gp-header-h)) !important;
+  left: var(--dshtrading-gp-left) !important;
+  width: var(--dshtrading-gp-w) !important;
+  height: calc(var(--dshtrading-gp-h) - var(--dshtrading-gp-header-h)) !important;
+  box-sizing: border-box !important;
+  border-radius: 0 0 var(--dsw-radius-panel, 16px) var(--dsw-radius-panel, 16px) !important;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dsw-futu-border-default)) !important;
+  border-top: none !important;
+  background: var(--dsw-alias-bg-base, var(--dsw-futu-bg-base)) !important;
+  box-shadow: var(--dsw-elevation-prominent, var(--dsw-futu-shadow-lg)) !important;
+  overflow: hidden !important;
+  --dsh-frame-top-clearance: 0px;
+}

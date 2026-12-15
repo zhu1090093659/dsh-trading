@@ -11,7 +11,7 @@
  */
 export const zh = {
       'nav': '交易',
-      'plugins.nav': '插件',
+      'plugins.nav': '插件管理',
       'plugins.loading': '正在打开插件管理…',
       'plugins.unavailable': '当前宿主没有提供插件管理界面。',
       'plugins.timeout': '插件管理界面没有在预期时间内打开。',
