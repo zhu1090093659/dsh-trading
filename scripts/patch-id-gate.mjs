@@ -110,10 +110,15 @@ export function parsePatchText(text, file = '<inline>') {
   return entries
 }
 
-/** 层策略：base 与 profile 层允许整行覆盖；市场 bundle 与其余 bundle 只许 insert。 */
+/** 层策略：base 与 profile 层允许整行覆盖；gui 平面允许覆盖上游非 dsh-trading-* 行（裁减 dsh-web-app 内置行且不污染 headless）；市场 bundle 与其余 bundle 只许 insert。 */
 export function layerPolicy(layer) {
   const market = layer.kind === 'bundle' && MARKETS.includes(layer.packageName) ? layer.packageName : null
-  return { market, allowsReplace: layer.kind === 'base' || layer.kind === 'profile' }
+  const isGui = layer.kind === 'bundle' && layer.packageName === 'gui'
+  return {
+    market,
+    allowsReplace: layer.kind === 'base' || layer.kind === 'profile',
+    allowsUpstreamReplace: isGui,
+  }
 }
 
 /**
@@ -225,13 +230,15 @@ export function checkNamespaces(layers) {
   return problems
 }
 
-/** R3 只增不改：市场 bundle 不得 replace 任何行（含共享行）。 */
+/** R3 只增不改：市场 bundle 不得 replace 任何行；gui 仅可覆盖上游非 dsh-trading-* 行。 */
 export function checkReplacePolicy(layers) {
   const problems = []
   for (const layer of layers) {
-    if (layerPolicy(layer).allowsReplace) continue
+    const policy = layerPolicy(layer)
+    if (policy.allowsReplace) continue
     for (const entry of layer.entries) {
       if (entry.kind !== 'replace') continue
+      if (policy.allowsUpstreamReplace && entry.id !== null && !CONTRACT_RE.test(entry.id)) continue
       problems.push({
         rule: 'R3', id: entry.id ?? '(无 id)',
         detail: where(layer, entry) + ' 使用非 insert patch（按 id 整行替换）。bundle patch 约定为 insert-only：'

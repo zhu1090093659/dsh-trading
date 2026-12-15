@@ -83,7 +83,7 @@
 
 - **① 实现细节（2026-12-14 按 0.3.0-rc.1 复核）**：它的 peer 集含 `dsh-api-session-controller@0.3.0-rc.1`（官方 0.3.0-rc.1 延续其对 web 栈连接层的依赖），「bot 不踩 web 栈」的冲突**依旧成立**；投递目标已含新会话（`session` / `new_once` / `new` + `agentPreset`），亦非 experimental bundle。
 - **④ 新增的硬理由**：官方 `ScheduleService` **没有投递前否决钩子**——交易端在「任务真正跑起来」之前要先过人工确认门、requestId 幂等、有界扇出与重启对账，这四项义务无处挂载，所以调度循环不能改调官方服务（详见 [SDK cohort 升级记录（0.3.0-rc.1）](../../.agents/notes/implemented/process/2026-12-14-sdk-upgrade-npm-0.3.0-rc.1.md) 与 [侧栏定时任务](../../.agents/notes/implemented/feature/2026-09-04-sidebar-scheduled-tasks.md)）。
-- **②③ 检测点**：仓库内仍然零引用（`grep -rn "dsh-schedule" packages/<pkg>/src packages/<pkg>/cordis.patch.yml` 为空），profile bundles 白名单见 §C-4。**判定：部分满足**（白名单断言尚未落地）。前置改造若要推进，先拆 `dsh-api-session-controller → dsh-client-connection` 这条传递 peer 与上面的否决钩子缺口。
+- **②③ 检测点**：仓库内零引用，且 `packages/gui/cordis.patch.yml` 已显式将 `schedule` / `ui-schedule` 置为 `disabled: true`（桌面打包 `prune-mygo-payload.mjs` 的 `unused-dsh-builtins` 规则同步移除 `dsh-client-ui-schedule`），见 [官方内置插件裁减记录](../../.agents/notes/implemented/architecture/2026-12-15-prune-unused-dsh-builtin-plugins.md)。**判定：满足**。前置改造若要推进，先拆 `dsh-api-session-controller → dsh-client-connection` 这条传递 peer 与上面的否决钩子缺口。
 
 ### B2 官方 `dsh-webhook`
 
@@ -99,9 +99,8 @@
 
 ### B4 experimental bundle
 
-- **①**：experimental bundle 不在已发布 profile 的 bundles 列表里，语义与存活期都不承诺。
-- **②③ 检测点**：见 §C-4 的 bundles 白名单缺口。
-- **判定**：**部分满足**。
+- **①**：experimental bundle 不在已发布 profile 的 bundles 列表里，语义与存活期都不承诺；其中 24 个不适合交易终端的官方可选/按需/连接器组合包现已由 `@dshtrading/base/builtin-policy`（行 `dsh-trading-builtin-policy`）在宿主 `pluginManager` 边界统一过滤并拒绝启用/安装，桌面载荷由 `desktop/scripts/prune-mygo-payload.mjs` 物理裁剪。
+- **②③ 检测点**：`packages/base/test/builtin-policy.test.ts` 验证 24 个官方组合包的列表过滤、详情拒绝与启停/安装拦截，profile bundles 白名单见 §C-4。**判定：部分满足**。
 
 ### B5 未发货的 SQLite backend
 

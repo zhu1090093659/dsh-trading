@@ -173,6 +173,19 @@ describe('checkReplacePolicy（R3）', () => {
     // Then 零问题
     expect(checkReplacePolicy(layers)).toEqual([])
   })
+
+  it('管理员：gui 覆盖上游官方行放行，但试图覆盖 dsh-trading-* 契约行时报红', () => {
+    // Given gui 平面同时包含一条上游 dsh-web-app 禁用行与一条越界的 dsh-trading-* 替换行
+    const upstreamOnly = [layer('bundle:gui', '- id: ui-schedule\n  disabled: true\n')]
+    const contractReplace = [layer('bundle:gui', '- id: dsh-trading-market-router\n  disabled: true\n')]
+    // When 跑只增不改检查
+    // Then 上游非契约行放行，而 dsh-trading-* 契约行继续报 R3 红
+    expect(checkReplacePolicy(upstreamOnly)).toEqual([])
+    const problems = checkReplacePolicy(contractReplace)
+    expect(problems).toHaveLength(1)
+    expect(problems[0].rule).toBe('R3')
+    expect(problems[0].id).toBe('dsh-trading-market-router')
+  })
 })
 
 describe('checkLayerReachability（R5）', () => {

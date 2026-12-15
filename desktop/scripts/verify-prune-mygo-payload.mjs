@@ -35,7 +35,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const modulePath = path.join(here, 'prune-mygo-payload.mjs');
-const { PLATFORM_PACKAGES, PLATFORM_TAGS, RULES, keepTags, plan, prune } = await import(pathToFileURL(modulePath).href);
+const { PLATFORM_PACKAGES, PLATFORM_TAGS, RULES, UNUSED_DSH_BUILTIN_PACKAGES, keepTags, plan, prune } = await import(pathToFileURL(modulePath).href);
 
 let checks = 0;
 
@@ -85,6 +85,13 @@ function makeFixture() {
   add('host', 'plain-package', {}, { 'lib/index.js': 100, 'lib/index.js.map': 200, 'lib/index.d.ts': 50 });
   // Statically imported on every platform by dsh-subprocess-local, so it stays.
   add('host', '@deepseek-ai/dsh-win32-process', {}, { 'lib/index.js': 100 });
+  // Statically imported by dsh-host-authentication-token and used by desktop CUA, so they stay.
+  add('host', '@deepseek-ai/dsh-device-hub', {}, { 'lib/index.js': 100 });
+  add('host', '@deepseek-ai/dsh-computer-use', {}, { 'lib/index.js': 100 });
+  // Unused DSH built-in packages: removed on every platform regardless of target OS.
+  add('host', '@deepseek-ai/dsh-experimental-forge-bundle', {}, { 'lib/index.js': 150, 'lib/index.js.map': 50 });
+  add('host', '@deepseek-ai/dsh-client-ui-schedule', {}, { 'lib/index.js': 120 });
+  add('host', '@deepseek-ai/dsh-cua-macos', { os: ['darwin'] }, { 'lib/helper': 300 });
   add('profile-trading', '@trycua/cua-driver-darwin-arm64', darwinArm64, { 'lib/driver.node': 1000 });
   add('profile-trading', '@trycua/cua-driver-darwin-x64', darwinX64, { 'lib/driver.node': 1000 });
   packageFixture(root, 'node/lib/node_modules/pnpm/dist', '@reflink/reflink-win32-x64-msvc', win32X64, { 'lib/reflink.node': 100 });
@@ -120,12 +127,17 @@ console.log('prune-mygo-payload: fixture cases');
       'host/node_modules/node-addon-require-builtin-win32-x64-msvc',
       'host/node_modules/sherpa-onnx-darwin-x64',
       'host/node_modules/plain-package/lib/index.js.map',
+      'host/node_modules/@deepseek-ai/dsh-experimental-forge-bundle',
+      'host/node_modules/@deepseek-ai/dsh-client-ui-schedule',
+      'host/node_modules/@deepseek-ai/dsh-cua-macos',
       'profile-trading/node_modules/@trycua/cua-driver-darwin-x64',
     ].sort();
     check('the plan removes the foreign packages and the map', JSON.stringify(removed) === JSON.stringify(expected), JSON.stringify(removed));
     const wantBytes = bytes['@deepseek-ai/libreoffice-kit-darwin-x64'] + bytes['@deepseek-ai/libreoffice-kit-win32-x64']
       + bytes['@deepseek-ai/libreoffice-kit-win32-arm64'] + bytes['@img/sharp-win32-x64']
       + bytes['node-addon-require-builtin-win32-x64-msvc'] + bytes['sherpa-onnx-darwin-x64']
+      + bytes['@deepseek-ai/dsh-experimental-forge-bundle'] + bytes['@deepseek-ai/dsh-client-ui-schedule']
+      + bytes['@deepseek-ai/dsh-cua-macos']
       + bytes['@trycua/cua-driver-darwin-x64'] + 200;
     check('the reported byte total is what is on disk', report.totals.bytes === wantBytes, report.totals.bytes + ' vs ' + wantBytes);
     check('the source maps are counted', report.sourceMaps.count === 1 && report.sourceMaps.bytes === 200);
@@ -140,6 +152,8 @@ console.log('prune-mygo-payload: fixture cases');
       'host/node_modules/@deepseek-ai/libreoffice-kit-darwin-arm64',
       'host/node_modules/@img/sharp-darwin-arm64',
       'host/node_modules/@deepseek-ai/dsh-win32-process',
+      'host/node_modules/@deepseek-ai/dsh-device-hub',
+      'host/node_modules/@deepseek-ai/dsh-computer-use',
       'host/node_modules/plain-package/lib/index.d.ts',
       'host/node_modules/plain-package/lib/index.js',
       'profile-trading/node_modules/@trycua/cua-driver-darwin-arm64',
@@ -249,7 +263,14 @@ console.log('prune-mygo-payload: fixture cases');
     const report = prune({ root, platform: 'darwin-arm64', rules: [] });
     check('keep-all removes nothing', report.totals.entries === 0);
     check('keep-all leaves the foreign packages in place', fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/libreoffice-kit-win32-x64')));
-    check('keep-all still maps the payload', report.kept.filter((item) => item.platform !== null).length === 10, String(report.kept.length));
+    check('keep-all still maps the payload', report.kept.filter((item) => item.platform !== null).length === 11, String(report.kept.length));
+    check('unused DSH builtin table stays unique and excludes statically imported packages',
+      new Set(UNUSED_DSH_BUILTIN_PACKAGES).size === UNUSED_DSH_BUILTIN_PACKAGES.length
+      && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-device-hub')
+      && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-schedule')
+      && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-user-questions')
+      && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-ptc-runtime-node')
+      && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-computer-use'));
   } finally {
     dropFixture(root);
   }
@@ -270,41 +291,45 @@ console.log('prune-mygo-payload: fixture cases');
   check('the win32-process package stays out of the table', PLATFORM_PACKAGES['@deepseek-ai/dsh-win32-process'] === undefined);
 }
 
-// 11. OS-only CUA packages (cpu-unconstrained multi-arch mappings).
+// 11. OS-only CUA packages: platform-packages multi-arch mapping + unused-dsh-builtins full removal.
 {
   const { root } = makeFixture();
   try {
     packageFixture(root, 'host', '@deepseek-ai/dsh-cua-macos', { os: ['darwin'] }, { 'lib/cua.js': 120, 'lib/types/guidance.d.ts.map': 80 });
     packageFixture(root, 'host', '@deepseek-ai/dsh-cua-windows', { os: ['win32', 'linux'] }, { 'lib/cua.js': 120, 'lib/types/guidance.d.ts.map': 150 });
-    const darwinPlan = plan({ root, platform: 'darwin-arm64' });
+    const platformOnly = ['platform-packages', 'source-maps'];
+    const darwinPlan = plan({ root, platform: 'darwin-arm64', rules: platformOnly });
     check('OS-only CUA fixture on darwin raises no problem', darwinPlan.problems.length === 0, JSON.stringify(darwinPlan.problems));
-    check('darwin keeps cua-macos and removes cua-windows',
+    check('platform-packages on darwin keeps cua-macos and removes cua-windows',
       darwinPlan.kept.some((item) => item.name === '@deepseek-ai/dsh-cua-macos')
       && darwinPlan.removed.some((item) => item.name === '@deepseek-ai/dsh-cua-windows'));
-    check('darwin plan skips source maps inside removed cua-windows and keeps kept cua-macos map',
+    check('platform-packages on darwin skips source maps inside removed cua-windows and keeps kept cua-macos map',
       !darwinPlan.removed.some((item) => item.path === 'host/node_modules/@deepseek-ai/dsh-cua-windows/lib/types/guidance.d.ts.map')
       && darwinPlan.removed.some((item) => item.path === 'host/node_modules/@deepseek-ai/dsh-cua-macos/lib/types/guidance.d.ts.map')
-      && darwinPlan.sourceMaps.count === 2
-      && darwinPlan.sourceMaps.bytes === 280,
+      && darwinPlan.sourceMaps.count === 3
+      && darwinPlan.sourceMaps.bytes === 330,
       JSON.stringify(darwinPlan.sourceMaps));
-    const winPlan = plan({ root, platform: 'win32-x64' });
+    const winPlan = plan({ root, platform: 'win32-x64', rules: platformOnly });
     check('OS-only CUA fixture on win32 raises no problem', winPlan.problems.length === 0, JSON.stringify(winPlan.problems));
-    check('win32 keeps cua-windows and removes cua-macos',
+    check('platform-packages on win32 keeps cua-windows and removes cua-macos',
       winPlan.kept.some((item) => item.name === '@deepseek-ai/dsh-cua-windows')
       && winPlan.removed.some((item) => item.name === '@deepseek-ai/dsh-cua-macos'));
-    check('win32 plan skips source maps inside removed cua-macos and keeps kept cua-windows map',
+    check('platform-packages on win32 skips source maps inside removed cua-macos and keeps kept cua-windows map',
       !winPlan.removed.some((item) => item.path === 'host/node_modules/@deepseek-ai/dsh-cua-macos/lib/types/guidance.d.ts.map')
       && winPlan.removed.some((item) => item.path === 'host/node_modules/@deepseek-ai/dsh-cua-windows/lib/types/guidance.d.ts.map')
-      && winPlan.sourceMaps.count === 2
-      && winPlan.sourceMaps.bytes === 350,
+      && winPlan.sourceMaps.count === 3
+      && winPlan.sourceMaps.bytes === 400,
       JSON.stringify(winPlan.sourceMaps));
     const mapsOnlyPlan = plan({ root, platform: 'darwin-arm64', rules: ['source-maps'] });
-    check('source-maps-only plan still finds maps inside all packages', mapsOnlyPlan.sourceMaps.count === 3, String(mapsOnlyPlan.sourceMaps.count));
+    check('source-maps-only plan still finds maps inside all packages', mapsOnlyPlan.sourceMaps.count === 4, String(mapsOnlyPlan.sourceMaps.count));
+    const fullDarwin = plan({ root, platform: 'darwin-arm64' });
+    check('default RULES removes both cua-macos and cua-windows via unused-dsh-builtins',
+      fullDarwin.removed.some((item) => item.name === '@deepseek-ai/dsh-cua-macos' && item.rule === 'unused-dsh-builtins')
+      && fullDarwin.removed.some((item) => item.name === '@deepseek-ai/dsh-cua-windows' && item.rule === 'platform-packages'));
     prune({ root, platform: 'darwin-arm64' });
-    check('real prune removes cua-windows without ENOENT', fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/dsh-cua-windows')) === false);
-    check('real prune deletes kept cua-macos map and retains code',
-      fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/dsh-cua-macos/lib/types/guidance.d.ts.map')) === false
-      && fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/dsh-cua-macos/lib/cua.js')));
+    check('real prune removes both unused cua-macos and foreign cua-windows without ENOENT',
+      fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/dsh-cua-windows')) === false
+      && fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/dsh-cua-macos')) === false);
     check('real prune leaves zero remaining entries for darwin-arm64', plan({ root, platform: 'darwin-arm64' }).totals.entries === 0);
   } finally {
     dropFixture(root);
@@ -326,9 +351,9 @@ console.log('prune-mygo-payload: fixture cases');
     const reportFile = path.join(root, 'prune-report.json');
     const dry = spawnSync(process.execPath, [modulePath, '--platform', 'darwin-arm64', '--root', root, '--dry-run', '--report', reportFile], { encoding: 'utf8' });
     check('--dry-run exits 0', dry.status === 0, dry.stderr);
-    check('--dry-run says what it would remove', /platform packages: 41 mapped, 7 removed/.test(dry.stdout), dry.stdout);
+    check('--dry-run says what it would remove', /platform packages: 41 mapped, 7 removed/.test(dry.stdout) && /unused DSH builtins: 90 mapped, 3 removed/.test(dry.stdout), dry.stdout);
     check('--dry-run announces it removed nothing', /dry run: nothing was removed/.test(dry.stdout));
-    check('--dry-run writes the report', JSON.parse(fs.readFileSync(reportFile, 'utf8')).totals.entries === 8);
+    check('--dry-run writes the report', JSON.parse(fs.readFileSync(reportFile, 'utf8')).totals.entries === 11);
     check('--dry-run leaves the payload alone', fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/libreoffice-kit-win32-x64')));
     // The macOS /tmp symlink shape: an entry point reached by an absolute path
     // inside a symlinked directory still has to run.

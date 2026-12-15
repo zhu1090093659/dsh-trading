@@ -12,7 +12,112 @@ const defaultRoot = path.join(desktopDir, 'mygo', 'resources', 'runtime');
 export { human };
 export const PRUNED_TREES = ['host', 'profile-trading'];
 export const PLATFORM_TAGS = ['darwin-arm64', 'darwin-x64', 'win32-arm64', 'win32-x64'];
-export const RULES = Object.freeze(['platform-packages', 'source-maps']);
+export const RULES = Object.freeze(['platform-packages', 'unused-dsh-builtins', 'source-maps']);
+
+/**
+ * Unused DSH built-in packages disabled by @dshtrading/base + @dshtrading/gui or
+ * excluded by dsh-trading-builtin-policy (zero active static runtime importers).
+ * Excludes statically imported @deepseek-ai/dsh-device-hub (authentication-token),
+ * @deepseek-ai/dsh-schedule (tool-schedule), @deepseek-ai/dsh-user-questions
+ * (tool-ask-user / sdk-jsonrpc-server), @deepseek-ai/dsh-ptc-runtime-node (kept
+ * for dsh-trading-tool-batch), and @deepseek-ai/dsh-computer-use (kept for
+ * desktop profile-trading native CUA driver).
+ */
+export const UNUSED_DSH_BUILTIN_PACKAGES = Object.freeze([
+  // Category 1: disabled dsh-base & dsh-web-app built-in rows
+  '@deepseek-ai/dsh-client-ui-schedule',
+  '@deepseek-ai/dsh-harness-dev-context',
+  '@deepseek-ai/dsh-action-cards',
+  '@deepseek-ai/dsh-client-ui-action-cards',
+  '@deepseek-ai/dsh-creation-recommendations',
+  '@deepseek-ai/dsh-client-ui-creation-recommendations',
+  '@deepseek-ai/dsh-plugin-recommendations',
+  '@deepseek-ai/dsh-client-ui-plugin-recommendations',
+  '@deepseek-ai/dsh-client-ui-entry-customization',
+  '@deepseek-ai/dsh-cordis-host-runner',
+  '@deepseek-ai/dsh-cordis-client-runner',
+  '@deepseek-ai/dsh-client-ui-cordis',
+  '@deepseek-ai/dsh-client-ui-brand-official',
+  '@deepseek-ai/dsh-deepseek-chat-import',
+  '@deepseek-ai/dsh-api-terminal-controller',
+  '@deepseek-ai/dsh-client-ui-sidebar-terminal',
+  '@deepseek-ai/dsh-shared-texture',
+  '@deepseek-ai/dsh-host-open-in-app',
+  '@deepseek-ai/dsh-client-ui-open-in-app',
+  '@deepseek-ai/dsh-workspace-changes',
+  '@deepseek-ai/dsh-client-ui-deliverables',
+  '@deepseek-ai/dsh-deliverable-file-references',
+  '@deepseek-ai/dsh-agent-team',
+  '@deepseek-ai/dsh-tool-agent-team',
+  '@deepseek-ai/dsh-client-ui-agent-team',
+  '@deepseek-ai/dsh-workflow-ptc',
+  '@deepseek-ai/dsh-tool-workflow',
+  '@deepseek-ai/dsh-client-ui-workflow-run',
+  '@deepseek-ai/dsh-plan-mode',
+  '@deepseek-ai/dsh-client-ui-plan',
+  '@deepseek-ai/dsh-goal',
+  '@deepseek-ai/dsh-goal-round-driver',
+  '@deepseek-ai/dsh-command-goal',
+  '@deepseek-ai/dsh-tool-goal',
+  '@deepseek-ai/dsh-client-ui-goal',
+  '@deepseek-ai/dsh-client-ui-user-questions',
+  '@deepseek-ai/dsh-otel',
+  '@deepseek-ai/dsh-session-telemetry-otel',
+  '@deepseek-ai/dsh-message-feedback',
+  '@deepseek-ai/dsh-client-ui-message-feedback',
+  '@deepseek-ai/dsh-command-feedback',
+  '@deepseek-ai/dsh-session-log-deepseek',
+  '@deepseek-ai/dsh-client-ui-settings-session-log',
+  '@deepseek-ai/dsh-plugin-package-inventory-deepseek',
+  '@deepseek-ai/dsh-client-remote-connection',
+  '@deepseek-ai/dsh-client-ui-device-info',
+  '@deepseek-ai/dsh-cli-account',
+  '@deepseek-ai/dsh-upstream-skills',
+  '@deepseek-ai/dsh-mcp-account',
+  '@deepseek-ai/dsh-client-ui-connector-account',
+  '@deepseek-ai/dsh-host-product-telemetry-otel',
+  '@deepseek-ai/dsh-client-product-analytics',
+  '@deepseek-ai/dsh-client-ui-sidebar-browser',
+  // Category 2: excluded official optional bundles & dedicated subpackages
+  '@deepseek-ai/dsh-cua-bundle',
+  '@deepseek-ai/dsh-cua',
+  '@deepseek-ai/dsh-cua-macos',
+  '@deepseek-ai/dsh-cua-windows',
+  '@deepseek-ai/dsh-cua-animations',
+  '@deepseek-ai/dsh-app-cast',
+  '@deepseek-ai/dsh-frame-forwarding',
+  '@deepseek-ai/dsh-cua-mcp',
+  '@deepseek-ai/dsh-office-frame-forwarding-bundle',
+  '@deepseek-ai/dsh-client-ui-office-frame-forwarding',
+  '@deepseek-ai/dsh-experimental-auto-review',
+  '@deepseek-ai/dsh-session-auto-resume',
+  '@deepseek-ai/dsh-experimental-forge-bundle',
+  '@deepseek-ai/dsh-experimental-forge',
+  '@deepseek-ai/dsh-experimental-forge-github',
+  '@deepseek-ai/dsh-forge-gitlab',
+  '@deepseek-ai/dsh-experimental-forge-session',
+  '@deepseek-ai/dsh-experimental-client-ui-forge',
+  '@deepseek-ai/dsh-experimental-worktree',
+  '@deepseek-ai/dsh-experimental-tool-worktree',
+  '@deepseek-ai/dsh-experimental-badge-skill-bundle',
+  '@deepseek-ai/dsh-skill-badge',
+  '@deepseek-ai/dsh-experimental-terminal-bundle',
+  '@deepseek-ai/dsh-terminal-panel',
+  '@deepseek-ai/dsh-experimental-inspector-profile',
+  '@deepseek-ai/dsh-experimental-inspector',
+  '@deepseek-ai/dsh-experimental-session-inspector',
+  '@deepseek-ai/dsh-experimental-client-ui-stats',
+  '@deepseek-ai/dsh-client-ui-slot-inspector',
+  '@deepseek-ai/dsh-experimental-liveshare',
+  '@deepseek-ai/dsh-experimental-plugin-market-bundle',
+  '@deepseek-ai/dsh-plugin-market',
+  '@deepseek-ai/dsh-client-ui-plugin-market',
+  '@deepseek-ai/dsh-experimental-ralph-bundle',
+  '@deepseek-ai/dsh-tool-ralph',
+  '@deepseek-ai/dsh-client-ui-connectors',
+  '@deepseek-ai/dsh-client-ui-exec-host',
+]);
+const UNUSED_DSH_BUILTIN_SET = new Set(UNUSED_DSH_BUILTIN_PACKAGES);
 
 export const PLATFORM_PACKAGES = Object.freeze({
   '@deepseek-ai/libreoffice-kit-darwin-arm64': 'darwin-arm64',
@@ -169,9 +274,11 @@ export function plan(options) {
 
   for (const [name, entries] of present) {
     const spec = PLATFORM_PACKAGES[name], tags = spec === undefined ? undefined : tagsOf(spec);
-    if (tags !== undefined) assertSafeName(name);
+    const unusedBuiltin = UNUSED_DSH_BUILTIN_SET.has(name);
+    if (tags !== undefined || unusedBuiltin) assertSafeName(name);
     for (const pkg of entries) {
       const rel = path.relative(root, pkg.dir);
+      const inHostTree = rel.startsWith('host' + path.sep) || rel.startsWith('host/');
       if (pkg.symlink) {
         report.problems.push({ kind: 'symlink', detail: `${name} at ${rel} is a symlink: the payload must stay on pnpm's hoisted layout (desktop/runtime/host/pnpm-workspace.yaml nodeLinker: hoisted)` });
         continue;
@@ -189,20 +296,33 @@ export function plan(options) {
           report.problems.push({ kind: 'unmapped', detail: `${rel} declines the target platform (os ${JSON.stringify(declared(manifest.os))}, cpu ${JSON.stringify(declared(manifest.cpu))}) but has no entry in PLATFORM_PACKAGES` });
           continue;
         }
+        if (unusedBuiltin && inHostTree && rules.includes('unused-dsh-builtins')) {
+          report.removed.push({ name, platform: null, path: rel, bytes: sizeOf(pkg.dir), rule: 'unused-dsh-builtins' });
+          continue;
+        }
         report.kept.push({ name, platform: null, path: rel, bytes: null });
         continue;
       }
       const entry = { name, platform: label, path: rel, bytes: sizeOf(pkg.dir) };
-      if (tags.some((t) => keepSet.has(t))) report.kept.push(entry);
-      else if (rules.includes('platform-packages')) report.removed.push({ ...entry, rule: 'platform-packages' });
-      else report.kept.push({ ...entry, stayed: true });
+      if (!tags.some((t) => keepSet.has(t))) {
+        if (rules.includes('platform-packages')) report.removed.push({ ...entry, rule: 'platform-packages' });
+        else report.kept.push({ ...entry, stayed: true });
+      } else if (unusedBuiltin && inHostTree && rules.includes('unused-dsh-builtins')) {
+        report.removed.push({ ...entry, rule: 'unused-dsh-builtins' });
+      } else {
+        report.kept.push(entry);
+      }
     }
   }
   for (const name of Object.keys(PLATFORM_PACKAGES)) {
     if (!present.has(name)) report.mappedAbsent.push({ name, platform: tagsOf(PLATFORM_PACKAGES[name]).join(',') });
   }
   if (rules.includes('source-maps')) {
-    const removedDirs = new Set(report.removed.filter((i) => i.rule === 'platform-packages').map((i) => path.resolve(root, i.path)));
+    const removedDirs = new Set(
+      report.removed
+        .filter((i) => i.rule === 'platform-packages' || i.rule === 'unused-dsh-builtins')
+        .map((i) => path.resolve(root, i.path)),
+    );
     const maps = [];
     for (const tree of PRUNED_TREES) collectSourceMaps(path.join(root, tree), maps, removedDirs);
     report.sourceMaps.count = maps.length;
@@ -236,7 +356,7 @@ export function apply(report) {
     const stat = fs.lstatSync(target);
     fs.rmSync(target, { recursive: stat.isDirectory(), force: false });
     if (fs.existsSync(target)) throw new Error('removal left ' + target + ' behind');
-    if (item.rule !== 'platform-packages') continue;
+    if (item.rule !== 'platform-packages' && item.rule !== 'unused-dsh-builtins') continue;
     const parent = path.dirname(target);
     if (path.basename(parent).startsWith('@') && fs.readdirSync(parent).length === 0) fs.rmdirSync(parent);
   }
@@ -251,6 +371,10 @@ export function formatLines(report) {
     const pkgs = report.removed.filter((i) => i.rule === 'platform-packages');
     lines.push(`platform packages: ${Object.keys(PLATFORM_PACKAGES).length} mapped, ${pkgs.length} removed (${human(pkgs.reduce((s, i) => s + i.bytes, 0))}), ${report.kept.filter((i) => i.platform !== null).length} kept, ${report.mappedAbsent.length} absent from this payload`);
     for (const item of pkgs) lines.push(`  ${item.path}  ${human(item.bytes)}  (${item.platform})`);
+    if (report.rules.includes('unused-dsh-builtins')) {
+      const unused = report.removed.filter((i) => i.rule === 'unused-dsh-builtins');
+      lines.push(`unused DSH builtins: ${UNUSED_DSH_BUILTIN_PACKAGES.length} mapped, ${unused.length} removed (${human(unused.reduce((s, i) => s + i.bytes, 0))})`);
+    }
     if (report.rules.includes('source-maps')) {
       lines.push(`source maps: ${report.sourceMaps.count}${report.sourceMaps.count === 1 ? ' file, ' : ' files, '}${human(report.sourceMaps.bytes)}`);
     }

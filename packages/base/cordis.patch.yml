@@ -39,6 +39,12 @@
     - id: dsh-trading-base-gate
       name: '@dshtrading/base'
 
+    # 官方内置可选/按需/连接器组合包裁减策略（2026-12-15）：在宿主 pluginManager 边界
+    # 过滤并拦截 24 个不适合交易终端的官方组合包（插件管理页、详情、启停与安装全链路生效）；
+    # 软注入 pluginManager，无 profileContext 时静默待机，不阻塞 headless/bot 启动。
+    - id: dsh-trading-builtin-policy
+      name: '@dshtrading/base/builtin-policy'
+
     # One owner composes role presets from enabled market bundle rows; no market installer races.
     - id: dsh-trading-role-presets
       name: '@dshtrading/base/presets'
@@ -178,3 +184,47 @@
   name: '@deepseek-ai/dsh-agent-preset-registry'
   config:
     default: master
+
+# ── 裁减 dsh-base 不适合交易终端的 17 条默认内置行（2026-12-15） ──────────────────
+# 仅覆盖 @deepseek-ai/dsh-base 自身插入的行（Web 与 headless 宿主均存在，零告警）；
+# 仅属于 dsh-web-app 的 44 条行归 @dshtrading/gui 裁减，避免 headless 启动打印未命中告警。
+# 注：ptc-runtime（@deepseek-ai/dsh-ptc-runtime-node）保留，供 7 个交易预设挂载的
+# dsh-trading-tool-batch（trading_batch 批量工具编排）消费；仅裁减 workflow-ptc / tool-workflow。
+#
+# 1) 交易预设未挂载的官方 Agent 子系统：Agent Teams / Goal / Plan / PTC Workflow / User Questions
+- id: agent-team
+  disabled: true
+- id: tool-agent-team
+  disabled: true
+- id: goal
+  disabled: true
+- id: goal-round-driver
+  disabled: true
+- id: command-goal
+  disabled: true
+- id: tool-goal
+  disabled: true
+- id: plan-mode
+  disabled: true
+- id: workflow-ptc
+  disabled: true
+- id: tool-workflow
+  disabled: true
+- id: user-questions
+  disabled: true
+# 2) 官方遥测、产品反馈与随 API 回传会话日志/插件清单
+- id: otel
+  disabled: true
+- id: session-telemetry-otel
+  disabled: true
+- id: command-feedback
+  disabled: true
+- id: session-log-deepseek
+  disabled: true
+- id: plugin-package-inventory-deepseek
+  disabled: true
+# 3) 官方第三方 CLI 账号与上游 GitHub skill 桩
+- id: cli-account
+  disabled: true
+- id: upstream-skills
+  disabled: true

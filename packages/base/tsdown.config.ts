@@ -13,5 +13,6 @@ export default packageConfig({
     'src/tool-index.ts',
     'src/tool-surface.ts',
     'src/kit-helpers.ts',
+    'src/builtin-policy.ts',
   ],
 })

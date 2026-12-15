@@ -19,7 +19,7 @@ import {
   spawnOptionsFor,
 } from '../scripts/build-runtime.mjs';
 import { isMachO, isResigned, restore } from '../scripts/restore-mygo-dotfiles.mjs';
-import { PLATFORM_PACKAGES, keepTags, plan, prune } from '../scripts/prune-mygo-payload.mjs';
+import { PLATFORM_PACKAGES, UNUSED_DSH_BUILTIN_PACKAGES, keepTags, plan, prune } from '../scripts/prune-mygo-payload.mjs';
 
 const testsDir = path.dirname(fileURLToPath(import.meta.url));
 const desktopDir = path.join(testsDir, '..');
@@ -265,6 +265,7 @@ test('operator verifies prune-mygo-payload skips nested source maps in removed p
       // Out-of-scope node/ binding that must remain untouched
       writeFile(path.join(root, 'node', 'lib', 'node_modules', 'out-pkg', 'package.json'), JSON.stringify({ name: 'out-pkg', os: ['win32'], cpu: ['x64'] }));
 
+      const unusedSet = new Set(UNUSED_DSH_BUILTIN_PACKAGES);
       const expectedRemovedPkgs = [];
       const expectedKeptPkgs = [];
       entries.forEach(([name, spec], idx) => {
@@ -280,7 +281,9 @@ test('operator verifies prune-mygo-payload skips nested source maps in removed p
         const nestedSegs = Array.from({ length: mapDepth }, (_, d) => `d${d}`);
         writeFile(path.join(pkgDir, ...nestedSegs, 'mod.js'), 'export const x = 1;\n');
         writeFile(path.join(pkgDir, ...nestedSegs, 'mod.js.map'), '{"version":3,"file":"mod.js"}');
-        if (tags.some((t) => keepSet.has(t))) expectedKeptPkgs.push({ pkgDir, mapPath: path.join(pkgDir, ...nestedSegs, 'mod.js.map') });
+        const removedByPlatform = !tags.some((t) => keepSet.has(t));
+        const removedByUnused = tree === 'host' && unusedSet.has(name);
+        if (!removedByPlatform && !removedByUnused) expectedKeptPkgs.push({ pkgDir, mapPath: path.join(pkgDir, ...nestedSegs, 'mod.js.map') });
         else expectedRemovedPkgs.push(pkgDir);
       });
 

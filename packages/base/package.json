@@ -44,6 +44,10 @@
     "./kit-helpers": {
       "types": "./lib/kit-helpers.d.ts",
       "default": "./lib/kit-helpers.js"
+    },
+    "./builtin-policy": {
+      "types": "./lib/builtin-policy.d.ts",
+      "default": "./lib/builtin-policy.js"
     }
   },
   "files": [

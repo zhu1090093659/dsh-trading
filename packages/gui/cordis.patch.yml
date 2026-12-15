@@ -12,7 +12,8 @@
 # bot 安装闭包不得出现任何 @dshtrading/client-ui-*（P1 步骤 4 的判据）。
 #
 # 注意：patch 文件必须保持「顶层 YAML 数组」形状（loadProfile → parsePatchList 对非数组
-# 直接抛错）；只允许 insert（按 id 打已存在行 = 整行替换，多 bundle 并存会互相覆盖）。
+# 直接抛错）；本包对 dsh-trading-* 行保持 insert-only，仅允许按 id 禁用上游 dsh-web-app
+# 专属内置行（保持 headless/bot 零未命中告警，全部覆盖登记于 scripts/patch-id-freeze.json）。
 - insert:
     # 交易设置一级菜单（2026-08-29 浏览器半包，docs/exchange-routing.md §6）：
     # dsh.client 双面包（node 半空 apply + 浏览器半注册 settings.section id=trading）。
@@ -86,3 +87,100 @@
     # IM 机器人接入（@xmanrui/dsh-im）2026-11-06 按 owner 指示移除：第三方社区插件
     # 不再随包内置，九渠道 IM 面随行退出安装闭包、设置分区与 profile 种子。
     # 详见 .agents/notes/implemented/process/2026-11-06-remove-third-party-im-plugin.md。
+
+# ── 裁减 dsh-web-app 不适合交易终端的 44 条默认内置行（2026-12-15） ──────────────
+# 本层只挂在含 @deepseek-ai/dsh-web-app 的 GUI profile，不进入 headless/bot，
+# 因此全部 44 条上游行均精确命中、零告警。
+#
+# 1) 已被自建替代、冲突或污染上下文
+- id: schedule
+  disabled: true
+- id: ui-schedule
+  disabled: true
+- id: harness-dev-context
+  disabled: true
+- id: preset-standard
+  disabled: true
+- id: preset-chat
+  disabled: true
+- id: preset-ptc
+  disabled: true
+- id: preset-minimal
+  disabled: true
+- id: preset-cordis
+  disabled: true
+- id: action-cards
+  disabled: true
+- id: client-ui-action-cards
+  disabled: true
+- id: creation-recommendations
+  disabled: true
+- id: client-ui-creation-recommendations
+  disabled: true
+- id: plugin-recommendations
+  disabled: true
+- id: client-ui-plugin-recommendations
+  disabled: true
+- id: entry-customization
+  disabled: true
+- id: cordis-host-runner
+  disabled: true
+- id: cordis-client-runner
+  disabled: true
+- id: ui-cordis
+  disabled: true
+# 2) 编码 IDE / 通用聊天 / Electron 壳专属
+- id: ui-brand-official
+  disabled: true
+- id: deepseek-chat-import
+  disabled: true
+- id: terminal-controller
+  disabled: true
+- id: ui-sidebar-terminal
+  disabled: true
+- id: shared-texture
+  disabled: true
+- id: open-in-app
+  disabled: true
+- id: ui-open-in-app
+  disabled: true
+- id: workspace-changes
+  disabled: true
+- id: ui-deliverables
+  disabled: true
+- id: deliverable-file-references
+  disabled: true
+# 3) 交易预设未挂载的官方 UI 残留
+- id: ui-agent-team
+  disabled: true
+- id: ui-workflow-run
+  disabled: true
+- id: ui-plan
+  disabled: true
+- id: ui-goal
+  disabled: true
+- id: ui-user-questions
+  disabled: true
+# 4) 官方反馈 / 日志上传 UI、局域网扫码配对、连接器账号与官方 Electron Desktop 专属行
+- id: message-feedback
+  disabled: true
+- id: ui-message-feedback
+  disabled: true
+- id: ui-settings-session-log
+  disabled: true
+- id: remote-connection
+  disabled: true
+- id: device-hub
+  disabled: true
+- id: ui-device-info
+  disabled: true
+- id: mcp-account
+  disabled: true
+- id: ui-connector-account
+  disabled: true
+- id: desktop-product-telemetry
+  disabled: true
+- id: product-analytics
+  disabled: true
+- id: ui-sidebar-browser
+  disabled: true

@@ -15,6 +15,10 @@
       "owner": "bundle:bot-api",
       "name": "@dshtrading/bot-api"
     },
+    "dsh-trading-builtin-policy": {
+      "owner": "bundle:base",
+      "name": "@dshtrading/base/builtin-policy"
+    },
     "dsh-trading-client-ui-bot-gui": {
       "owner": "profile:trading",
       "name": "@dshtrading/client-ui-bot-gui"
@@ -225,8 +229,191 @@
     }
   },
   "overrides": {
+    "action-cards": [
+      "bundle:gui"
+    ],
     "agent-preset-registry": [
       "bundle:base"
+    ],
+    "agent-team": [
+      "bundle:base"
+    ],
+    "cli-account": [
+      "bundle:base"
+    ],
+    "client-ui-action-cards": [
+      "bundle:gui"
+    ],
+    "client-ui-creation-recommendations": [
+      "bundle:gui"
+    ],
+    "client-ui-plugin-recommendations": [
+      "bundle:gui"
+    ],
+    "command-feedback": [
+      "bundle:base"
+    ],
+    "command-goal": [
+      "bundle:base"
+    ],
+    "cordis-client-runner": [
+      "bundle:gui"
+    ],
+    "cordis-host-runner": [
+      "bundle:gui"
+    ],
+    "creation-recommendations": [
+      "bundle:gui"
+    ],
+    "deepseek-chat-import": [
+      "bundle:gui"
+    ],
+    "deliverable-file-references": [
+      "bundle:gui"
+    ],
+    "desktop-product-telemetry": [
+      "bundle:gui"
+    ],
+    "device-hub": [
+      "bundle:gui"
+    ],
+    "entry-customization": [
+      "bundle:gui"
+    ],
+    "goal": [
+      "bundle:base"
+    ],
+    "goal-round-driver": [
+      "bundle:base"
+    ],
+    "harness-dev-context": [
+      "bundle:gui"
+    ],
+    "mcp-account": [
+      "bundle:gui"
+    ],
+    "message-feedback": [
+      "bundle:gui"
+    ],
+    "open-in-app": [
+      "bundle:gui"
+    ],
+    "otel": [
+      "bundle:base"
+    ],
+    "plan-mode": [
+      "bundle:base"
+    ],
+    "plugin-package-inventory-deepseek": [
+      "bundle:base"
+    ],
+    "plugin-recommendations": [
+      "bundle:gui"
+    ],
+    "preset-chat": [
+      "bundle:gui"
+    ],
+    "preset-cordis": [
+      "bundle:gui"
+    ],
+    "preset-minimal": [
+      "bundle:gui"
+    ],
+    "preset-ptc": [
+      "bundle:gui"
+    ],
+    "preset-standard": [
+      "bundle:gui"
+    ],
+    "product-analytics": [
+      "bundle:gui"
+    ],
+    "remote-connection": [
+      "bundle:gui"
+    ],
+    "schedule": [
+      "bundle:gui"
+    ],
+    "session-log-deepseek": [
+      "bundle:base"
+    ],
+    "session-telemetry-otel": [
+      "bundle:base"
+    ],
+    "shared-texture": [
+      "bundle:gui"
+    ],
+    "terminal-controller": [
+      "bundle:gui"
+    ],
+    "tool-agent-team": [
+      "bundle:base"
+    ],
+    "tool-goal": [
+      "bundle:base"
+    ],
+    "tool-workflow": [
+      "bundle:base"
+    ],
+    "ui-agent-team": [
+      "bundle:gui"
+    ],
+    "ui-brand-official": [
+      "bundle:gui"
+    ],
+    "ui-connector-account": [
+      "bundle:gui"
+    ],
+    "ui-cordis": [
+      "bundle:gui"
+    ],
+    "ui-deliverables": [
+      "bundle:gui"
+    ],
+    "ui-device-info": [
+      "bundle:gui"
+    ],
+    "ui-goal": [
+      "bundle:gui"
+    ],
+    "ui-message-feedback": [
+      "bundle:gui"
+    ],
+    "ui-open-in-app": [
+      "bundle:gui"
+    ],
+    "ui-plan": [
+      "bundle:gui"
+    ],
+    "ui-schedule": [
+      "bundle:gui"
+    ],
+    "ui-settings-session-log": [
+      "bundle:gui"
+    ],
+    "ui-sidebar-browser": [
+      "bundle:gui"
+    ],
+    "ui-sidebar-terminal": [
+      "bundle:gui"
+    ],
+    "ui-user-questions": [
+      "bundle:gui"
+    ],
+    "ui-workflow-run": [
+      "bundle:gui"
+    ],
+    "upstream-skills": [
+      "bundle:base"
+    ],
+    "user-questions": [
+      "bundle:base"
+    ],
+    "workflow-ptc": [
+      "bundle:base"
+    ],
+    "workspace-changes": [
+      "bundle:gui"
     ]
   }
 }
