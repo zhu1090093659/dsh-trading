@@ -7,6 +7,7 @@ import (
 
 	"github.com/dshtrading/desktop-mygo/internal/preflight"
 	"github.com/dshtrading/desktop-mygo/internal/shell"
+	_ "github.com/dshtrading/desktop-mygo/locales"
 )
 
 const appName = "dsh-trading"
@@ -19,7 +20,7 @@ func main() {
 	if preflight.Missing() {
 		os.Exit(preflight.Guide())
 	}
-	if err := shell.New(shell.Options{Name: appName}).Run(); err != nil {
+	if err := shell.New(shell.Options{Name: appName, StateKey: "main"}).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, "dsh-trading: "+err.Error())
 		os.Exit(1)
 	}

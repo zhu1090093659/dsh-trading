@@ -18,9 +18,9 @@ whenToUse: 用户明确请求 dsh-trading 发版、桌面发布、指定发布 r
 
 - 规范仓库 `zhu1090093659/dsh-trading`；只有 main，无 dev，tag 从含全部发布内容的 main 提交创建。大改动经 PR、小改可 main，遵循根 AGENTS 分级与当前 Git 授权。
 - `@dshtrading/*` 全家族版本由 `.changeset/config.json` 的 fixed 组管理；`scripts/verify-release-version.mjs` 校验家族版本等于 vX.Y.Z tag。不手抄包数量。
-- private 的 `desktop/package.json` 与 `desktop/mygo/mygo.json` 不参与 changesets；管线用 `desktop/scripts/set-mygo-version.mjs` 按 tag 重写 `mygo.json`。可在获授权的版本变更中对齐，不作强制手工步骤。
+- private 的 `desktop/package.json` 与 `desktop/mygo/mygo.json` 不参与 changesets；管线向 `desktop/scripts/build-mygo-{mac,win}.sh` 传入 `--version "${{ github.ref_name }}"`，直接透传 `mygo build -version` 注入构建版本（不在 runner 中改写跟踪文件 `desktop/mygo/mygo.json`）。可在获授权的版本变更中对齐，不作强制手工步骤。
 - npm 由 `scripts/publish-npm.mjs` 按 workspace 拓扑序发布，已存在的 name@version 跳过；**跳过不证明内容一致，也不允许换代码复用已发布版本**。任何发布包内容变化需新版本。
-- 桌面产物经 GitHub Actions 构建，**CI 产物仍不签名**（`desktop/electron-builder.yml` 的 keychain 自动发现找不到身份时回落到未签名包并由闸门打横幅，构建不失败）；本机 macOS 构建自 2026-10-16 起默认带 Apple Development 开发签名 + hardened runtime，Developer ID 证书与公证未落地。机制、边界与恢复路径见 [桌面壳 macOS 代码签名与 TCC 身份](../../notes/implemented/process/2026-10-16-desktop-mac-code-signing.md)。token 仅放受控 secret，不进文件或日志。
+- 桌面产物经 GitHub Actions 构建，未配置 `MYGO_SIGN_IDENTITY` / `APPLE_*` secrets 时 macOS 产物默认 ad-hoc 签名、Windows NSIS 产物默认未签名，构建不失败；Developer ID 证书与公证凭据走可选 secret。机制、边界与恢复路径见 [桌面壳 macOS 代码签名与 TCC 身份](../../notes/implemented/process/2026-10-16-desktop-mac-code-signing.md)。token 仅放受控 secret，不进文件或日志。
 - 本技能位于 `.agents/skills/` 但被 `scripts/sync-skills.mjs` 排除，不进包分发资产；非平凡流程变化同步 Agent Note。
 
 ## 0. 门禁与基线
@@ -57,7 +57,7 @@ pnpm i18n:check
 
 1. `check-version`：校验家族版本与 tag。
 2. `npm-publish`：install/build/test 后按 NPM_PUBLISH_ENABLED 门控发布，与桌面构建并行。因此 **Release 尚未创建不表示 npm 未发布**。
-3. `build-desktop-mac` / `build-desktop-win`：基于 mygo 壳在 macOS（`darwin/arm64`、`darwin/amd64` `.dmg`）与 Windows（`windows/amd64` NSIS 安装器 `dsh-trading-setup-<ver>-amd64.exe`）构建 `dsh-trading` 桌面应用，同步产出 `trading-update-<tag>.zip`、`updates-manifest-v2-<tag>.json` 与三平台 `runtime-update-<tag>-<platform>.tar.gz`。
+3. `build-desktop-mac` / `build-desktop-win`：基于 `mygo`（`v1.0.0-beta.13`）壳并传入 `--version "${{ github.ref_name }}"` 在 macOS（`darwin/arm64`、`darwin/amd64` `.dmg`）与 Windows（`windows/amd64` 中英双语 NSIS 安装器 `dsh-trading-setup-<ver>-amd64.exe`）构建 `dsh-trading` 桌面应用，同步产出 `trading-update-<tag>.zip`、`updates-manifest-v2-<tag>.json` 与三平台 `runtime-update-<tag>-<platform>.tar.gz`。
 4. `github-release`：合并三平台运行时清单并校验 SHA-256，汇总全部资产与 `SHA256SUMS.txt`，由 `scripts/build-release-notes.mjs` 生成更新说明，创建 GitHub Release。
 
 用 `gh run list --workflow=desktop-release.yml` 定位本次 SHA 的 run，再 `gh run watch <run-id>`，不把“最新 run”误认作本次。

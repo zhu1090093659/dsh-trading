@@ -10,7 +10,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 )
 
-func Missing() bool { _, ok := Locate(RootsFor(os.Getenv)); return !ok }
+func Missing() bool { return !mygo.WebViewAvailable() }
 
 func Guide() int {
 	fmt.Fprintln(os.Stderr, "[preflight] "+MissingLine(RootsFor(os.Getenv)))

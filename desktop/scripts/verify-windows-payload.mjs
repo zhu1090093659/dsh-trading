@@ -7,9 +7,11 @@
  * Two scripts decide whether a Windows installer ships an app that can start, and
  * both fail the same silent way — an installed app that cannot start:
  * stage-mygo-payload.mjs picks the node distribution of the target and trims the
- * platforms it does not ship, and stage-mygo-dotfiles.mjs puts back the files mygo
- * leaves out (every name that starts with a dot) in the app directory and in the
- * installer macro. What both do is checked here against synthetic payloads:
+ * platforms it does not ship, and stage-mygo-dotfiles.mjs puts back the hidden
+ * directories mygo v1.0.0-beta.13 still leaves out (directories whose name starts
+ * with a dot and everything inside them, while nested dotfiles in normal
+ * directories ship natively) in the app directory and in the installer macro.
+ * What both do is checked here against synthetic payloads:
  *
  *   1. --platform windows/amd64 stages node-win32-x64 as runtime/node/node.exe, with
  *      the npm.cmd and npx.cmd wrappers the Windows shell runs;
@@ -22,11 +24,14 @@
  *   6. a darwin staging keeps the darwin ones and drops the win32 ones, so the
  *      existing behaviour is unchanged and a win32 package never stays in a darwin
  *      payload (negative);
- *   7. the dotfiles macro holds a CreateDirectory per dotted directory and a
- *      SetOutPath + File pair per dotted file, at the path the app installs them;
- *   8. a payload with no dotted entry writes an empty macro and succeeds;
- *   9. copying the dotted entries into an app directory makes it whole, and the
- *      check refuses an app that lacks them (negative);
+ *   7. the dotfiles macro holds a CreateDirectory per hidden directory and a
+ *      SetOutPath + File pair per file inside a hidden directory, without
+ *      double-packing nested dotfiles in normal directories (e.g. .manifest.json,
+ *      .node-version, .hidden.txt, .topdot) that mygo v1.0.0-beta.13 ships natively;
+ *   8. a payload with no hidden directory (including one with regular nested
+ *      dotfiles) writes an empty macro and succeeds;
+ *   9. copying the hidden-directory entries into an app directory makes it whole,
+ *      and the check refuses an app that lacks a file or hidden directory (negative);
  *  10. the check refuses an app whose copy differs in content (negative);
  *  11. makensis, on a fixture layout of installer/windows.nsh, compiles an installer
  *      with the macro in place (the File commands resolve) and fails on the message
@@ -127,10 +132,18 @@ function makePayload(options = {}) {
   write(path.join(root, 'profile-trading', 'cordis.patch.yml'), 'plugins: []');
   write(path.join(root, 'VERSION.json'), '{"host":"fixture"}');
   if (options.dotEntries) {
+    write(path.join(root, 'node-win32-x64', '.node-version'), 'v24.22.3\n');
     write(path.join(root, 'host', 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data', '.manifest.json'), '{"providers":[]}');
     write(path.join(root, 'host', '.cache', 'inside.bin'), 'cache bytes');
     fs.mkdirSync(path.join(root, 'host', '.empty'), { recursive: true });
     write(path.join(root, 'host', '.hidden.txt'), 'hidden');
+    write(path.join(root, '.topdot'), 'top-level dotfile inside runtime');
+  }
+  if (options.nativeDotfilesOnly) {
+    write(path.join(root, 'node-win32-x64', '.node-version'), 'v24.22.3\n');
+    write(path.join(root, 'host', 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data', '.manifest.json'), '{"providers":[]}');
+    write(path.join(root, 'host', '.hidden.txt'), 'hidden');
+    write(path.join(root, '.topdot'), 'top-level dotfile inside runtime');
   }
   return root;
 }
@@ -256,7 +269,9 @@ function drop(...roots) {
   }
 }
 
-// 7. the macro the installer includes.
+// 7. the macro the installer includes: only hidden directories and their contents
+// go into RestoreDotfiles; regular dotfiles in normal directories ship natively in
+// mygo v1.0.0-beta.13 and must not be double-packed.
 {
   const payload = makePayload({ dotEntries: true });
   const out = temp('windows-dotfiles-');
@@ -269,36 +284,50 @@ function drop(...roots) {
     check('the macro is a RestoreDotfiles macro',
       written.includes('!macro RestoreDotfiles') && written.trimEnd().endsWith('!macroend'));
     check('the macro starts with a byte order mark', fs.readFileSync(macro)[0] === 0xef);
-    check('it creates every dotted directory',
+    check('it creates every hidden directory',
       written.includes('CreateDirectory "$INSTDIR\\runtime\\host\\.cache"')
       && written.includes('CreateDirectory "$INSTDIR\\runtime\\host\\.empty"'), written);
-    check('it points the files at the folder the app installs',
-      written.includes('SetOutPath "$INSTDIR\\runtime\\host\\node_modules\\@earendil-works\\pi-ai\\dist\\providers\\data"'), written);
-    check('it packs every dotted file', (written.match(/^  File /gm) ?? []).length === 3, written);
+    check('it points hidden-dir files at the folder the app installs',
+      written.includes('SetOutPath "$INSTDIR\\runtime\\host\\.cache"'), written);
+    check('it packs only files inside hidden directories', (written.match(/^  File /gm) ?? []).length === 1, written);
+    check('it does not double-pack nested dotfiles in normal directories',
+      !written.includes('.manifest.json')
+      && !written.includes('.node-version')
+      && !written.includes('.hidden.txt')
+      && !written.includes('.topdot'), written);
     check('each folder it copies into is followed by a file', pairsFileAfterFolder(written), written);
     check('it ends back in the app folder', /SetOutPath "\$INSTDIR"\n/.test(written));
     const counted = JSON.parse(fs.readFileSync(report, 'utf8'));
-    check('the report counts what was written', counted.files === 3 && counted.dirs === 2 && counted.bytes > 0, JSON.stringify(counted));
-    check('it says how many it found', /3 files and 2 directories/.test(run.stdout), run.stdout);
+    check('the report counts what was written', counted.files === 1 && counted.dirs === 2 && counted.bytes > 0, JSON.stringify(counted));
+    check('it says how many it found', /1 files and 2 directories/.test(run.stdout), run.stdout);
   } finally {
     drop(out, payload);
   }
 }
 
-// 8. a payload with no dotted entry: an empty macro, and no error.
+// 8. a payload with no hidden directory (empty or regular dotfiles only): an empty macro, and no error.
 {
   const payload = makePayload();
+  const nativeOnly = makePayload({ nativeDotfilesOnly: true });
   const out = temp('windows-dotfiles-empty-');
   try {
     const macro = path.join(out, 'installer-dotfiles.nsh');
     const run = dotfiles(['--source', payload, '--prefix', 'runtime', '--macro', macro]);
-    check('a payload with no dotted entry succeeds', run.status === 0, run.stderr);
+    check('a payload with no hidden directory succeeds', run.status === 0, run.stderr);
     const written = text(macro);
     check('its macro holds no File command', !/^  File /m.test(written), written);
     check('its macro says there is nothing to restore', /no such entry/.test(written), written);
     check('the staging says it found none', /0 files and 0 directories/.test(run.stdout), run.stdout);
+
+    const nativeMacro = path.join(out, 'installer-dotfiles-native.nsh');
+    const nativeRun = dotfiles(['--source', nativeOnly, '--prefix', 'runtime', '--macro', nativeMacro]);
+    check('a payload with only regular dotfiles in normal dirs succeeds', nativeRun.status === 0, nativeRun.stderr);
+    const nativeWritten = text(nativeMacro);
+    check('regular dotfiles alone produce an empty RestoreDotfiles macro',
+      !/^  File /m.test(nativeWritten) && !/^  CreateDirectory /m.test(nativeWritten) && /no such entry/.test(nativeWritten), nativeWritten);
+    check('regular dotfiles alone report 0 files and 0 directories', /0 files and 0 directories/.test(nativeRun.stdout), nativeRun.stdout);
   } finally {
-    drop(out, payload);
+    drop(out, payload, nativeOnly);
   }
 }
 
@@ -311,22 +340,29 @@ function drop(...roots) {
     fs.mkdirSync(path.join(app, 'runtime', 'host', 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data'), { recursive: true });
     const copied = dotfiles(['--source', payload, '--prefix', 'runtime', '--app', app]);
     check('the copy into the app directory succeeds', copied.status === 0, copied.stderr);
-    check('it copies every dotted file',
-      fs.existsSync(path.join(app, 'runtime', 'host', 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data', '.manifest.json'))
-      && fs.existsSync(path.join(app, 'runtime', 'host', '.cache', 'inside.bin'))
-      && fs.existsSync(path.join(app, 'runtime', 'host', '.hidden.txt')));
-    check('it creates every dotted directory', fs.existsSync(path.join(app, 'runtime', 'host', '.empty')));
+    check('it copies every file inside hidden directories',
+      fs.existsSync(path.join(app, 'runtime', 'host', '.cache', 'inside.bin')));
+    check('it creates every hidden directory', fs.existsSync(path.join(app, 'runtime', 'host', '.empty')));
+    check('it leaves regular dotfiles in normal dirs to mygo build',
+      !fs.existsSync(path.join(app, 'runtime', 'host', 'node_modules', '@earendil-works', 'pi-ai', 'dist', 'providers', 'data', '.manifest.json'))
+      && !fs.existsSync(path.join(app, 'runtime', 'host', '.hidden.txt'))
+      && !fs.existsSync(path.join(app, 'runtime', '.topdot')));
     const verified = dotfiles(['--source', payload, '--prefix', 'runtime', '--app', app, '--check']);
     check('a complete app directory passes the check', verified.status === 0, verified.stderr);
-    check('the check says what it verified', /3 files, 2 directories, 0 missing, 0 different/.test(verified.stdout), verified.stdout);
+    check('the check says what it verified', /1 files, 2 directories, 0 missing, 0 different/.test(verified.stdout), verified.stdout);
     const filesOnly = dotfiles(['--source', payload, '--prefix', 'runtime', '--app', app, '--check', '--files-only']);
     check('a check of files only passes while the files are there', filesOnly.status === 0, filesOnly.stderr);
     check('it counts no directory as checked', /0 directories/.test(filesOnly.stdout), filesOnly.stdout);
-    fs.rmSync(path.join(app, 'runtime', 'host', '.hidden.txt'));
+    fs.rmSync(path.join(app, 'runtime', 'host', '.empty'), { recursive: true });
+    const missingDir = dotfiles(['--source', payload, '--prefix', 'runtime', '--app', app, '--check']);
+    check('an app directory without a hidden dir fails the check', missingDir.status === 1, String(missingDir.status));
+    check('it names the missing hidden dir', /is missing 1 of them, starting with runtime\/host\/\.empty\//.test(missingDir.stderr), missingDir.stderr);
+    fs.mkdirSync(path.join(app, 'runtime', 'host', '.empty'), { recursive: true });
+    fs.rmSync(path.join(app, 'runtime', 'host', '.cache', 'inside.bin'));
     const missing = dotfiles(['--source', payload, '--prefix', 'runtime', '--app', app, '--check']);
-    check('an app directory without them fails the check', missing.status === 1, String(missing.status));
-    check('it names what is missing', /is missing 1 of them, starting with runtime\/host\/\.hidden\.txt/.test(missing.stderr), missing.stderr);
-    fs.copyFileSync(path.join(payload, 'host', '.hidden.txt'), path.join(app, 'runtime', 'host', '.hidden.txt'));
+    check('an app directory without hidden-dir files fails the check', missing.status === 1, String(missing.status));
+    check('it names what is missing', /is missing 1 of them, starting with runtime\/host\/\.cache\/inside\.bin/.test(missing.stderr), missing.stderr);
+    fs.copyFileSync(path.join(payload, 'host', '.cache', 'inside.bin'), path.join(app, 'runtime', 'host', '.cache', 'inside.bin'));
     fs.writeFileSync(path.join(app, 'runtime', 'host', '.cache', 'inside.bin'), 'other bytes');
     const differing = dotfiles(['--source', payload, '--prefix', 'runtime', '--app', app, '--check']);
     check('an app directory with other content fails the check', differing.status === 1, String(differing.status));
@@ -380,12 +416,13 @@ function drop(...roots) {
       if (sevenzip) {
         const listed = spawnSync(sevenzip, ['l', '-slt', path.join(layout, 'probe-setup.exe')], { encoding: 'utf8' });
         const entries = (listed.stdout.replace(/\r/g, '').replace(/\\/g, '/').match(/^Path = .*$/gm) ?? []).join('\n');
-        check('the installer carries every dotted file',
-          entries.includes('runtime/host/node_modules/@earendil-works/pi-ai/dist/providers/data/.manifest.json')
-          && entries.includes('runtime/host/.cache/inside.bin')
-          && entries.includes('runtime/host/.hidden.txt'), entries);
+        check('the installer carries hidden-dir files via RestoreDotfiles without double-packing regular dotfiles',
+          entries.includes('runtime/host/.cache/inside.bin')
+          && !entries.includes('.manifest.json')
+          && !entries.includes('.hidden.txt')
+          && !entries.includes('.topdot'), entries);
       } else {
-        skip('the installer carries every dotted file', '7z is not installed');
+        skip('the installer carries hidden-dir files via RestoreDotfiles without double-packing regular dotfiles', '7z is not installed');
       }
       fs.rmSync(macro);
       const without = spawnSync('makensis', ['-V1', probe], { encoding: 'utf8' });

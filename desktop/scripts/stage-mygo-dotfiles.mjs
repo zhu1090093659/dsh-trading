@@ -1,33 +1,37 @@
 #!/usr/bin/env node
 'use strict';
 
-/** Stage dotfiles omitted by mygo v0.7.4 into NSIS RestoreDotfiles macro and/or Windows app dir. */
+/** Stage hidden directories omitted by mygo v1.0.0-beta.13 into NSIS RestoreDotfiles macro and/or Windows app dir. */
 
 import fs from 'node:fs';
 import path from 'node:path';
-import { errMsg, human, isEntryPoint, isHidden, sha256File } from './_lib.mjs';
+import { errMsg, human, isEntryPoint, sha256File } from './_lib.mjs';
 
 function hiddenEntries(source, prefix) {
   const dirs = [], files = [];
   const installed = (rel) => (prefix === '' ? rel : prefix + '/' + rel);
-  const walk = (dir, relative) => {
+  // mygo v1.0.0-beta.13 ships nested dotfiles in normal directories natively
+  // (cmd/mygo/resources.go:507,685,955), while still omitting hidden directories
+  // (directories whose name starts with '.') and everything inside them.
+  const walk = (dir, relative, inHiddenDir) => {
     for (const name of fs.readdirSync(dir).sort()) {
       const absolute = path.join(dir, name);
       const child = relative === '' ? name : relative + '/' + name;
       const stat = fs.lstatSync(absolute);
       if (stat.isSymbolicLink()) {
-        if (isHidden(child)) throw new Error('the payload holds a link where a file is expected: ' + child + ' (a link cannot be restored into an installed app)');
+        if (inHiddenDir) throw new Error('the payload holds a link where a file is expected: ' + child + ' (a link cannot be restored into an installed app)');
         continue;
       }
       if (stat.isDirectory()) {
-        if (isHidden(child)) dirs.push({ relative: child, installed: installed(child) });
-        walk(absolute, child);
-      } else if (isHidden(child)) {
+        const childInHiddenDir = inHiddenDir || name.startsWith('.');
+        if (childInHiddenDir) dirs.push({ relative: child, installed: installed(child) });
+        walk(absolute, child, childInHiddenDir);
+      } else if (inHiddenDir) {
         files.push({ relative: child, installed: installed(child), source: absolute, bytes: stat.size });
       }
     }
   };
-  walk(source, '');
+  walk(source, '', false);
   return { dirs, files };
 }
 

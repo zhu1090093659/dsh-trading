@@ -32,6 +32,8 @@
 #
 #   --platform GOOS/GOARCH  target (default windows/amd64; fetch-node.mjs stages
 #                           the windows x64 payload only)
+#   --version VERSION       override app version passed to mygo build -version
+#                           (optional leading 'v' is stripped; defaults to mygo.json)
 #   --no-payload            do not stage the payload: build with the one in place
 #                           as it stands (the dotfile macro is still regenerated)
 #   --keep-all-platforms    stage the payload for every platform, without the
@@ -75,6 +77,8 @@ payload="$project/resources/runtime"
 dotfiles_macro="$project/build/installer-dotfiles.nsh"
 
 platform="windows/amd64"
+has_version=0
+version=""
 stage=1
 keepall=0
 channel=1
@@ -113,6 +117,10 @@ while [ $# -gt 0 ]; do
     --platform)
       [ $# -ge 2 ] || fail "--platform needs GOOS/GOARCH"
       platform="$2"; shift 2 ;;
+    --version)
+      [ $# -ge 2 ] || fail "--version needs a semver (vX.Y.Z or X.Y.Z)"
+      has_version=1
+      version="$2"; shift 2 ;;
     --no-payload) stage=0; shift ;;
     --keep-all-platforms) keepall=1; shift ;;
     --no-agent-channel) channel=0; shift ;;
@@ -121,6 +129,13 @@ while [ $# -gt 0 ]; do
     *) fail "unknown argument $1" ;;
   esac
 done
+
+if [ "$has_version" = 1 ]; then
+  raw_version="$version"
+  version="${version#v}"
+  semver_re='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+  [[ "$version" =~ $semver_re ]] || fail "--version must be a semver (vX.Y.Z or X.Y.Z), got \"$raw_version\""
+fi
 
 case "$platform" in
   windows/amd64|windows-amd64) platform="windows/amd64" ;;
@@ -243,13 +258,15 @@ for required in \
 done
 say "payload: $(du -sh "$payload" | cut -f1) under $payload"
 
-# mygo v0.7.4 leaves every name that starts with a dot out of the resources it
-# copies (cmd/mygo/resources.go:551 hiddenName, applied at :643), and the installer
-# is written inside that same build, so the files have to arrive at install time:
-# this writes the macro the include in installer/windows.nsh inserts, with the
-# build machine's absolute paths, into the build directory (gitignored, and nothing
-# mygo wipes). With the macro missing the include stops makensis on its own message.
-say "the files mygo drops, and the installer macro that puts them back"
+# mygo v1.0.0-beta.13 ships nested dotfiles (.manifest.json, .node-version, etc.)
+# natively, while still omitting hidden directories (directories whose name starts
+# with a dot and everything inside them) and OS junk (cmd/mygo/resources.go:507,
+# :685, :955). Because the installer is written inside mygo build, any hidden
+# directories in the staged payload are put back at install time via the macro
+# written here (an empty RestoreDotfiles macro when none exist) into the build
+# directory (gitignored, and nothing mygo wipes). With the macro missing the
+# include stops makensis on its own message.
+say "the hidden directories mygo drops, and the installer macro that puts them back"
 dotfiles_args=(--source "$payload" --prefix runtime --macro "$dotfiles_macro" --report "$work/dotfiles.json")
 "$node_bin" "$root/desktop/scripts/stage-mygo-dotfiles.mjs" "${dotfiles_args[@]}"
 report_field() { "$node_bin" -e 'const r=require(process.argv[1]);process.stdout.write(String(r[process.argv[2]]))' "$work/dotfiles.json" "$1"; }
@@ -323,8 +340,12 @@ fi
 PATH="$shim:$PATH"
 export PATH
 
-say "mygo build -platform $platform"
-( cd "$project" && "$mygo" build -platform "$platform" )
+build_args=(-platform "$platform")
+if [ -n "$version" ]; then
+  build_args+=(-version "$version")
+fi
+say "mygo build ${build_args[*]}"
+( cd "$project" && "$mygo" build "${build_args[@]}" )
 
 script="$work/installer.nsi"
 [ -f "$script" ] || fail "makensis never ran with a script this build could keep: mygo made no installer"
@@ -354,11 +375,20 @@ for required in \
   MicrosoftEdgeWebview2Setup.exe; do
   [ -e "$out/$required" ] || fail "the built app is missing $required (mygo.json ships resources/ as the folder beside the executable)"
 done
+for dotfile in \
+  node/.node-version \
+  host/node_modules/@earendil-works/pi-ai/dist/providers/data/.manifest.json; do
+  if [ -f "$payload/$dotfile" ]; then
+    [ -f "$out/runtime/$dotfile" ] \
+      || fail "the built app is missing native dotfile runtime/$dotfile (mygo v1.0.0-beta.13 should ship nested dotfiles natively)"
+  fi
+done
 say "  runtime/ $(du -sh "$out/runtime" | cut -f1), and the bootstrapper beside the executable"
 
-# The same files, into the app directory: an app started straight out of build/ is
-# what the owner runs first, before any installer, and it has to be whole too.
-say "the files mygo left out, into the built app"
+# Any hidden directories mygo omitted, into the app directory: an app started
+# straight out of build/ is what the owner runs first, before any installer, and
+# it has to be whole too.
+say "the hidden directories mygo left out, into the built app"
 "$node_bin" "$root/desktop/scripts/stage-mygo-dotfiles.mjs" --source "$payload" --prefix runtime --app "$out" | sed 's/^/  /'
 "$node_bin" "$root/desktop/scripts/stage-mygo-dotfiles.mjs" --source "$payload" --prefix runtime --app "$out" --check | sed 's/^/  /'
 
@@ -399,6 +429,14 @@ if [ "$installercheck" = 1 ]; then
     "$plugins/MicrosoftEdgeWebview2Setup.exe"; do
     echo "$entries" | grep -qxF "$entry" || fail "the installer does not carry $entry"
   done
+  for dotfile in \
+    node/.node-version \
+    host/node_modules/@earendil-works/pi-ai/dist/providers/data/.manifest.json; do
+    if [ -f "$payload/$dotfile" ]; then
+      echo "$entries" | grep -qxF "runtime/$dotfile" \
+        || fail "the installer does not carry native dotfile runtime/$dotfile"
+    fi
+  done
   say "  packed: runtime/node/node.exe, the host closure, the profile seed, and the bootstrapper twice"
   say "          once beside the app, which mygo ships from resources/windows-amd64, and once in $plugins where the install runs it"
   if [ "$redist_present" = 1 ]; then
@@ -435,14 +473,30 @@ if [ "$installercheck" = 1 ]; then
     say "  vc_redist.x64.exe: $(byte_size "$inside_redist") bytes in $plugins, sha256 $(digest "$inside_redist")"
   fi
 
-  # The files mygo drops, from the installer rather than from the build: the app it
-  # installs has to hold them, which is what the macro above is for. Files only: an
-  # installer packs no directory, so a dotted directory that holds nothing is made at
-  # install time by the macro's CreateDirectory and cannot appear in an unpacked tree
-  # (the count of those is checked above, from the macro itself).
+  # Explicit byte-for-byte check on key nested dotfiles shipped natively by mygo
+  # v1.0.0-beta.13, plus hidden-directory file check via stage-mygo-dotfiles.mjs.
+  for dotfile in \
+    node/.node-version \
+    host/node_modules/@earendil-works/pi-ai/dist/providers/data/.manifest.json; do
+    if [ -f "$payload/$dotfile" ]; then
+      inside_dotfile="$unpack/runtime/$dotfile"
+      [ -f "$inside_dotfile" ] \
+        || fail "the unpacked installer is missing native dotfile runtime/$dotfile"
+      [ "$(digest "$inside_dotfile")" = "$(digest "$payload/$dotfile")" ] \
+        || fail "runtime/$dotfile inside the installer differs from the staged payload"
+      say "  native dotfile runtime/$dotfile: $(byte_size "$inside_dotfile") bytes, sha256 $(digest "$inside_dotfile")"
+    fi
+  done
+
+  # The hidden-directory files mygo drops, from the installer rather than from the
+  # build: the app it installs has to hold them, which is what the macro above is
+  # for. Files only: an installer packs no directory, so a hidden directory that
+  # holds nothing is made at install time by the macro's CreateDirectory and cannot
+  # appear in an unpacked tree (the count of those is checked above, from the macro
+  # itself).
   "$node_bin" "$root/desktop/scripts/stage-mygo-dotfiles.mjs" --source "$payload" --prefix runtime --app "$unpack" --check --files-only \
-    || fail "the installer does not carry the $dotfiles_files files mygo leaves out of the app's resources"
-  say "  the installer carries all $dotfiles_files files of them ($dotfiles_bytes bytes), byte for byte, and $dotfiles_dirs directories by the macro's CreateDirectory"
+    || fail "the installer does not carry the $dotfiles_files hidden-dir files mygo leaves out of the app's resources"
+  say "  the installer carries all $dotfiles_files hidden-dir files ($dotfiles_bytes bytes), byte for byte, and $dotfiles_dirs hidden directories by the macro's CreateDirectory"
   say "  the install steps are those of installer/windows.nsh: the WebView2 client id, the VC++ registry test, the dotfile macro and the two data directories of the uninstall question"
 fi
 

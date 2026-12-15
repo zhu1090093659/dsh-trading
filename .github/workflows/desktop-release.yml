@@ -101,7 +101,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.27.3'
+          go-version-file: desktop/mygo/go.mod
           cache: true
           cache-dependency-path: desktop/mygo/go.sum
 
@@ -149,12 +149,6 @@ jobs:
           TARGET_PLATFORMS: darwin-arm64,darwin-x64
         run: node scripts/pack-runtime-payload.mjs
 
-      - name: Set the desktop manifest version from the tag
-        working-directory: desktop
-        env:
-          DESKTOP_VERSION: ${{ github.ref_name }}
-        run: node scripts/set-mygo-version.mjs
-
       - name: Stage macOS arm64 payload
         working-directory: desktop
         run: node scripts/stage-mygo-payload.mjs --platform darwin-arm64
@@ -167,7 +161,7 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
           set -euo pipefail
-          args=(--platform darwin/arm64 --no-payload)
+          args=(--platform darwin/arm64 --version "${{ github.ref_name }}" --no-payload)
           if [ -n "${MYGO_SIGN_IDENTITY:-}" ]; then
             args+=(--sign "${MYGO_SIGN_IDENTITY}")
             if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]; then
@@ -195,7 +189,7 @@ jobs:
           APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
         run: |
           set -euo pipefail
-          args=(--platform darwin/amd64 --no-payload --skip-run-check)
+          args=(--platform darwin/amd64 --version "${{ github.ref_name }}" --no-payload --skip-run-check)
           if [ -n "${MYGO_SIGN_IDENTITY:-}" ]; then
             args+=(--sign "${MYGO_SIGN_IDENTITY}")
             if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_SPECIFIC_PASSWORD:-}" ]; then
@@ -296,17 +290,11 @@ jobs:
           TARGET_PLATFORMS: win32-x64
         run: node scripts/pack-runtime-payload.mjs
 
-      - name: Set the desktop manifest version from the tag
-        working-directory: desktop
-        env:
-          DESKTOP_VERSION: ${{ github.ref_name }}
-        run: node scripts/set-mygo-version.mjs
-
       - name: Package Windows NSIS installer
         shell: bash
         run: |
           set -euo pipefail
-          desktop/scripts/build-mygo-win.sh --platform windows/amd64
+          desktop/scripts/build-mygo-win.sh --platform windows/amd64 --version "${{ github.ref_name }}"
           mkdir -p desktop/dist
           cp desktop/mygo/build/windows-amd64/*-setup-*.exe desktop/dist/
 

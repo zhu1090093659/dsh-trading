@@ -4,9 +4,13 @@
   "identifier": "com.dsh-trading.desktop",
   "version": "0.2.1",
   "copyright": "Copyright (c) DeepSeek Harness Contributors",
+  "publisher": "DeepSeek Harness Contributors",
   "icon": "../resources/icon.png",
+  "i18n": {
+    "dir": "locales",
+    "source": "en"
+  },
   "windows": {
-    "publisher": "DeepSeek Harness Contributors",
     "installerInclude": "installer/windows.nsh"
   },
   "out": "build"

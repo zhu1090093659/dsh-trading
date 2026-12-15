@@ -138,12 +138,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      # 版本与 desktop/mygo/go.mod 的 `go 1.27.3` 逐字对齐，不用 'stable'/'1.x'
-      # 这类浮动标签：模块抬最小工具链时必须同 PR 改这里，漂移要在 CI 上可见。
+      # 版本读 desktop/mygo/go.mod 的 go 指令（当前 1.27.3），与 mygo-windows 对齐，
+      # 抬最小工具链时只改 go.mod，避免在 workflow 里重复硬编码版本。
       # 缓存走 setup-go 自带模块缓存，key 取模块自己的 go.sum（仓库根没有 go.sum）。
       - uses: actions/setup-go@v5
         with:
-          go-version: '1.27.3'
+          go-version-file: desktop/mygo/go.mod
           cache: true
           cache-dependency-path: desktop/mygo/go.sum
 
@@ -196,8 +196,8 @@ jobs:
         run: go build ./...
 
       # Windows 与 darwin 一样是交付目标（desktop/mygo 的 NSIS 安装包），而平台层是
-      # 按 build tag 分的（internal/instance/lock_{unix,windows}.go、
-      # internal/shell/host_{unix,windows}.go）：只编 darwin/linux 时，windows 侧
+      # 按 build tag 分的（internal/shell/host_{unix,windows}.go、
+      # internal/preflight/platform_windows.go）：只编 darwin/linux 时，windows 侧
       # 的 syscall 名字写错、某个 unix 专用文件漏了 tag，这一路都看不见。这里只
       # build，不打包——安装器（mygo build + makensis，含 WebView2 引导程序）由
       # desktop/scripts/build-mygo-win.sh 产。
@@ -210,8 +210,8 @@ jobs:
         run: go build ./...
 
   # Windows 门禁：mygo 壳在 Windows 上是交付形态（NSIS 安装包），而它的 Windows
-  # 专属实现（build tag 下的 internal/instance/lock_windows.go、
-  # internal/shell/host_windows.go、launch 里的路径与进程语义）此前从未在真的
+  # 专属实现（build tag 下的 internal/shell/host_windows.go、
+  # internal/preflight/platform_windows.go、launch 里的路径与进程语义）此前从未在真的
   # Windows 上跑过用例——ubuntu 的 mygo-shell 只做交叉编译，编得过不等于跑得对。
   # 与那个 job 互补、彼此没有 needs：gofmt 与三目标交叉编译留在 ubuntu 单点，
   # 这里用 runner 自己的 GOOS 跑 vet 与 test。

@@ -14,16 +14,19 @@
 # sets the environment instead of passing a flag. -debug keeps the inspector too,
 # but it also drops the production flag, so a release is never built with it.
 #
-# After 'mygo build' the script restores what mygo leaves out of the bundle's
-# resources — every name that starts with a dot (cmd/mygo/resources.go:551),
-# one of which the payload needs — then signs the app again with the same
-# identity and rebuilds the disk image, because the restore breaks the seal.
-# It verifies that the payload is complete in the bundle, that the image
+# After 'mygo build' the script runs restore-mygo-dotfiles.mjs to put back any
+# hidden directories mygo v1.0.0-beta.13 still skips (cmd/mygo/resources.go:507,
+# :685, :955; nested dotfiles such as .manifest.json and .node-version now ship
+# natively). Only when entries are actually restored does it re-sign the app and
+# rebuild the disk image; when nothing is omitted (copied == 0), both are skipped
+# automatically. It always verifies full-tree parity (--check), that the image
 # verifies, and that the app inside it verifies too.
 #
 # Usage: desktop/scripts/build-mygo-mac.sh [options]
 #
 #   --platform GOOS/GOARCH  target (default darwin/arm64; darwin/universal works)
+#   --version VERSION       override app version passed to mygo build -version
+#                           (optional leading 'v' is stripped; defaults to mygo.json)
 #   --sign IDENTITY         codesign identity, e.g. "Developer ID Application: Name (TEAM)";
 #                           the default is ad-hoc signing, which needs no keychain identity
 #   --ad-hoc                ad-hoc signing explicitly (the default)
@@ -73,6 +76,8 @@ project="$root/desktop/mygo"
 payload="$project/resources/runtime"
 
 platform="darwin/arm64"
+has_version=0
+version=""
 identity="-"
 notarize=0
 channel=1
@@ -129,6 +134,10 @@ rebuild_dmg() {
 while [ $# -gt 0 ]; do
   case "$1" in
     --platform) platform="${2:?--platform needs GOOS/GOARCH}"; shift 2 ;;
+    --version)
+      [ $# -ge 2 ] || fail "--version needs a semver (vX.Y.Z or X.Y.Z)"
+      has_version=1
+      version="$2"; shift 2 ;;
     --sign) identity="${2:?--sign needs an identity}"; shift 2 ;;
     --ad-hoc) identity="-"; shift ;;
     --notarize) notarize=1; shift ;;
@@ -140,6 +149,13 @@ while [ $# -gt 0 ]; do
     *) fail "unknown argument $1" ;;
   esac
 done
+
+if [ "$has_version" = 1 ]; then
+  raw_version="$version"
+  version="${version#v}"
+  semver_re='^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'
+  [[ "$version" =~ $semver_re ]] || fail "--version must be a semver (vX.Y.Z or X.Y.Z), got \"$raw_version\""
+fi
 
 [ "$(uname -s)" = "Darwin" ] || fail "packaging a macOS app needs macOS (codesign, hdiutil, actool)"
 for tool in codesign plutil xcrun hdiutil rsync strings pgrep; do
@@ -242,8 +258,12 @@ else
   say "release form without the agent channel: MYGO_INSPECTOR unset adds -tags mygo_noinspector"
 fi
 
-say "mygo build -platform $platform -sign '$identity'"
-( cd "$project" && "$mygo" build -platform "$platform" -sign "$identity" )
+build_args=(-platform "$platform" -sign "$identity")
+if [ -n "$version" ]; then
+  build_args+=(-version "$version")
+fi
+say "mygo build -platform $platform -sign '$identity'${version:+ -version $version}"
+( cd "$project" && "$mygo" build "${build_args[@]}" )
 
 target_out="$project/build/${platform//\//-}"
 app="$(find "$target_out" -maxdepth 2 -type d -name '*.app' -print -quit)"
@@ -251,15 +271,14 @@ dmg="$(find "$target_out" -maxdepth 2 -type f -name '*.dmg' -print -quit)"
 [ -n "$app" ] || fail "the build produced no .app under $target_out"
 [ -n "$dmg" ] || fail "the build produced no .dmg under $target_out"
 
-# mygo build leaves every name that starts with a dot out of Contents/Resources
-# (cmd/mygo/resources.go:551 hiddenName, used at :380 while collecting and :643
-# while copying), and the payload needs one of them:
-# @earendil-works/pi-ai/dist/providers/data/.manifest.json is imported by
-# @deepseek-ai/dsh-llm-pi-ai, and without it the host logs "1 entry did not
-# activate". The staged tree is restored into the bundle here, then the app is
-# signed again and the disk image rebuilt: a file landing in the bundle breaks
-# the seal, so nothing may run between the restore and codesign.
-say "restoring the dotfiles mygo build leaves out"
+# mygo v1.0.0-beta.13 ships nested dotfiles (such as .node-version and
+# @earendil-works/pi-ai/dist/providers/data/.manifest.json) natively, while still
+# omitting hidden directories (directories whose name starts with a dot) and OS
+# junk (cmd/mygo/resources.go:507, :685, :955). Keeping restore-mygo-dotfiles.mjs
+# here restores any hidden directory in the staged payload and gates full-tree
+# parity with --check; when 0 entries are copied, the redundant re-sign and
+# rebuild_dmg are skipped automatically.
+say "restoring any hidden directories mygo build leaves out"
 [ -n "$node_bin" ] || fail "restoring the payload's dotfiles needs node (set NODE_BIN)"
 "$node_bin" "$root/desktop/scripts/restore-mygo-dotfiles.mjs" \
   --source "$payload" --bundle "$app/Contents/Resources/runtime" --report "$work/dotfiles.json"
@@ -402,7 +421,8 @@ run_verdict() {
     return
   fi
   # A build without the plugin answers nothing on the socket and says why on
-  # stderr; a build with it creates the socket as the process starts.
+  # stderr; a build with it creates the socket once App.WhenReady runs (mygo
+  # v1.0.0-beta.13 deferred listen avoids second-instance socket clobbering).
   for i in $(seq 1 30); do
     if grep -q 'leaves automation out' "$err" 2>/dev/null; then
       # The app's own words belong in the build log: that line is the proof a

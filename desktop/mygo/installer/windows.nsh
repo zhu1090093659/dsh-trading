@@ -14,28 +14,29 @@
 
 !include "LogicLib.nsh"
 
-; --- the files mygo leaves out: every name that starts with a dot -----------
+; --- hidden directories mygo leaves out ------------------------------------
 ;
-; mygo v0.7.4 skips every name that starts with a dot while it copies the
-; resources of an app (cmd/mygo/resources.go:551 hiddenName, applied at :643, so a
-; dotted directory takes what is under it along), and the payload needs them:
-; without @earendil-works/pi-ai/dist/providers/data/.manifest.json the host fails
-; with ERR_MODULE_NOT_FOUND and reports an entry that did not activate.
+; mygo v1.0.0-beta.13 ships nested dotfiles (such as .node-version and
+; @earendil-works/pi-ai/dist/providers/data/.manifest.json) natively, while still
+; skipping hidden directories (any directory whose name starts with a dot, along
+; with everything inside it — cmd/mygo/resources.go:507, :685, :955) and OS junk
+; (.DS_Store, Thumbs.db, desktop.ini).
 ;
-; The mac build puts them back after mygo build and signs again; an installer is
-; written inside that same build, so the files are copied at install time instead.
-; desktop/scripts/stage-mygo-dotfiles.mjs writes build/installer-dotfiles.nsh from
-; the staged payload on every build, and the macro it holds is inserted at the top
-; of customInstall below, where the files of the app are already in $INSTDIR. A
-; build with no such macro stops here rather than shipping an app that cannot
-; start.
+; The mac build runs restore-mygo-dotfiles.mjs after mygo build (skipping re-sign
+; and DMG rebuild when 0 entries are omitted); on Windows the installer is written
+; inside mygo build, so any hidden directories in the staged payload are restored
+; at install time instead. desktop/scripts/stage-mygo-dotfiles.mjs writes
+; build/installer-dotfiles.nsh from the staged payload on every build (an empty
+; RestoreDotfiles macro when no hidden directories exist), and customInstall
+; inserts it below where the app's files are already in $INSTDIR. A build with no
+; such macro stops here rather than bypassing desktop/scripts/build-mygo-win.sh.
 !if /FileExists "${__FILEDIR__}/../build/installer-dotfiles.nsh"
   !include "${__FILEDIR__}/../build/installer-dotfiles.nsh"
 !else
   !if /FileExists "${__FILEDIR__}\..\build\installer-dotfiles.nsh"
     !include "${__FILEDIR__}\..\build\installer-dotfiles.nsh"
   !else
-    !error "build/installer-dotfiles.nsh is missing: mygo leaves every name that starts with a dot out of the resources of an app, so an installer built without it ships an app that cannot start (desktop/scripts/build-mygo-win.sh writes that macro from the staged payload before the build)"
+    !error "build/installer-dotfiles.nsh is missing: mygo v1.0.0-beta.13 omits hidden directories from app resources, so an installer must be built with the generated RestoreDotfiles macro (desktop/scripts/build-mygo-win.sh writes that macro from the staged payload before the build)"
   !endif
 !endif
 

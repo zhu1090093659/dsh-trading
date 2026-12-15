@@ -18,7 +18,6 @@ import (
 	"github.com/dshtrading/desktop-mygo/internal/cohort"
 	"github.com/dshtrading/desktop-mygo/internal/cookies"
 	"github.com/dshtrading/desktop-mygo/internal/hostwait"
-	"github.com/dshtrading/desktop-mygo/internal/instance"
 	"github.com/dshtrading/desktop-mygo/internal/launch"
 	"github.com/dshtrading/desktop-mygo/internal/overlay"
 	"github.com/dshtrading/desktop-mygo/internal/policy"
@@ -43,6 +42,7 @@ const (
 type (
 	Options struct {
 		Name     string
+		StateKey string
 		OnLoaded func(*Shell)
 	}
 	Metrics struct {
@@ -79,7 +79,8 @@ type (
 		pendingOverlayTrial bool
 		port                int
 		origin              string
-		lock                *instance.Lock
+		keepRunning         func()
+		offSecondInstance   func()
 		tokens              *hostwait.URLWaiter
 		budget              *recovery.Budget
 		teardownOnce        sync.Once
@@ -111,14 +112,13 @@ func (s *Shell) Run() error {
 	if s.opts.Name != "" {
 		mygo.App.SetName(s.opts.Name)
 	}
-	lock, err := instance.Acquire(filepath.Join(s.userDataDir(), "instance.lock"), s.focusWindow)
-	if err != nil {
-		if errors.Is(err, instance.ErrRunning) {
-			return nil
-		}
-		return err
+	if !mygo.App.RequestSingleInstanceLock() {
+		return nil
 	}
-	s.lock = lock
+	offSecond := mygo.App.OnSecondInstance(func([]string, string) { s.focusWindow() })
+	s.mu.Lock()
+	s.offSecondInstance = offSecond
+	s.mu.Unlock()
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { s.teardown() })
 	decision := attach.Decide(os.Getenv, func(u string) bool { return attach.ProbeHTTP(u, attach.ProbeTimeout) })
 	s.logf("[desktop] %s", decision.Reason)
@@ -130,6 +130,10 @@ func (s *Shell) Run() error {
 			mygo.App.Quit()
 			return
 		}
+		release := mygo.Power.KeepRunning("Running dsh trading host")
+		s.mu.Lock()
+		s.keepRunning = release
+		s.mu.Unlock()
 		s.openLog()
 		port, err := launch.FindFreePort()
 		if err != nil {
@@ -141,7 +145,7 @@ func (s *Shell) Run() error {
 		s.mu.Unlock()
 		go s.boot()
 	})
-	err = mygo.App.Run()
+	err := mygo.App.Run()
 	s.teardown()
 	return err
 }
@@ -371,15 +375,19 @@ func (s *Shell) showLocalPage(win *mygo.Window, html, marker string) {
 	}
 }
 
+func (s *Shell) windowOptions(origin string) mygo.WindowOptions {
+	return mygo.WindowOptions{
+		Title: windowTitle, StateKey: s.opts.StateKey, Width: 1440, Height: 900, MinWidth: 960, MinHeight: 600, BackgroundColor: "#0b1220",
+		Page: mygo.PageOptions{PreloadScript: bridgeShim, TrustedOrigins: []string{origin}},
+	}
+}
+
 func (s *Shell) ensureWindow(origin string) (*mygo.Window, error) {
 	if win := s.Window(); win != nil {
 		s.showLocalPage(win, splashPage, splashMarker)
 		return win, nil
 	}
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title: windowTitle, Width: 1440, Height: 900, MinWidth: 960, MinHeight: 600, BackgroundColor: "#0b1220",
-		Page: mygo.PageOptions{PreloadScript: bridgeShim, TrustedOrigins: []string{origin}},
-	})
+	win := mygo.NewWindow(s.windowOptions(origin))
 	if win == nil {
 		return nil, errors.New("mygo created no window")
 	}
@@ -433,11 +441,14 @@ func (s *Shell) teardown() {
 			s.stopHost(host)
 		}
 		s.mu.Lock()
-		lock, file := s.lock, s.logFile
-		s.lock, s.logFile = nil, nil
+		keepRunning, offSecond, file := s.keepRunning, s.offSecondInstance, s.logFile
+		s.keepRunning, s.offSecondInstance, s.logFile = nil, nil, nil
 		s.mu.Unlock()
-		if lock != nil {
-			lock.Release()
+		if offSecond != nil {
+			offSecond()
+		}
+		if keepRunning != nil {
+			keepRunning()
 		}
 		if file != nil {
 			_ = file.Close()

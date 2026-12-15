@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/egoist/mygo/netproxy"
 )
 
 const (
@@ -59,10 +61,11 @@ type Plan struct {
 }
 
 type DetectOptions struct {
-	GOOS     string
-	Exec     func(name string, args ...string) (string, error)
-	ReadFile func(path string) (string, error)
-	HomeDir  string
+	GOOS        string
+	Exec        func(name string, args ...string) (string, error)
+	ReadFile    func(path string) (string, error)
+	HomeDir     string
+	SystemProxy func(target *url.URL) *url.URL
 }
 
 func bracketHost(h string) string {
@@ -430,6 +433,33 @@ func defaultReadFile(p string) (string, error) {
 	return string(data), err
 }
 
+func detectNativeSystemProxy(probe func(*url.URL) *url.URL) OSProxy {
+	if probe == nil {
+		return OSProxy{Source: "none"}
+	}
+	var httpURL, httpsURL, socksURL string
+	assign := func(target *url.URL, dst *string) {
+		u := probe(target)
+		if u == nil {
+			return
+		}
+		raw, ok := validateProxyURL(u.String())
+		if !ok {
+			return
+		}
+		if isSocksProxyURL(raw) {
+			if socksURL == "" {
+				socksURL = raw
+			}
+			return
+		}
+		*dst = raw
+	}
+	assign(&url.URL{Scheme: "https", Host: "example.com", Path: "/"}, &httpsURL)
+	assign(&url.URL{Scheme: "http", Host: "example.com", Path: "/"}, &httpURL)
+	return finalizeProxy("system-netproxy", httpURL, httpsURL, socksURL, "")
+}
+
 func DetectOS(opts DetectOptions) OSProxy {
 	goos := opts.GOOS
 	if goos == "" {
@@ -447,14 +477,22 @@ func DetectOS(opts DetectOptions) OSProxy {
 	if home == "" {
 		home, _ = os.UserHomeDir()
 	}
+	systemProbe := opts.SystemProxy
+	if systemProbe == nil && goos == runtime.GOOS {
+		systemProbe = netproxy.System
+	}
 	switch goos {
 	case "darwin":
 		if out, err := run("scutil", "--proxy"); err == nil {
-			return ParseMacScutil(out)
+			if res := ParseMacScutil(out); res.Source != "none" {
+				return res
+			}
 		}
 	case "windows":
 		if out, err := run("reg", "query", `HKCU\Software\Microsoft\Windows\CurrentVersion\Internet Settings`); err == nil {
-			return ParseWindowsReg(out)
+			if res := ParseWindowsReg(out); res.Source != "none" {
+				return res
+			}
 		}
 	case "linux":
 		if mode, err := run("gsettings", "get", "org.gnome.system.proxy", "mode"); err == nil && unquoteScalar(mode, false) == "manual" {
@@ -492,7 +530,7 @@ func DetectOS(opts DetectOptions) OSProxy {
 			}
 		}
 	}
-	return OSProxy{Source: "none"}
+	return detectNativeSystemProxy(systemProbe)
 }
 
 func injectEnvForProxy(overlay map[string]string, httpProxy, httpsProxy, noProxy string, markSystem bool) {

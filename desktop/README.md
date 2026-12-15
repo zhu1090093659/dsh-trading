@@ -2,21 +2,21 @@
 
 English | [中文](README.zh.md)
 
-The native desktop shell for `dsh-trading` (macOS WKWebView and Windows Edge WebView2), built with `mygo` (Go + system WebView). Each installer bundles a standalone Node.js runtime (with npm and pinned pnpm), the `@deepseek-ai/dsh` host closure, and a preinstalled `trading-web` profile — trimmed to the target platform — so `dsh-trading` runs out of the box with zero preinstalled developer tooling.
+The native desktop shell for `dsh-trading` (macOS WKWebView and Windows Edge WebView2), built with `mygo` (`v1.0.0-beta.13`, Go + system WebView). Each installer bundles a standalone Node.js runtime (with npm and pinned pnpm), the `@deepseek-ai/dsh` host closure, and a preinstalled `trading-web` profile — trimmed to the target platform — so `dsh-trading` runs out of the box with zero preinstalled developer tooling.
 
 ## What it does
 
-- **App identity**: bundle/product name `dsh-trading`, identifier `com.dsh-trading.desktop`, artifacts `dsh-trading-<version>-{arm64,amd64}.dmg` (macOS) and `dsh-trading-setup-<version>-amd64.exe` (Windows).
-- **Double-click launch**: seeds `~/.dsh-trading/profiles/trading-web` when missing, reseeds managed profiles (`.dsh-desktop-seed.json`) when the bundled or overlaid runtime stamp changes while preserving `cordis.patch.yml`, normalizes `@deepseek-ai/*` links onto the active runtime, bootstraps OS system proxy settings into the host environment, spawns the host on a free loopback port, and loads its tokenized URL.
+- **App identity**: bundle/product name `dsh-trading`, identifier `com.dsh-trading.desktop`, artifacts `dsh-trading-<version>-{arm64,amd64}.dmg` (macOS 13.0+) and `dsh-trading-setup-<version>-amd64.exe` (Windows).
+- **Double-click launch**: seeds `~/.dsh-trading/profiles/trading-web` when missing, reseeds managed profiles (`.dsh-desktop-seed.json`) when the bundled or overlaid runtime stamp changes while preserving `cordis.patch.yml`, normalizes `@deepseek-ai/*` links onto the active runtime, bootstraps OS system proxy settings (static OS proxy plus `mygo/netproxy.System` PAC/WPAD fallback) into the host environment, persists window geometry (`StateKey: "main"`), holds `mygo.Power.KeepRunning` to prevent macOS App Nap / Windows EcoQoS from throttling live market-data updates, spawns the host on a free loopback port, and loads its tokenized URL.
 - **Cross-host in-app updates**: reads `~/.dsh-trading/runtime/active.json` for user-writable runtime overlays (`host/` + `profile-trading/`), runs trial-boot health guards with automatic rollback on startup failure, and lets a newer full installer automatically supersede older overlays.
-- **Windows installer**: NSIS per-user installer under `%LOCALAPPDATA%\Programs\dsh-trading` bundling VC++ 2015-2022 Redistributable (x64) and WebView2 Evergreen Bootstrapper, with an interactive uninstall prompt (default NO, `/SD IDNO` on silent uninstall) that never touches `%USERPROFILE%\.dsh`.
-- **Single instance & lifecycle**: second launch focuses the existing window; closing the window gracefully stops the host process tree (POSIX process group / Windows Job Object + `taskkill /T`, 5s grace); unexpected host exits auto-recover up to 3 times per 10 minutes before showing the diagnostic error page.
+- **Windows installer & localization**: bilingual Simplified Chinese (`SimpChinese`) / English NSIS per-user installer (via `mygo.json` `i18n` `locales/{en,zh-Hans}.json`, which also enables localized macOS `zh-Hans.lproj`/`en.lproj` menus and dialogs) under `%LOCALAPPDATA%\Programs\dsh-trading` bundling VC++ 2015-2022 Redistributable (x64) and WebView2 Evergreen Bootstrapper, with an interactive uninstall prompt (default NO, `/SD IDNO` on silent uninstall) that never touches `%USERPROFILE%\.dsh`. Runtime WebView2 preflight delegates to `mygo.WebViewAvailable()` so startup checks match the WebView2 backend.
+- **Single instance & lifecycle**: native `mygo` single-instance lock (`RequestSingleInstanceLock` + `OnSecondInstance`) focuses the existing window on macOS and Windows (`AllowForeground`) and handles `Relaunch()` handoff cleanly; closing the window gracefully stops the host process tree (POSIX process group / Windows Job Object + `taskkill /T`, 5s grace); unexpected host exits auto-recover up to 3 times per 10 minutes before showing the diagnostic error page.
 
 ## Repository layout
 
 | Path | Content |
 | --- | --- |
-| `mygo/` | Go desktop shell (`main.go`, `mygo.json`, `cmd/{agentctl,drill}`, `internal/{attach,automation,cohort,cookies,hostwait,instance,launch,overlay,policy,preflight,profile,proxy,recovery,renderer,shell}`, `installer/windows.nsh`) |
+| `mygo/` | Go desktop shell (`main.go`, `mygo.json`, `locales/`, `cmd/{agentctl,drill}`, `internal/{attach,automation,cohort,cookies,hostwait,launch,overlay,policy,preflight,profile,proxy,recovery,renderer,shell}`, `installer/windows.nsh`) |
 | `runtime/host/` | Pinned `@deepseek-ai/dsh` manifest + hoisted multi-platform pnpm layout |
 | `runtime/profile-trading/` | Profile seed patch layer (`cordis.patch.yml`); package manifest and vendored tarballs are generated by `build-runtime.mjs` |
 | `src/` | Shared runtime payload helpers (`runtime.cjs`) and canonical host hooks (`host-*.mjs`, kept byte-identical to `mygo/internal/shell/hooks/`) |
@@ -26,16 +26,15 @@ The native desktop shell for `dsh-trading` (macOS WKWebView and Windows Edge Web
 | `scripts/verify-runtime-toolchain.mjs` | Verifies node/npm/npx/pnpm in staged Node distributions |
 | `scripts/stage-mygo-payload.mjs` | Maps target Node distribution to `mygo/resources/runtime/node` and prunes non-target platform packages |
 | `scripts/prune-mygo-payload.mjs` | Single-platform package & source-map pruner checked against `os`/`cpu` manifests |
-| `scripts/restore-mygo-dotfiles.mjs` | Restores dotfiles dropped by `mygo build` into macOS `.app` before re-signing |
-| `scripts/stage-mygo-dotfiles.mjs` | Generates NSIS `RestoreDotfiles` macro and restores dotfiles in unpacked Windows builds |
+| `scripts/restore-mygo-dotfiles.mjs` | Verifies full-tree parity after `mygo build` and restores any hidden directories omitted by `mygo build` into macOS `.app` (nested dotfiles like `.manifest.json` and `.node-version` ship natively in `v1.0.0-beta.13`, skipping re-sign + DMG rebuild when 0 entries are restored) |
+| `scripts/stage-mygo-dotfiles.mjs` | Generates NSIS `RestoreDotfiles` macro and restores hidden directories omitted by `mygo build` in unpacked Windows builds |
 | `scripts/fetch-webview2.mjs` / `fetch-redist.mjs` | Pins and fetches Windows WebView2 bootstrapper and VC++ x64 redistributable |
-| `scripts/set-mygo-version.mjs` | Rewrites `mygo/mygo.json` version from the release tag in CI |
-| `scripts/build-mygo-mac.sh` | Builds and verifies macOS `.app` and `.dmg` (`darwin/arm64`, `darwin/amd64`) |
-| `scripts/build-mygo-win.sh` | Builds and verifies Windows `.exe` and NSIS installer (`windows/amd64`) |
+| `scripts/build-mygo-mac.sh` | Builds and verifies macOS `.app` and `.dmg` (`darwin/arm64`, `darwin/amd64`; `--version <semver>` forwards `mygo build -version`) |
+| `scripts/build-mygo-win.sh` | Builds and verifies Windows `.exe` and NSIS installer (`windows/amd64`; `--version <semver>` forwards `mygo build -version`) |
 
 ## Build
 
-Prerequisites: Node `^24.22.3 || >=26.13.1`, pnpm 11, Go matching `desktop/mygo/go.mod`, and NSIS (`makensis`) + `7z` for Windows installer builds.
+Prerequisites: Node `^24.22.3 || >=26.13.1`, pnpm 11, Go matching `desktop/mygo/go.mod`, macOS 13.0+ for Darwin builds, and NSIS (`makensis`) + `7z` for Windows installer builds.
 
 ```sh
 cd desktop
@@ -49,6 +48,8 @@ For Windows (`windows/amd64`):
 ```sh
 desktop/scripts/build-mygo-win.sh --platform windows/amd64
 ```
+
+Pass `--version vX.Y.Z` (or `X.Y.Z`) to either build script to override the version in `desktop/mygo/mygo.json` via `mygo build -version` without mutating tracked files.
 
 ## Config
 
