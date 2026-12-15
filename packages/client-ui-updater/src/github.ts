@@ -83,15 +83,31 @@ export function pickInstallerAssetUrl(
   if (!version) return undefined
   const candidates: string[] = []
   if (platformKey === 'darwin-arm64') {
-    if (shellKind === 'mygo') {
-      candidates.push(`dsh-trading-desktop-${version}-arm64.dmg`, `dsh-trading-desktop-${version}-mac-arm64.dmg`)
+    if (shellKind === 'electron') {
+      candidates.push(
+        `dsh-trading-${version}-arm64.dmg`,
+        `dsh-trading-desktop-${version}-mac-arm64.dmg`,
+        `dsh-trading-desktop-${version}-arm64.dmg`,
+      )
     } else {
-      candidates.push(`dsh-trading-desktop-${version}-mac-arm64.dmg`, `dsh-trading-desktop-${version}-arm64.dmg`)
+      candidates.push(
+        `dsh-trading-${version}-arm64.dmg`,
+        `dsh-trading-desktop-${version}-arm64.dmg`,
+        `dsh-trading-desktop-${version}-mac-arm64.dmg`,
+      )
     }
   } else if (platformKey === 'darwin-x64') {
-    candidates.push(`dsh-trading-desktop-${version}-mac-x64.dmg`)
+    candidates.push(
+      `dsh-trading-${version}-amd64.dmg`,
+      `dsh-trading-desktop-${version}-amd64.dmg`,
+      `dsh-trading-desktop-${version}-mac-x64.dmg`,
+    )
   } else if (platformKey === 'win32-x64') {
-    candidates.push(`dsh-trading-desktop-${version}-win-x64.exe`)
+    candidates.push(
+      `dsh-trading-setup-${version}-amd64.exe`,
+      `dsh-trading-desktop-setup-${version}-amd64.exe`,
+      `dsh-trading-desktop-${version}-win-x64.exe`,
+    )
   }
   for (const name of candidates) {
     const asset = release.assets.find((a) => a.name === name)

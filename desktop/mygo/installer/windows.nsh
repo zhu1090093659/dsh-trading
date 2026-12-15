@@ -142,7 +142,7 @@
       ${If} $2 == 0
         DetailPrint "The Visual C++ Runtime was installed (exit code 0)."
       ${Else}
-        DetailPrint "Installing the Visual C++ Runtime failed (exit code $2): the native modules of DSH Trading Mygo may not load"
+        DetailPrint "Installing the Visual C++ Runtime failed (exit code $2): the native modules of dsh-trading may not load"
       ${EndIf}
     !else
       DetailPrint "Notice: resources/redist/${VCREDIST_FILE} was not on the build machine, so the Visual C++ Runtime is not installed here."
@@ -175,7 +175,7 @@
     ${If} $1 == 0
       DetailPrint "The WebView2 Runtime was installed (exit code 0)."
     ${Else}
-      DetailPrint "Installing the WebView2 Runtime failed (exit code $1): DSH Trading Mygo needs it to show its windows"
+      DetailPrint "Installing the WebView2 Runtime failed (exit code $1): dsh-trading needs it to show its windows"
     ${EndIf}
   ${EndIf}
 !macroend
@@ -189,11 +189,11 @@
 ;                                  (internal/launch/home.go: ~/.dsh-trading unless
 ;                                  DSH_HOME is a *-trading path): the profile, its
 ;                                  sessions and the trading data
-;   $APPDATA\DSH Trading Mygo      the app's user data: mygo.App.Path(PathUserData)
+;   $APPDATA\dsh-trading           the app's user data: mygo.App.Path(PathUserData)
 ;                                  is os.UserConfigDir(), %APPDATA%, plus the app
 ;                                  name the shell sets (main.go appName), and the
 ;                                  host log is written there (shell.go:logPath)
-;   $LOCALAPPDATA\DSH Trading Mygo the cache, and the WebView2 profile under
+;   $LOCALAPPDATA\dsh-trading      the cache, and the WebView2 profile under
 ;                                  WebView2\ (internal/windows/app.go:189)
 ;
 ; $PROFILE\.dsh is never touched here: it is the shared home of the dsh host and
@@ -208,10 +208,10 @@
 ; nobody sees, and it must not delete what the user did not agree to.
 !macro customUnInstall
   IfSilent keep_user_data
-  MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "是否同时清除用户交易数据与配置目录？$\r$\n$\r$\n【是】删除 ~/.dsh-trading（交易数据、会话、profile）与 DSH Trading Mygo 的应用数据$\r$\n【否】保留这些数据，重装后可继续使用$\r$\n$\r$\n（不会删除 ~/.dsh：那是 dsh 宿主与 CLI 的共享 home）" /SD IDNO IDNO keep_user_data
+  MessageBox MB_ICONQUESTION|MB_YESNO|MB_DEFBUTTON2 "是否同时清除用户交易数据与配置目录？$\r$\n$\r$\n【是】删除 ~/.dsh-trading（交易数据、会话、profile）与 dsh-trading 的应用数据$\r$\n【否】保留这些数据，重装后可继续使用$\r$\n$\r$\n（不会删除 ~/.dsh：那是 dsh 宿主与 CLI 的共享 home）" /SD IDNO IDNO keep_user_data
   DetailPrint "Removing ~/.dsh-trading and the app's data..."
   RMDir /r "$PROFILE\.dsh-trading"
-  RMDir /r "$APPDATA\DSH Trading Mygo"
-  RMDir /r "$LOCALAPPDATA\DSH Trading Mygo"
+  RMDir /r "$APPDATA\dsh-trading"
+  RMDir /r "$LOCALAPPDATA\dsh-trading"
   keep_user_data:
 !macroend

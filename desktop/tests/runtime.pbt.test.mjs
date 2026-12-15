@@ -19,64 +19,13 @@ import { createOrphanGuard, installOrphanGuard, isProcessAlive } from '../src/ho
 
 const require = createRequire(import.meta.url);
 const rt = require('../src/runtime.cjs');
-const attachMode = require('../src/attach-mode.cjs');
-const { createDeviceCredential } = require('../src/device-credential.cjs');
 
 const testsDir = path.dirname(fileURLToPath(import.meta.url));
-const srcDir = path.join(testsDir, '..', 'src');
 
 function withTempDir(prefix, fn) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
   try { return fn(dir); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 }
-
-// BUG-082: Never probe port 3080 or attach to non-private / unconfigured / unauthenticated targets.
-test('operator verifies desktop boot never probes port 3080 and attach-mode fails closed across arbitrary URLs (BUG-082)', () => {
-  // Given: desktop/src/main.cjs and arbitrary URL/origin combinations
-  const mainSource = fs.readFileSync(path.join(srcDir, 'main.cjs'), 'utf8');
-  const publicUrlGen = gen.record({
-    scheme: gen.constantFrom('http', 'https'),
-    label: gen.string({ min: 3, max: 10, alphabet: LOWER }),
-    tld: gen.constantFrom('com', 'org', 'net', 'io', 'dev'),
-    port: gen.int(80, 65535),
-  });
-  const privateUrlGen = gen.oneOf(
-    gen.map(gen.int(1024, 65535), (p) => `http://127.0.0.1:${p}/`),
-    gen.map(gen.int(1024, 65535), (p) => `http://localhost:${p}`),
-    gen.map(gen.record({ a: gen.int(0, 255), b: gen.int(1, 254), p: gen.int(1024, 65535) }), ({ a, b, p }) => `http://10.${a}.${b}.1:${p}/`),
-    gen.map(gen.record({ b: gen.int(0, 255), c: gen.int(1, 254), p: gen.int(1024, 65535) }), ({ b, c, p }) => `https://192.168.${b}.${c}:${p}`),
-    gen.map(gen.record({ b: gen.int(16, 31), c: gen.int(1, 254), p: gen.int(1024, 65535) }), ({ b, c, p }) => `http://172.${b}.0.${c}:${p}`),
-    gen.map(gen.record({ h: gen.string({ min: 2, max: 8, alphabet: LOWER }), sfx: gen.constantFrom('.local', '.lan', '.internal'), p: gen.int(1024, 65535) }), ({ h, sfx, p }) => `http://${h}${sfx}:${p}/`),
-  );
-
-  // When / Then: main.cjs carries zero port-3080 attach probe
-  assert.equal(mainSource.includes('3080'), false);
-  assertProperty(publicUrlGen, ({ scheme, label, tld, port }) => {
-    const decision = attachMode.resolveHostMode({ botUrl: `${scheme}://${label}.${tld}:${port}` });
-    assert.equal(decision.mode, 'local');
-  }, { label: 'BUG-082-public-url', runs: 60 });
-
-  assertProperty(gen.constantFrom('', '   ', 'not-a-url', 'ftp://127.0.0.1:3080', 'file:///tmp/x', 'ws://127.0.0.1:3080'), (bad) => {
-    assert.equal(attachMode.resolveHostMode({ botUrl: bad }).mode, 'local');
-  }, { label: 'BUG-082-bad-url', runs: 30 });
-
-  assertProperty(privateUrlGen, (botUrl) => {
-    const decision = attachMode.resolveHostMode({ botUrl });
-    assert.equal(decision.mode, 'attach');
-    assert.equal(decision.url.endsWith('/'), false);
-    const parsed = new URL(decision.url);
-    const sameOrigin = attachMode.attachRequestHeaders({ requestUrl: `${parsed.origin}/v1/state`, botUrl: decision.url, authorization: 'Bearer tok' });
-    assert.deepEqual(sameOrigin, { authorization: 'Bearer tok' });
-    const crossOrigin = attachMode.attachRequestHeaders({ requestUrl: `http://127.0.0.1:${Number(parsed.port || 80) === 9999 ? 9998 : 9999}/v1/state`, botUrl: decision.url, authorization: 'Bearer tok' });
-    assert.equal(crossOrigin, undefined);
-    withTempDir('pbt-attach-', (home) => {
-      const cred = createDeviceCredential({ home });
-      const plan = attachMode.planStartup({ home, env: { DSH_TRADING_BOT_URL: botUrl }, credential: cred });
-      assert.equal(plan.mode, 'attach');
-      assert.equal(plan.needsPairing, true);
-    });
-  }, { label: 'BUG-082-private-attach', runs: 40 });
-});
 
 // BUG-105: Symbol("dsh.scope") rewritten idempotently without touching unrelated Symbol(...) calls.
 test('operator verifies host-symbol-normalizer rewrites dsh.scope idempotently across random modules (BUG-105)', () => {
@@ -363,23 +312,9 @@ test('operator verifies token URL parsing, collector reset, and dead-host reject
   }, { label: 'BUG-298', runs: 80 });
 });
 
-// BUG-299: Startup/error pages keep strict external scripts under CSP and rendererLogLine caps length while preserving cause.
-test('operator verifies startup page CSP hygiene and rendererLogLine cap and cause preservation (BUG-299)', () => {
-  // Given: splash.html / error.html on disk and arbitrary renderer console log entries
-  for (const page of ['splash.html', 'error.html']) {
-    const html = fs.readFileSync(path.join(srcDir, page), 'utf8');
-    assert.match(html, /Content-Security-Policy[^>]*default-src 'self'/);
-    assert.equal(/\bon[a-z]+\s*=/i.test(html), false);
-    const scripts = [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi)];
-    assert.ok(scripts.length >= 1);
-    for (const [, attrs, body] of scripts) {
-      assert.equal(body.trim(), '');
-      const srcMatch = /\bsrc=["']([^"']+)["']/.exec(attrs);
-      assert.ok(srcMatch !== null);
-      assert.equal(fs.existsSync(path.join(srcDir, srcMatch[1])), true);
-    }
-  }
-
+// BUG-299: rendererLogLine caps length while preserving cause.
+test('operator verifies rendererLogLine cap and cause preservation (BUG-299)', () => {
+  // Given: arbitrary renderer console log entries
   const arb = gen.record({
     level: gen.constantFrom('verbose', 'info', 'warning', 'warn', 'error', 0, 1, 2, 3),
     msgHead: gen.string({ min: 1, max: 30, alphabet: ALNUM }),

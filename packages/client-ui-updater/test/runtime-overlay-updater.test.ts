@@ -138,24 +138,24 @@ describe('跨宿主运行时覆盖层清单与环境契约', () => {
       url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.13.0',
       publishedAt: undefined,
       assets: [
-        { name: 'dsh-trading-desktop-0.13.0-arm64.dmg', url: 'https://assets.example/mygo.dmg', size: 10 },
-        { name: 'dsh-trading-desktop-0.13.0-mac-arm64.dmg', url: 'https://assets.example/electron.dmg', size: 20 },
-        { name: 'dsh-trading-desktop-0.13.0-win-x64.exe', url: 'https://assets.example/win.exe', size: 30 },
+        { name: 'dsh-trading-0.13.0-arm64.dmg', url: 'https://assets.example/mac-arm64.dmg', size: 10 },
+        { name: 'dsh-trading-0.13.0-amd64.dmg', url: 'https://assets.example/mac-amd64.dmg', size: 20 },
+        { name: 'dsh-trading-setup-0.13.0-amd64.exe', url: 'https://assets.example/win-setup.exe', size: 30 },
       ],
     }
 
     // When 解析清单、校验 tar 条目路径并选择平台直链
     const parsed = parseUpdateManifest(manifestJson)
-    const mygoUrl = pickInstallerAssetUrl(release, 'darwin-arm64', 'mygo')
-    const electronUrl = pickInstallerAssetUrl(release, 'darwin-arm64', 'electron')
-    const winUrl = pickInstallerAssetUrl(release, 'win32-x64', 'electron')
+    const macArmUrl = pickInstallerAssetUrl(release, 'darwin-arm64', 'mygo')
+    const macX64Url = pickInstallerAssetUrl(release, 'darwin-x64', 'mygo')
+    const winUrl = pickInstallerAssetUrl(release, 'win32-x64', 'mygo')
 
-    // Then runtime 块完整保留，危险 tar 路径被拒，不同壳命中各自精准安装包
+    // Then runtime 块完整保留，危险 tar 路径被拒，不同平台命中各自精准安装包
     expect(parsed.runtime?.nodeMajor).toBe(24)
     expect(parsed.runtime?.targets['darwin-arm64']?.file).toBe('runtime-update-v0.13.0-darwin-arm64.tar.gz')
-    expect(mygoUrl).toBe('https://assets.example/mygo.dmg')
-    expect(electronUrl).toBe('https://assets.example/electron.dmg')
-    expect(winUrl).toBe('https://assets.example/win.exe')
+    expect(macArmUrl).toBe('https://assets.example/mac-arm64.dmg')
+    expect(macX64Url).toBe('https://assets.example/mac-amd64.dmg')
+    expect(winUrl).toBe('https://assets.example/win-setup.exe')
     expect(validateTarEntryName('host/node_modules/@deepseek-ai/dsh/lib/bin.js')).toBe(true)
     expect(validateTarEntryName('./VERSION.json')).toBe(true)
     expect(validateTarEntryName('../escape')).toBe(false)
@@ -290,7 +290,7 @@ describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () =
             assets: [
               { name: manifestAssetName('v0.13.0'), browser_download_url: 'https://assets.example/manifest.json', size: 100 },
               { name: runtimeFile, browser_download_url: `https://assets.example/${runtimeFile}`, size: 1024 },
-              { name: 'dsh-trading-desktop-0.13.0-arm64.dmg', browser_download_url: 'https://assets.example/mygo-0.13.0.dmg', size: 2048 },
+              { name: 'dsh-trading-0.13.0-arm64.dmg', browser_download_url: 'https://assets.example/dsh-trading-0.13.0.dmg', size: 2048 },
             ],
           }],
         })
@@ -330,7 +330,7 @@ describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () =
     // Then 两者均拦截应用内安装、准确标记 manualReason、提供精准安装包直链并拒绝 apply
     expect(snapOld.check.latest?.payloadAvailable).toBe(false)
     expect(snapOld.check.latest?.manualReason).toBe('shell_unsupported')
-    expect(snapOld.check.latest?.installerUrl).toBe('https://assets.example/mygo-0.13.0.dmg')
+    expect(snapOld.check.latest?.installerUrl).toBe('https://assets.example/dsh-trading-0.13.0.dmg')
     expect(snapOld.apply.phase).toBe('idle')
     await expect(svcOldShell.apply()).rejects.toThrow(/requires host 0\.4\.0/)
 

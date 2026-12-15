@@ -20,7 +20,12 @@ const REQUIRED_PAYLOAD = [
 ];
 const STAGED = ['node', 'host', 'profile-trading'];
 
-const targetPlatform = (v) => { const k = String(v).trim().toLowerCase().replace(/\//g, '-'); return k === 'windows-amd64' ? 'win32-x64' : k; };
+const targetPlatform = (v) => {
+  const k = String(v).trim().toLowerCase().replace(/\//g, '-');
+  if (k === 'windows-amd64') return 'win32-x64';
+  if (k === 'darwin-amd64') return 'darwin-x64';
+  return k;
+};
 const nodeLayout = (dir) => NODE_LAYOUTS.find((l) => fs.existsSync(path.join(dir, ...l.executable))) ?? null;
 const copyTree = (src, dst) => fs.cpSync(src, dst, { recursive: true, verbose: false, verbatimSymlinks: true });
 

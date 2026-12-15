@@ -1,7 +1,7 @@
 {
-  "name": "DSH Trading Mygo",
-  "slug": "dsh-trading-desktop",
-  "identifier": "com.dsh-trading.desktop.mygo",
+  "name": "dsh-trading",
+  "slug": "dsh-trading",
+  "identifier": "com.dsh-trading.desktop",
   "version": "0.2.1",
   "copyright": "Copyright (c) DeepSeek Harness Contributors",
   "icon": "../resources/icon.png",

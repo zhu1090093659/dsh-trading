@@ -59,9 +59,9 @@ export const PLATFORM_PACKAGES = Object.freeze({
 });
 
 const TARGET_KEEP = Object.freeze({
-  'darwin-arm64': ['darwin-arm64'], 'darwin-x64': ['darwin-x64'],
+  'darwin-arm64': ['darwin-arm64'], 'darwin-x64': ['darwin-x64'], 'darwin-amd64': ['darwin-x64'],
   'darwin-universal': ['darwin-arm64', 'darwin-x64'], universal: ['darwin-arm64', 'darwin-x64'],
-  'win32-arm64': ['win32-arm64'], 'win32-x64': ['win32-x64'],
+  'win32-arm64': ['win32-arm64'], 'win32-x64': ['win32-x64'], 'windows-amd64': ['win32-x64'],
 });
 
 const tagsOf = (spec) => (Array.isArray(spec) ? spec : [spec]);

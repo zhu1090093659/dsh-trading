@@ -184,18 +184,22 @@ trap 'hdiutil detach "$work/dmg-check" >/dev/null 2>&1 || true; rm -rf "$work"' 
 if [ "$stage" = 1 ]; then
   source="${DSH_MYGO_PAYLOAD_SRC:-}"
   if [ -z "$source" ]; then
-    if [ -d "/Applications/DSH Trading.app/Contents/Resources/runtime" ]; then
+    if [ -d "/Applications/dsh-trading.app/Contents/Resources/runtime" ]; then
+      source="/Applications/dsh-trading.app/Contents/Resources/runtime"
+    elif [ -d "/Applications/DSH Trading.app/Contents/Resources/runtime" ]; then
       source="/Applications/DSH Trading.app/Contents/Resources/runtime"
     else
       source="$root/desktop/resources/runtime"
     fi
   fi
   [ -d "$source" ] || fail "no runtime payload at $source (stage one with desktop/scripts/stage-mygo-payload.mjs)"
+  node_tag="${platform//\//-}"
+  if [ "$node_tag" = "darwin-amd64" ]; then node_tag="darwin-x64"; fi
   node_source="$source/node"
   if [ ! -x "$node_source/bin/node" ]; then
-    node_source="$source/node-${platform//\//-}"
+    node_source="$source/node-$node_tag"
   fi
-  [ -x "$node_source/bin/node" ] || fail "no node distribution in $source (looked for node/ and node-${platform//\//-}/)"
+  [ -x "$node_source/bin/node" ] || fail "no node distribution in $source (looked for node/ and node-$node_tag/)"
   say "staging the payload from $source"
   mkdir -p "$payload"
   rsync -a --delete "$node_source/" "$payload/node/"
@@ -241,10 +245,11 @@ fi
 say "mygo build -platform $platform -sign '$identity'"
 ( cd "$project" && "$mygo" build -platform "$platform" -sign "$identity" )
 
-app="$(find "$project/build" -maxdepth 3 -type d -name '*.app' -print -quit)"
-dmg="$(find "$project/build" -maxdepth 3 -type f -name '*.dmg' -print -quit)"
-[ -n "$app" ] || fail "the build produced no .app under $project/build"
-[ -n "$dmg" ] || fail "the build produced no .dmg under $project/build"
+target_out="$project/build/${platform//\//-}"
+app="$(find "$target_out" -maxdepth 2 -type d -name '*.app' -print -quit)"
+dmg="$(find "$target_out" -maxdepth 2 -type f -name '*.dmg' -print -quit)"
+[ -n "$app" ] || fail "the build produced no .app under $target_out"
+[ -n "$dmg" ] || fail "the build produced no .dmg under $target_out"
 
 # mygo build leaves every name that starts with a dot out of Contents/Resources
 # (cmd/mygo/resources.go:551 hiddenName, used at :380 while collecting and :643

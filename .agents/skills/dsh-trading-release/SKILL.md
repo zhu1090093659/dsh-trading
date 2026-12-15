@@ -18,7 +18,7 @@ whenToUse: 用户明确请求 dsh-trading 发版、桌面发布、指定发布 r
 
 - 规范仓库 `zhu1090093659/dsh-trading`；只有 main，无 dev，tag 从含全部发布内容的 main 提交创建。大改动经 PR、小改可 main，遵循根 AGENTS 分级与当前 Git 授权。
 - `@dshtrading/*` 全家族版本由 `.changeset/config.json` 的 fixed 组管理；`scripts/verify-release-version.mjs` 校验家族版本等于 vX.Y.Z tag。不手抄包数量。
-- private 的 `desktop/package.json` 不参与 changesets；管线用 `scripts/set-desktop-version.mjs` 按 tag 重写。可在获授权的版本变更中对齐，不作强制手工步骤。
+- private 的 `desktop/package.json` 与 `desktop/mygo/mygo.json` 不参与 changesets；管线用 `desktop/scripts/set-mygo-version.mjs` 按 tag 重写 `mygo.json`。可在获授权的版本变更中对齐，不作强制手工步骤。
 - npm 由 `scripts/publish-npm.mjs` 按 workspace 拓扑序发布，已存在的 name@version 跳过；**跳过不证明内容一致，也不允许换代码复用已发布版本**。任何发布包内容变化需新版本。
 - 桌面产物经 GitHub Actions 构建，**CI 产物仍不签名**（`desktop/electron-builder.yml` 的 keychain 自动发现找不到身份时回落到未签名包并由闸门打横幅，构建不失败）；本机 macOS 构建自 2026-10-16 起默认带 Apple Development 开发签名 + hardened runtime，Developer ID 证书与公证未落地。机制、边界与恢复路径见 [桌面壳 macOS 代码签名与 TCC 身份](../../notes/implemented/process/2026-10-16-desktop-mac-code-signing.md)。token 仅放受控 secret，不进文件或日志。
 - 本技能位于 `.agents/skills/` 但被 `scripts/sync-skills.mjs` 排除，不进包分发资产；非平凡流程变化同步 Agent Note。
@@ -57,8 +57,8 @@ pnpm i18n:check
 
 1. `check-version`：校验家族版本与 tag。
 2. `npm-publish`：install/build/test 后按 NPM_PUBLISH_ENABLED 门控发布，与桌面构建并行。因此 **Release 尚未创建不表示 npm 未发布**。
-3. `build-desktop`：macOS/Windows matrix，workspace 构建/测试、desktop `npm ci`、`npm run prepare-runtime` 拉取 Node 并构建 runtime payload、按 tag 设置桌面版本，再 electron-builder。mac arm64/x64 的 dmg/zip，win x64 的 nsis/zip。
-4. `github-release`：汇总资产与 SHA256SUMS.txt，notes 由 `scripts/build-release-notes.mjs` 从 `(PREV_TAG, TAG]` 范围的 `packages/*/CHANGELOG.md`（无则按 Conventional Commits 归组）提取去重变更并包裹于 `<!-- dsh-release-notes:start/end -->`，再附加 `.github/release-preamble.md`（`<!-- dsh-install-notes:start/end -->`）与 `Full Changelog`，创建 GitHub Release。
+3. `build-desktop-mac` / `build-desktop-win`：基于 mygo 壳在 macOS（`darwin/arm64`、`darwin/amd64` `.dmg`）与 Windows（`windows/amd64` NSIS 安装器 `dsh-trading-setup-<ver>-amd64.exe`）构建 `dsh-trading` 桌面应用，同步产出 `trading-update-<tag>.zip`、`updates-manifest-v2-<tag>.json` 与三平台 `runtime-update-<tag>-<platform>.tar.gz`。
+4. `github-release`：合并三平台运行时清单并校验 SHA-256，汇总全部资产与 `SHA256SUMS.txt`，由 `scripts/build-release-notes.mjs` 生成更新说明，创建 GitHub Release。
 
 用 `gh run list --workflow=desktop-release.yml` 定位本次 SHA 的 run，再 `gh run watch <run-id>`，不把“最新 run”误认作本次。
 
@@ -78,9 +78,9 @@ pnpm i18n:check
 
 - 记录精确 tag/SHA 与该 run 各 job 状态，不以其他 run 全绿替代。
 - npm 通道实际启用且获授权时，检查目标 name@X.Y.Z 的发布结果及 dist 信息；抽查 `@dshtrading/all`、`@dshtrading/base`，并按发布日志对账全家族，不能只看 latest。
-- `gh release view "vX.Y.Z" --json assets,body`：核对 mac 两架构 dmg/zip、win exe/zip、SHA256SUMS.txt、自动更新 feed `trading-update-vX.Y.Z.zip` 与 `updates-manifest-v2-vX.Y.Z.json`；以当前 workflow 的实际资产契约为准，校验下载 hash。
+- `gh release view "vX.Y.Z" --json assets,body`：核对 mac 两架构 `dsh-trading-X.Y.Z-{arm64,amd64}.dmg`、win 安装器 `dsh-trading-setup-X.Y.Z-amd64.exe`、三平台 `runtime-update-vX.Y.Z-<platform>.tar.gz`、`trading-update-vX.Y.Z.zip`、`updates-manifest-v2-vX.Y.Z.json` 与 `SHA256SUMS.txt`；校验下载 hash。
 - `git ls-remote --tags origin "refs/tags/vX.Y.Z"` 核对远端目标，说明失败或部分发布，不虚报完成。
-- mac 抽查先核实安装目标、用户数据和运行实例，不擅自覆盖/重启。显式路径与 home 启动：`env -u ELECTRON_RUN_AS_NODE open --env DSH_HOME=$HOME/.dsh-trading "/Applications/DSH Trading.app"`；避免会话继承 `DSH_HOME=~/.dsh`、`ELECTRON_RUN_AS_NODE=1`（Electron 降级为纯 Node、应用根本不启动）或 LaunchServices 命中旧开发副本。
+- mac 抽查先核实安装目标、用户数据和运行实例，不擅自覆盖/重启。显式路径与 home 启动：`env -u ELECTRON_RUN_AS_NODE open --env DSH_HOME=$HOME/.dsh-trading "/Applications/dsh-trading.app"`；避免会话继承 `DSH_HOME=~/.dsh` 或 LaunchServices 命中旧开发副本。
 - 从 `~/Library/Logs/dsh-trading-desktop/dsh-host.log` 新增日志确认 `[desktop] dsh home:` 和 runtime/profile，再在桌面壳窗口上做 Computer Use 验证（`check_permissions` 两项授权 → `list_windows` → `get_window_state` 窗口级截图与 `element_token` 点击 → `verify_state`/新截图断言），不做全屏桌面截图；tokenized HTTP URL + curl 401 只作宿存活旁证。视图级回归（不涉及壳自身）走组件级取证 `node scripts/ui-component-check.mjs --harness packages/<pkg>/harness/<name>.harness.tsx`，不必为看一个视图去接 profile。
 
 相关证据：[UI 验证](../../../.agents/notes/implemented/process/2026-09-04-ui-verification-hosted-http-headless-chrome.md) 由根 AGENTS 路由；[桌面 home 故障说明](../../../.agents/notes/implemented/bug-fix/2026-09-09-desktop-crash-profile-partial-copy.md)、[启动环境继承坑](../../../.agents/notes/implemented/process/2026-09-11-desktop-shell-local-rebuild-open-env-pitfall.md)。

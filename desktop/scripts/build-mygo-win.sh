@@ -131,7 +131,21 @@ esac
 # the two, so the staging call takes the payload's own spelling.
 stage_platform=$(echo "$platform" | tr '/' '-')
 
-command -v makensis >/dev/null 2>&1 || fail "makensis is missing: install NSIS (apt install nsis, brew install makensis), which mygo uses to make the Windows installer"
+is_windows=0
+case "$(uname -s 2>/dev/null || echo '')" in
+  MINGW*|MSYS*|CYGWIN*) is_windows=1 ;;
+esac
+
+if ! command -v makensis >/dev/null 2>&1 && [ "$is_windows" = 1 ]; then
+  for nsis_dir in "/c/Program Files (x86)/NSIS" "/c/Program Files/NSIS"; do
+    if [ -x "$nsis_dir/makensis.exe" ]; then
+      PATH="$nsis_dir:$PATH"
+      export PATH
+      break
+    fi
+  done
+fi
+command -v makensis >/dev/null 2>&1 || fail "makensis is missing: install NSIS (apt install nsis, brew install makensis, choco install nsis), which mygo uses to make the Windows installer"
 
 go="${GO_BIN:-go}"
 command -v "$go" >/dev/null 2>&1 || go=""
@@ -205,10 +219,7 @@ fi
 if [ "$stage" = 1 ]; then
   source="${DSH_MYGO_PAYLOAD_SRC:-}"
   if [ -z "$source" ]; then
-    # An installed app carries the node of the machine it runs on, so it can only
-    # serve this build when someone fetched the Windows node into it; the checkout's
-    # staging directory is the one that always has every target.
-    installed="/Applications/DSH Trading.app/Contents/Resources/runtime"
+    installed="/Applications/dsh-trading.app/Contents/Resources/runtime"
     if [ -d "$installed/node-win32-x64" ]; then source="$installed"; else source="$root/desktop/resources/runtime"; fi
   fi
   [ -d "$source" ] || fail "no runtime payload at $source (stage one with desktop/scripts/fetch-node.mjs and build-runtime.mjs)"
@@ -259,6 +270,7 @@ if [ -z "$mygo" ] && command -v mygo >/dev/null 2>&1; then mygo=$(command -v myg
 if [ -z "$mygo" ]; then
   [ -n "$go" ] || fail "no mygo CLI on PATH and no go to build one: install Go or set MYGO_BIN"
   mygo="$work/mygo"
+  if [ "$is_windows" = 1 ]; then mygo="$work/mygo.exe"; fi
   say "building the mygo CLI with $("$go" version | cut -d' ' -f3)"
   ( cd "$project" && "$go" build -o "$mygo" github.com/egoist/mygo/cmd/mygo )
 fi
@@ -285,7 +297,19 @@ fi
 shim="$work/bin"
 mkdir -p "$shim"
 real_makensis=$(command -v makensis)
-cat > "$shim/makensis" <<SHIM
+if [ "$is_windows" = 1 ]; then
+  real_makensis_win=$(cygpath -w "$real_makensis")
+  work_win=$(cygpath -w "$work")
+  cat > "$shim/makensis.cmd" <<SHIM
+@echo off
+for %%A in (%*) do (
+  if /i "%%~xA"==".nsi" copy /y "%%~A" "$work_win\\installer.nsi" >nul 2>&1
+)
+"$real_makensis_win" %*
+exit /b %ERRORLEVEL%
+SHIM
+else
+  cat > "$shim/makensis" <<SHIM
 #!/bin/sh
 for arg in "\$@"; do
   case "\$arg" in
@@ -294,7 +318,8 @@ for arg in "\$@"; do
 done
 exec "$real_makensis" "\$@"
 SHIM
-chmod +x "$shim/makensis"
+  chmod +x "$shim/makensis"
+fi
 PATH="$shim:$PATH"
 export PATH
 
@@ -308,7 +333,7 @@ script="$work/installer.nsi"
 # Uninstall.exe at install time and puts the app in Settings > Apps. 7z cannot
 # confirm it for this installer (its NSIS parser stops at a command it does not
 # know and then lists no uninstaller entry), so the script is the evidence.
-grep -Fq 'WriteUninstaller "$INSTDIR\Uninstall.exe"' "$script" \
+tr -d '\r' < "$script" | grep -Fq 'WriteUninstaller "$INSTDIR\Uninstall.exe"' \
   || fail "the installer script has no WriteUninstaller \"\$INSTDIR\Uninstall.exe\", so Settings > Apps would list nothing to remove"
 say "the script mygo wrote: $script ($(byte_size "$script") bytes), and where the include's macros are inserted"
 grep -n -E '^!include |WriteUninstaller|!insertmacro custom' "$script" | sed 's/^/  /'
@@ -362,7 +387,7 @@ if [ "$installercheck" = 1 ]; then
   say "what the installer carries ($sevenzip l -slt, then $sevenzip x)"
   listing=$("$sevenzip" l -slt "$setup" 2>/dev/null || true)
   [ -n "$listing" ] || fail "$sevenzip could not read $setup"
-  entries=$(echo "$listing" | sed -n 's/^Path = //p')
+  entries=$(echo "$listing" | tr -d '\r' | sed -n 's/^Path = //p' | tr '\\' '/')
 
   for entry in \
     runtime/node/node.exe \

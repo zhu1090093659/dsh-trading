@@ -73,7 +73,11 @@ Status: implemented
 
 ## 当前状态
 
-payload/profile 分发（含暂存阶段按目标平台裁剪与 build 后点文件补拷闸门）、打包与签名、agent 通道接线、`desktop-release.yml` 双轨、Windows 轨道（平台层、WebView2 双层检测与引导窗口、NSIS 安装包、安装时点文件补拷、CI 门禁）均已落地，Windows 侧的真机证据（安装并启动、`proctree` 进程树）待 owner 补；当前仍未落地的部分只剩：Electron 壳退役。
+2026-12-15 已完成全面转向 `mygo` 壳并退役 Electron 壳：
+- 应用身份与命名统一去掉 `Mygo` 后缀：`desktop/mygo/mygo.json` 为 `name: "dsh-trading"`、`slug: "dsh-trading"`、`identifier: "com.dsh-trading.desktop"`；`main.go`、`shell.go`、`pages.go`、`preflight/guide.go`、`installer/windows.nsh` 与 `.github/release-preamble.md` 同步改为 `dsh-trading`（macOS 产 `dsh-trading.app` 与 `dsh-trading-<version>-{arm64,amd64}.dmg`，Windows 产 `dsh-trading.exe` 与 `dsh-trading-setup-<version>-amd64.exe`）。
+- 补齐 Electron 侧后期新增的系统代理 0ms 启动引导（`desktop/mygo/internal/proxy/proxy.go`：读取 `cordis.patch.yml` + macOS `scutil --proxy` / Windows `reg query` / Linux 代理并注入 `DSH_TRADING_INJECTED_SYSTEM_PROXY=1`）与跨宿主运行时覆盖层加载/回滚（`desktop/mygo/internal/overlay/overlay.go`）。
+- `.github/workflows/desktop-release.yml` 切换为纯 `mygo` 发布流（`build-desktop-mac` 构建 `darwin/arm64` + `darwin/amd64` + 插件/运行时更新包，`build-desktop-win` 在 `windows-latest` 构建 `windows/amd64` NSIS 安装器 + `win32-x64` 运行时更新包，`github-release` 合并三平台运行时清单并发布）。
+- 移除 Electron 专属壳与打包文件（`desktop/electron-builder.yml`、`desktop/package-lock.json`、`desktop/src/{main,preload,proxy,runtime-overlay,attach-mode,device-credential}.cjs`、`desktop/src/{splash,error}.{html,js}`、`desktop/scripts/{after-pack,sign-mac,mac-signing-guard}.cjs`、`desktop/scripts/attach-*drill.mjs`、`desktop/resources/{entitlements.mac.plist,installer.nsh}`、`scripts/set-desktop-version.mjs` 及对应 Electron 单测），保留共享的 `desktop/src/runtime.cjs`、`desktop/src/host-*.mjs` 与 `desktop/scripts/*` 载荷工具链。
 
 ## Alternatives considered
 

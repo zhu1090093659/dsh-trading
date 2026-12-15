@@ -179,6 +179,14 @@ jobs:
           GOARCH: arm64
         run: go build ./...
 
+      - name: Cross-build (darwin/amd64)
+        working-directory: desktop/mygo
+        env:
+          CGO_ENABLED: '0'
+          GOOS: darwin
+          GOARCH: amd64
+        run: go build ./...
+
       - name: Cross-build (linux/amd64)
         working-directory: desktop/mygo
         env:

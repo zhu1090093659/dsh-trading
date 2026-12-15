@@ -23,6 +23,7 @@ import (
 	"github.com/dshtrading/desktop-mygo/internal/overlay"
 	"github.com/dshtrading/desktop-mygo/internal/policy"
 	"github.com/dshtrading/desktop-mygo/internal/profile"
+	"github.com/dshtrading/desktop-mygo/internal/proxy"
 	"github.com/dshtrading/desktop-mygo/internal/recovery"
 	"github.com/dshtrading/desktop-mygo/internal/renderer"
 )
@@ -33,7 +34,7 @@ const (
 	stopGrace        = 5 * time.Second
 	killWait         = 4 * time.Second
 	logTailLines     = 200
-	windowTitle      = "DSH Trading"
+	windowTitle      = "dsh-trading"
 	localPageTimeout = 5 * time.Second
 	splashMarker     = "splash"
 	errorMarker      = "error"
@@ -265,9 +266,18 @@ func (s *Shell) runBoot(paths launch.RuntimePaths, home, appVersion string, port
 	if err != nil {
 		return err
 	}
+	proxyPlan := proxy.Bootstrap(launch.ProfileDir(home), os.Environ())
+	proxyLine := fmt.Sprintf("[desktop] proxy bootstrap: mode=%s source=%s", proxyPlan.Mode, proxyPlan.Source)
+	if proxyPlan.HTTPSProxy != "" {
+		proxyLine += " https=" + proxy.RedactURL(proxyPlan.HTTPSProxy)
+	}
+	if proxyPlan.HTTPProxy != "" && proxyPlan.HTTPProxy != proxyPlan.HTTPSProxy {
+		proxyLine += " http=" + proxy.RedactURL(proxyPlan.HTTPProxy)
+	}
+	s.logf("%s", proxyLine)
 	spec := launch.HostSpec{
 		Paths: paths, Hooks: hooks, Port: port, Home: home,
-		ShellPID: os.Getpid(), ParentEnv: os.Environ(), PrimaryRuntime: primary.Path,
+		ShellPID: os.Getpid(), ParentEnv: os.Environ(), ExtraEnv: proxyPlan.EnvOverlay, PrimaryRuntime: primary.Path,
 		RuntimeOverlayDir: overlay.RootDir(home), ShellKind: "mygo", ShellVersion: appVersion,
 	}
 	s.tokens.Reset()

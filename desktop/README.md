@@ -1,244 +1,65 @@
-# desktop — DSH Trading desktop app
+# desktop — dsh-trading desktop app
 
 English | [中文](README.zh.md)
 
-An Electron shell that turns the dsh-trading Web GUI into an installable desktop app for macOS and Windows. The installer bundles a complete toolchain — a standalone Node.js runtime with npm and pnpm (the version pinned by the repository's `packageManager`), the dsh host, and a preinstalled trading-web profile (official web surface plus the base and crypto/us/cn/hk market bundles, packed from this repository's own packages) — so the app runs with zero preinstalled tooling on a machine that has never seen a development environment.
+The native desktop shell for `dsh-trading` (macOS WKWebView and Windows Edge WebView2), built with `mygo` (Go + system WebView). Each installer bundles a standalone Node.js runtime (with npm and pinned pnpm), the `@deepseek-ai/dsh` host closure, and a preinstalled `trading-web` profile — trimmed to the target platform — so `dsh-trading` runs out of the box with zero preinstalled developer tooling.
 
 ## What it does
 
-- Double-click launch: the app seeds `~/.dsh-trading/profiles/trading-web` from the bundled profile when it is missing, starts the dsh host on a free loopback port with the bundled Node runtime (`dsh --profile trading-web --no-open`), waits for the GUI, and loads the tokenized URL the host prints (the auth fence issues a per-process token; the resulting session cookie lives in the app window).
-- Custom installation wizard: Windows NSIS installer provides a multi-step setup wizard with custom destination directory selection (silent one-click mode disabled).
-- Silent VC++ redistributable integration: Bundles Microsoft Visual C++ 2015-2022 Redistributable (x64), automatically checks 64-bit Windows registry during install, and installs silently if missing, preventing host startup crashes (0xC0000135) on clean Windows setups.
-- Uninstallation prompt: Asks the user via interactive dialog whether to clean the `~/.dsh-trading` data directory and local caches upon uninstall (the shared `~/.dsh` home of the dsh web host is never touched).
-- Handoff instead of double hosts: when a dsh web GUI already answers at `http://127.0.0.1:3080`, the app opens that URL in the system browser (whose cookie jar already holds the session) and quits. Two web hosts on one `~/.dsh` are never started.
-- Shares `~/.dsh` with any existing dsh installation: profiles the app seeded itself carry a `.dsh-desktop-seed.json` marker and are re-seeded when the bundled runtime changes; profiles without the marker are user-managed and never touched. The user's `cordis.patch.yml` layer survives re-seeding.
-- Trading safety semantics are unchanged: orders default to dry-run behind the base approval gate exactly as in the CLI (`liveTrading` stays an explicit opt-in).
-- One window per machine: a second launch focuses the existing window. Closing the window quits the app and gracefully stops the host it spawned (process-group SIGTERM, `taskkill /T` on Windows, forced after 5s).
-- Startup failures land on an error page with precise exit diagnostics (including VC++ missing guidance and download button) and the host log tail, a Retry button, and a Reveal-log-file button. The full host log lives at the Electron `logs` directory (`dsh-host.log`).
+- **App identity**: bundle/product name `dsh-trading`, identifier `com.dsh-trading.desktop`, artifacts `dsh-trading-<version>-{arm64,amd64}.dmg` (macOS) and `dsh-trading-setup-<version>-amd64.exe` (Windows).
+- **Double-click launch**: seeds `~/.dsh-trading/profiles/trading-web` when missing, reseeds managed profiles (`.dsh-desktop-seed.json`) when the bundled or overlaid runtime stamp changes while preserving `cordis.patch.yml`, normalizes `@deepseek-ai/*` links onto the active runtime, bootstraps OS system proxy settings into the host environment, spawns the host on a free loopback port, and loads its tokenized URL.
+- **Cross-host in-app updates**: reads `~/.dsh-trading/runtime/active.json` for user-writable runtime overlays (`host/` + `profile-trading/`), runs trial-boot health guards with automatic rollback on startup failure, and lets a newer full installer automatically supersede older overlays.
+- **Windows installer**: NSIS per-user installer under `%LOCALAPPDATA%\Programs\dsh-trading` bundling VC++ 2015-2022 Redistributable (x64) and WebView2 Evergreen Bootstrapper, with an interactive uninstall prompt (default NO, `/SD IDNO` on silent uninstall) that never touches `%USERPROFILE%\.dsh`.
+- **Single instance & lifecycle**: second launch focuses the existing window; closing the window gracefully stops the host process tree (POSIX process group / Windows Job Object + `taskkill /T`, 5s grace); unexpected host exits auto-recover up to 3 times per 10 minutes before showing the diagnostic error page.
 
 ## Repository layout
 
 | Path | Content |
 | --- | --- |
-| `src/` | Electron main process (`main.cjs`), testable pure helpers (`runtime.cjs`), preload, splash and error pages |
-| `runtime/host/` | Pinned `@deepseek-ai/dsh` manifest + pnpm layout (hoisted, multi-platform, peers installed) |
-| `runtime/profile-trading/` | Profile seed: the manifests are generated by the build script from the workspace packages |
-| `scripts/fetch-node.mjs` | Downloads + sha256-verifies the bundled Node distributions (`resources/runtime/node-<os>-<cpu>/`) |
-| `scripts/stage-pnpm.mjs` | Installs the pinned pnpm into each staged Node distribution (per-platform bin shims), so the packaged app ships node + npm + pnpm |
-| `scripts/verify-runtime-toolchain.mjs` | Release gate: node/npm/npx/pnpm must exist and run in every staged distribution for the current platform |
-| `scripts/build-runtime.mjs` | Builds the workspace, packs every package, installs and stages the payload |
-| `resources/` | App icons + generated runtime payload (git-ignored) |
-| `mygo/` | mygo shell (migration target): Go module of the window, launcher, lifecycle, cookies, policy, recovery, profile seeding, cohort normalization and the agent channel |
-| `mygo/installer/windows.nsh` | The NSIS include `mygo build` inserts: the dotfile macro, the WebView2 and Visual C++ steps, and the uninstall question |
-| `scripts/stage-mygo-payload.mjs` | Stages the payload into `mygo/resources/runtime` with the per-platform node directory mapped to `runtime/node`, then trims the copy to the target platform |
-| `scripts/prune-mygo-payload.mjs` | The trim itself: a table of exact package names and the one platform each serves, checked against every package's `os`/`cpu`, removes the other targets' packages and `*.map` from a staged payload |
-| `scripts/verify-prune-mygo-payload.mjs` | Checks that trim on a fixture payload: the table, the refusals, idempotency and the command line |
-| `scripts/restore-mygo-dotfiles.mjs` | Restores what `mygo build` leaves out of the bundle's resources — every name starting with a dot — from the staged payload, before the app is signed again |
-| `scripts/verify-restore-mygo-dotfiles.mjs` | Checks that restore on a fixture bundle: what it copies, what it refuses, and its report |
-| `scripts/stage-mygo-dotfiles.mjs` | Turns the entries mygo leaves out of an app's resources into the installer's `RestoreDotfiles` macro and copies them into `build/windows-amd64`, so the installed app and the unpacked build are both whole |
-| `scripts/verify-windows-payload.mjs` | The Windows staging and installer checked on fixtures: the node mapping with its `.cmd` wrappers, the trim, the dotfile macro, and a build that stops without it |
-| `scripts/fetch-webview2.mjs` | Downloads the WebView2 Evergreen Bootstrapper the installer embeds, pinned by SHA-256 |
-| `scripts/fetch-redist.mjs` | Downloads the Visual C++ 2015-2022 redistributable (x64) the installer can embed |
-| `scripts/build-mygo-mac.sh` | Packages the mygo shell for macOS: payload, `.app` + `.dmg`, signature check, notarization entry |
-| `scripts/build-mygo-win.sh` | Packages the mygo shell for Windows: payload, `.exe` + NSIS installer, the two Microsoft payloads, then reads the installer back |
-| `scripts/set-mygo-version.mjs` | Rewrites the mygo manifest's version from the release tag in the runner, so the mygo disk image and bundle version follow the tag as the Electron shell's do (`scripts/set-desktop-version.mjs`) |
-
-The trading plugins are not published to npm, so `build-runtime.mjs` packs every workspace package into `runtime/profile-trading/vendor/` and wires the profile's direct dependencies and overrides to those tarballs. The generated profile manifest and lockfile are not committed; reproducibility comes from this repository's own versions.
+| `mygo/` | Go desktop shell (`main.go`, `mygo.json`, `cmd/{agentctl,drill}`, `internal/{attach,automation,cohort,cookies,hostwait,instance,launch,overlay,policy,preflight,profile,proxy,recovery,renderer,shell}`, `installer/windows.nsh`) |
+| `runtime/host/` | Pinned `@deepseek-ai/dsh` manifest + hoisted multi-platform pnpm layout |
+| `runtime/profile-trading/` | Profile seed patch layer (`cordis.patch.yml`); package manifest and vendored tarballs are generated by `build-runtime.mjs` |
+| `src/` | Shared runtime payload helpers (`runtime.cjs`) and canonical host hooks (`host-*.mjs`, kept byte-identical to `mygo/internal/shell/hooks/`) |
+| `scripts/fetch-node.mjs` | Downloads and SHA-256-verifies official Node.js distributions |
+| `scripts/stage-pnpm.mjs` | Stages pinned pnpm into each bundled Node distribution |
+| `scripts/build-runtime.mjs` | Packs workspace packages and stages `resources/runtime/{host,profile-trading,VERSION.json}` |
+| `scripts/verify-runtime-toolchain.mjs` | Verifies node/npm/npx/pnpm in staged Node distributions |
+| `scripts/stage-mygo-payload.mjs` | Maps target Node distribution to `mygo/resources/runtime/node` and prunes non-target platform packages |
+| `scripts/prune-mygo-payload.mjs` | Single-platform package & source-map pruner checked against `os`/`cpu` manifests |
+| `scripts/restore-mygo-dotfiles.mjs` | Restores dotfiles dropped by `mygo build` into macOS `.app` before re-signing |
+| `scripts/stage-mygo-dotfiles.mjs` | Generates NSIS `RestoreDotfiles` macro and restores dotfiles in unpacked Windows builds |
+| `scripts/fetch-webview2.mjs` / `fetch-redist.mjs` | Pins and fetches Windows WebView2 bootstrapper and VC++ x64 redistributable |
+| `scripts/set-mygo-version.mjs` | Rewrites `mygo/mygo.json` version from the release tag in CI |
+| `scripts/build-mygo-mac.sh` | Builds and verifies macOS `.app` and `.dmg` (`darwin/arm64`, `darwin/amd64`) |
+| `scripts/build-mygo-win.sh` | Builds and verifies Windows `.exe` and NSIS installer (`windows/amd64`) |
 
 ## Build
 
-### Prerequisites
-
-The build machine needs Node ^24.22.3 || >=26.13.1 and pnpm 11 (the repository toolchain). The packaged app itself needs nothing.
-
-### Steps
+Prerequisites: Node `^24.22.3 || >=26.13.1`, pnpm 11, Go matching `desktop/mygo/go.mod`, and NSIS (`makensis`) + `7z` for Windows installer builds.
 
 ```sh
 cd desktop
-npm install            # electron + electron-builder
-npm run prepare-runtime  # fetch node dists + stage pnpm + build/pack/install/stage the payload
-npm run dist:mac       # dist/*.dmg + *.zip (arm64 + x64)
-npm run dist:win       # dist/*.exe (nsis) + *.zip (cross-build from macOS)
+npm run prepare-runtime
+node scripts/stage-mygo-payload.mjs --platform darwin-arm64
+./scripts/build-mygo-mac.sh --platform darwin/arm64 --no-payload
 ```
 
-`npm start` runs the app unpackaged against the staged `resources/runtime/`, for development.
+For Windows (`windows/amd64`):
+
+```sh
+desktop/scripts/build-mygo-win.sh --platform windows/amd64
+```
 
 ## Config
 
 | Environment variable | Default | Meaning |
 | --- | --- | --- |
-| `DSH_HOME` | `~/.dsh-trading` | Isolated trading data home shared with the `dsh-trading` CLI (config, sessions, keys). Set only for isolated testing. |
-| `DSH_DESKTOP_NO_ATTACH` | unset | When set, skip the default-URL handoff check and always spawn a bundled host. |
-
-The host version is pinned in `runtime/host/package.json`; the trading payload versions come from the workspace packages at build time. Both are recorded into `resources/runtime/VERSION.json`.
-
-## Security model
-
-- The dsh host binds loopback only (`127.0.0.1`); `--host 0.0.0.0` is rejected by the host itself.
-- The window has no Node integration and a sandboxed preload; navigation is restricted to loopback (and the local splash/error pages), external links open in the system browser.
-- The bundled Node distributions are verified against the release SHASUMS256.txt at build time.
-- Trading safety semantics ship unchanged: dry-run default, explicit `liveTrading` switch, and the base approval gate stay in control of every order path.
-- The app only ever writes under `$DSH_HOME` it resolved at startup, the Electron `logs` directory, and its own install location.
-
-## Known limitations
-
-- **Signing**: local macOS builds sign with the Apple Development identity auto-discovered in the keychain (`Identifier=com.dsh-trading.desktop`, team `3H4FK5CBYJ`) plus hardened runtime, so macOS privacy grants survive rebuilds. The grant itself is a manual step — add `/Applications/DSH Trading.app` under **System Settings → Privacy & Security → Accessibility / Screen Recording**; in embedded mode the driver never prompts. Development-signed builds are still rejected by Gatekeeper, so **release artifacts stay unsigned** until a Developer ID certificate plus notarization land. Downloading a release therefore still needs **System Settings → Privacy & Security → "Open Anyway"** (appears after the first blocked attempt) or `xattr -cr "/Applications/DSH Trading.app"`; Windows shows SmartScreen (More info → Run anyway). Pin a specific identity with `CSC_NAME=<cert SHA-1>`; a machine without any usable identity keeps producing the previous unsigned bundle and says so in a banner.
-- **Windows arm64 and Linux** are not built; the runtime layout already covers adding them.
-- First launch on a fresh machine spends a few seconds copying the preinstalled profile into `~/.dsh-trading` (one-time).
-- **Office skills and `load_workspace_dependencies` ship disabled.** The app never downloads or copies the primary-runtime payload (about 359MB). Before spawning the host it looks for `resources/runtime/primary-runtime`, then `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`, and sets `DSH_PRIMARY_RUNTIME` only when the directory holds `runtime.json`; otherwise the two official rows stay explicitly disabled rather than falling back to a system Python. Place a compatible payload in either location (or export `DSH_PRIMARY_RUNTIME` yourself) to enable them. The host `~/.dsh` instance is deliberately never used.
-- The bundled payload is built from the workspace checkout state; rebuild after pulling to carry connector or strategy updates into the installer.
-
-## mygo shell (migration target)
-
-`mygo/` is the mygo rewrite of this Electron shell: the window and its launcher, the single-instance lock, the attach handoff, the cookie prune, the page policy, the restart budget and the `window.desktop` bridge live in `mygo/internal/shell`, and the payload, packaging and agent-channel cards add profile seeding, cohort normalization, the primary-runtime gate, the macOS bundle and the automation client. Both shells ship side by side; the mygo shell keeps its own app name (`DSH Trading Mygo`), user data directory and bundle identifier, so the two never share a cookie jar or an instance lock.
-
-### Payload
-
-The payload is the one `prepare-runtime` stages for Electron, copied into the mygo project with the per-platform node directory mapped to `runtime/node`:
-
-```sh
-node scripts/stage-mygo-payload.mjs --platform darwin-arm64
-# -> mygo/resources/runtime/{node,host,profile-trading,VERSION.json}
-```
-
-`mygo/resources/runtime/` is git-ignored (`mygo/.gitignore`): the node distribution, the host closure and the profile seed are build outputs, and the repository does not carry them. The script refuses an incomplete payload before a build starts (node/npm/npx, the host entry point, the seed's manifest and patch layer), and `--from` also accepts the runtime directory of an installed app (`/Applications/DSH Trading.app/Contents/Resources/runtime`), which is already in the mapped layout: that is how a Mac without the workspace stages the same payload.
-
-At runtime the shell reads the payload in place (`mygo/internal/launch/runtime.go`): `runtime/node/bin/node`, `runtime/host/node_modules/@deepseek-ai/dsh/lib/bin.js`, `runtime/profile-trading` and `runtime/VERSION.json`.
-
-The payload paths are the platform's. `--platform windows/amd64` stages `node-win32-x64` as `runtime/node` with `node.exe` and the `npm.cmd`/`npx.cmd` wrappers at its root (`windows/amd64` and `windows-amd64` name the same tree), the trim tags the packages it keeps `win32-x64`, and the shell then runs `runtime/node/node.exe` with `runtime/node` — not `runtime/node/bin` — first on the host's `PATH`, where the separator is `;`. A staging that finds no `npm.cmd` or `npx.cmd`, or a payload holding only another platform's node, stops before the build.
-
-### One platform per build
-
-The payload is installed for every target the desktop release covers — `runtime/host/pnpm-workspace.yaml` pins `supportedArchitectures` darwin + win32 on x64 + arm64, because the Electron payload serves a mac arm64, a mac x64 and a win32 app — while a mygo build ships one. Both staging entries (`stage-mygo-payload.mjs`, `build-mygo-mac.sh`) therefore trim the copy they stage, never the source, with `scripts/prune-mygo-payload.mjs`. On the 2026-10-21 payload a mac arm64 build drops 823MB of the 1824MB payload: the darwin-x64, win32-x64 and win32-arm64 packages of the LibreOffice kits, sharp and libvips, sherpa-onnx, koffi, ripgrep, the QQ mail CLI, the computer-use driver, the ubjs and N-API bindings, plus 54MB of `*.map`.
-
-The trim matches no wildcard: `PLATFORM_PACKAGES` names every package and the one platform it serves, and every package under `host/` and `profile-trading/` is read so the payload's own `os`/`cpu` declarations can contradict the table. A per-platform package the table does not name, a table row whose `package.json` pins another platform, and a symlinked package (a pnpm store layout rather than the hoisted one) each fail the build before anything is removed. `@deepseek-ai/dsh-win32-process` is deliberately absent: `dsh-subprocess-local/lib/index.js` imports it statically on every platform, so it stays in a darwin build too. The source payload and `node/` stay whole — a win32 build stages the same tree and trims the other way, and the shipped node distribution carries pnpm's own per-platform bindings.
-
-`*.d.ts`, package `test/` and `docs/` directories are measured and left alone: 48MB of declarations and 9MB of fixtures, small next to the per-platform packages, and both are things a package can read at runtime or a plugin author expects to find in the profile.
-
-`--keep-all-platforms` stages every platform instead, which is how the trimmed `.app` and `.dmg` are measured against an untrimmed one.
-
-### The dotfiles mygo build leaves out
-
-`mygo build` assembles the bundle's resources from the staged payload but skips every name that starts with a dot (`cmd/mygo/resources.go:551 hiddenName`, used at `:380` while collecting and `:643` while copying). The payload needs one of them: `@earendil-works/pi-ai/dist/providers/data/.manifest.json`, which `@deepseek-ai/dsh-llm-pi-ai` imports, and without it every launch logs `dsh: warning: 1 entry did not activate` and a `Cannot find module` for that path. On the real payload the gap is 184 files and 44 directories (2.07 MiB); the stand-in payload on this machine has 3 files and 2 directories. Each track puts it back at the moment it can:
-
-- **macOS, after the build**: `build-mygo-mac.sh` restores the difference between the staged payload and the bundle's `Contents/Resources/runtime` with `scripts/restore-mygo-dotfiles.mjs` — the list is never written by hand, and the step refuses a gap that holds anything but dotfiles — then signs the app again with the same identity (`codesign --force --deep`, plus `--options runtime --timestamp` for a real identity, as `mygo build` does) and rebuilds the disk image from the re-signed app, keeping the image's Finder layout and volume icon. The restore breaks the seal, so the order is fixed: restore, sign, image. The script then verifies that the bundle holds every entry of the payload and that the image mounts with an app that verifies.
-- **Windows, during the install**: the installer is written inside that same `mygo build`, so the files travel in it instead. `scripts/stage-mygo-dotfiles.mjs` turns the staged payload's dotted entries into the NSIS macro `build/installer-dotfiles.nsh` — `RestoreDotfiles`: a `CreateDirectory` per dotted directory and a `SetOutPath` + `File` pair per dotted file, at the path the app installs the payload — and `mygo/installer/windows.nsh` inserts it at the top of `customInstall`, once the app's own files are in `$INSTDIR`. The same script copies the entries into `build/windows-amd64`, so the app run straight out of the build directory is whole too, and `--check` reads them back against the payload the installer carries. A build whose macro is missing stops at the include's `!error` instead of shipping an app that cannot start.
-
-### Profile, cohort and the primary runtime
-
-- **Seeding** (`mygo/internal/profile`): a home without a profile gets the payload's seed; a profile this app seeded before is reseeded when the payload's identity (`VERSION.json`: node, host, profile hash) moved; a profile without the `.dsh-desktop-seed.json` marker is user-managed and never touched. On reseed the manifests and `node_modules` are replaced while the user's own `cordis.patch.yml` — and its backups — stay as they are.
-- **Cohort** (`mygo/internal/cohort`): every `@deepseek-ai/*` copy the profile resolves is relinked onto the bundled host's copy, because two copies split module-level state and a preset then keeps its tools while losing its persona, its workspace `AGENTS.md` and its skill catalog. Packages the runtime does not ship, and package trees that belong to another install (a repo checkout, a pnpm store), are left alone.
-- **Primary runtime** (`mygo/internal/launch/primary.go`): `DSH_PRIMARY_RUNTIME` is set only when a payload holding `runtime.json` exists at `resources/runtime/primary-runtime` or `$DSH_HOME/dsh-runtimes/dsh-primary-runtime`. Without one the shell logs `primary runtime: absent (Office skills and load_workspace_dependencies stay disabled)` and the host's two official rows stay disabled rather than falling back to a system Python. A `DSH_PRIMARY_RUNTIME` exported by the user passes through unchanged, and the host `~/.dsh` instance is deliberately never reached across.
-
-### Build and sign
-
-```sh
-PATH=/path/to/go/bin:$PATH desktop/scripts/build-mygo-mac.sh        # ad-hoc signed .app + .dmg
-PATH=/path/to/go/bin:$PATH desktop/scripts/build-mygo-mac.sh \
-  --sign "Developer ID Application: Name (TEAM)" --notarize         # distribution
-```
-
-The script stages the payload (default source: the installed `/Applications/DSH Trading.app` runtime when it exists, else `desktop/resources/runtime`), trims it to the target platform unless `--keep-all-platforms` is passed, builds the mygo CLI with Go when none is on `PATH`, runs `mygo build -platform darwin/arm64 -sign …`, then prints the bundle's `Info.plist`, the signature, the payload sizes inside the bundle and the artifact list. It needs macOS (`codesign`, `hdiutil`) and a Go toolchain: `mygo/go.mod` pins go 1.27.3 and `mygo build` compiles the app with it, so the packaging machine needs that version (`GOTOOLCHAIN=auto` fetches it).
-
-Artifacts land in `mygo/build/darwin-arm64/`:
-
-- `DSH Trading Mygo.app`: `CFBundleName` and `CFBundleDisplayName` are `DSH Trading Mygo`, `CFBundleIdentifier` is `com.dsh-trading.desktop.mygo` (a distinct bundle from the Electron app's `com.dsh-trading.desktop`, so both shells install and launch as themselves), `CFBundleShortVersionString` is the same `0.2.1` as `desktop/package.json`, and the icon is `desktop/resources/icon.png` (1024×1024, rendered into `AppIcon.icns`).
-- `dsh-trading-desktop-0.2.1-arm64.dmg`: electron-builder's `dsh-trading-desktop-<version>-mac-<arch>.dmg` without the `-mac-` segment. `mygo build` names a disk image `<slug>-<version>-<arch>.dmg` with no platform word in it, so the slug carries the electron-builder prefix (`dsh-trading-desktop`) and the architecture stays; release tooling can glob `dsh-trading-desktop-*` and tell the shells apart by the `.app` and its `CFBundleIdentifier`.
-
-Signing: the default is ad-hoc (`-sign -`), which `codesign --verify --deep --strict` accepts and Gatekeeper does not. Real distribution signing is the owner's step in a GUI login session: an ssh session's keychain is locked and `codesign` fails with `errSecInternalComponent`. `--sign "Developer ID Application: …"` signs with the identity mygo then also hardens and timestamps, and `--notarize` submits the `.dmg` with `notarytool --wait` and staples the app and the image (credentials from `APPLE_ID` + `APPLE_TEAM_ID` + `APPLE_APP_SPECIFIC_PASSWORD`, or `APPLE_API_KEY` + `APPLE_API_KEY_ID` + `APPLE_API_ISSUER`). mygo's own route (`macos.signingIdentity` + `macos.notarize` in `mygo/mygo.json`) stays available; the committed configuration keeps the ad-hoc default so a machine without an identity still produces a runnable app.
-
-Both forms are mygo's release build: `mygo build` sets `-X github.com/egoist/mygo.production=1`, so the window keeps developer tools off and the app is not a development bundle. The one switch for the inspector of native UI — and with it the automation plugin the agent channel drives — is the environment: `MYGO_INSPECTOR=1` keeps them (`github.com/egoist/mygo/cmd/mygo/build.go:448`, `:453`), anything else adds `-tags mygo_noinspector`. `-debug` keeps them too but drops the production flag, so a released app is never built with it. `--no-agent-channel` builds without them (see below); `--no-payload` builds with the payload already staged; `--skip-run-check` skips the launch that proves the channel is in — or out of — the artifact.
-
-The script ends by proving what the build asked for. It reads the executable's own markers (the plugin's protocol code, or the stand-in's "this build leaves automation out"), then opens the built app once with `MYGO_AUTOMATION` set and a throwaway `DSH_HOME` under the temp directory and asks `agentctl windows` for the window list, retrying briefly because the window opens a moment after the app is ready — a build without the channel is proved by the app's own line on stderr. Where the app cannot be launched here — no GUI session, or no Go to build `agentctl` — the script falls back to the markers alone and says which check it could not run.
-
-### Windows: the platform layer and the installer
-
-`desktop/scripts/build-mygo-win.sh` builds the Windows app and its installer, and the build host need not be Windows: Go cross-compiles to `GOOS=windows` and `makensis` writes the installer on the build host (mygo downloads NSIS on Windows alone). The script runs `desktop/scripts/verify-windows-payload.mjs` first — 54 checks over the staging and the installer, the negative ones included (a payload without `npm.cmd`, a payload whose node belongs to another platform, a deleted dotfile macro) — then stages the payload, writes the dotfile macro, checks the WebView2 bootstrapper against its pin, runs `mygo build -platform windows/amd64` and reads the result back: the app's payload beside the executable, the files the installer carries, and the `WriteUninstaller` line of the script mygo wrote.
-
-```sh
-desktop/scripts/build-mygo-win.sh
-# -> mygo/build/windows-amd64/{DSH Trading Mygo.exe, dsh-trading-desktop-setup-<version>-amd64.exe, runtime/, MicrosoftEdgeWebview2Setup.exe}
-```
-
-The payload comes from `DSH_MYGO_PAYLOAD_SRC`; without it the script takes the installed `/Applications/DSH Trading.app` runtime when that holds `node-win32-x64`, and otherwise the checkout's `desktop/resources/runtime` — the directory that carries every target, because `fetch-node.mjs` downloads the macOS and the Windows node side by side. An installed Electron app carries only the node of the machine it runs on, so filling the checkout's default is `fetch-node.mjs` → `stage-pnpm.mjs` → `build-runtime.mjs` (macOS works, Linux does not).
-
-**The installer.** Per user and without elevation, into `%LOCALAPPDATA%\Programs\DSH Trading Mygo`, with a Start-menu shortcut, a desktop shortcut the finish page offers, and an entry under `HKCU\Software\Microsoft\Windows\CurrentVersion\Uninstall\com.dsh-trading.desktop.mygo` that Settings > Apps lists. Its interface is English only — `mygo.json` names no language catalogs and the shell ships no language pack, where the Electron installer defaults to `zh_CN` — and the artifacts are unsigned until `windows.certificate` in `mygo.json` names a signing identity, so SmartScreen asks first.
-
-Measured against the stand-in payload on this machine: `DSH Trading Mygo.exe` 12,270,080 bytes and `dsh-trading-desktop-setup-0.2.1-amd64.exe` 56,549,995 bytes (about 56.5 MB). What the installer holds beyond the app is two Microsoft payloads: the Visual C++ redistributable (25,635,768 bytes, downloaded by `fetch-redist.mjs` and git-ignored; kept from the Electron installer for the payload's MSVC-built native addons — sharp, koffi, sherpa-onnx, node-addon-require-builtin — whose `vcruntime140` a clean Windows does not have; a build without it still makes an installer, whose install step then says the runtime was not bundled) and the WebView2 bootstrapper (1,897,688 bytes) — the bootstrapper twice, the copy in `$PLUGINSDIR` that runs and one at the app's root, because mygo packs `resources/windows-amd64` as the platform's own resources. `Uninstall.exe` is not a file the archive holds: `WriteUninstaller` makes it at install time, and 7z lists no entry for it because its NSIS parser stops at one of the script's own commands — the `WriteUninstaller` line is the evidence, not a missing file.
-
-**WebView2, asked twice.** The installer embeds Microsoft's Evergreen Bootstrapper (`fetch-webview2.mjs` pins it by SHA-256, `cf2f2445…`) and runs it `/silent /install` when the runtime is missing, reading the `pv` value under the EdgeUpdate client id in the 64-bit HKLM view, the 32-bit view and `HKCU`. The app asks again by itself, on the file system rather than in the registry (`internal/preflight`): `WEBVIEW2_BROWSER_EXECUTABLE_FOLDER`, then `%ProgramFiles(x86)%\Microsoft\EdgeWebView\Application`, then `%LOCALAPPDATA%\Microsoft\EdgeWebView\Application`, each of which has to hold both `msedgewebview2.exe` and `EBWebView/<arch>/EmbeddedBrowserWebView.dll`. With none of them, the app opens a window the runtime is no part of — a Win32 task dialog mygo draws (open the download page, copy the address, quit; closing it quits) — writes one English line and exits with code 1. A page of its own would mean importing `mygo/ui` and two more dependencies in `go.mod`; the task dialog needs neither. The registry test serves the installer and the file-system test the app: a runtime whose files are gone but whose entry stays passes the installer and is caught at launch. Away from Windows `preflight.Missing()` is false and the launch path is unchanged.
-
-**Two platform behaviours**, both under build tags:
-
-- **One instance**: `flock` on the unices, `LockFileEx` on Windows (`golang.org/x/sys` v0.48.0), and the lock belongs to the handle, so the kernel drops it when the process dies. The focus handoff between two instances is an AF_UNIX socket on both, which Go supports on Windows within the `sun_path` budget of 107 bytes.
-- **The host's process tree**: the unices get a process group, `SIGTERM` and then `SIGKILL`; Windows gets a job object armed with `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE` and assigned right after the host starts (an assignment that fails kills the host instead of leaving it untracked), `taskkill /T` as a best effort, and at the end of the grace `/F /T` and `TerminateJobObject`, the whole tree judged by the job's live process count. Windows has no signals, so the host's end is read from its exit code alone, and a quit spends the full 5-second grace before the force — the shape of the Electron shell's `stopHost` (`desktop/src/main.cjs:191-214`), not a regression.
-
-**The uninstall question.** The uninstaller asks once, a YES/NO box whose default button is NO, whether to remove `$PROFILE\.dsh-trading` and `%APPDATA%\DSH Trading Mygo` / `%LOCALAPPDATA%\DSH Trading Mygo` (the LOCALAPPDATA one holds the WebView2 profile); NO keeps them for a reinstall. A silent uninstall (`/S`, what Settings > Apps and an update run) is answered NO by `/SD IDNO` and removes none of it. `$PROFILE\.dsh` is never touched: it is the shared home of the dsh host and the CLI. The Electron installer asks the same question with no `/SD`, so a silent uninstall there still waits on a box nobody answers.
-
-**What no machine here can prove.** No Windows machine was available here: the job object, `LockFileEx`, the drill's Toolhelp32/PEB reads, `WM_CLOSE`, the task dialog and the installer's own flow are cross-compiled and argued, never run. Two things are the owner's on a real Windows box: install this installer and launch it, and take the process-tree evidence with the drill's `proctree` — it starts the shell, snapshots the tree the shell spawned, asks it to quit the way the window's close button does, snapshots again, and writes one JSON report of the processes that outlived it (pid, ppid, executable name, command line, and whether each belongs to this shell's tree):
-
-```sh
-cd desktop/mygo
-go build -o mygo-drill.exe ./cmd/drill
-mygo-drill.exe proctree -shell "%LOCALAPPDATA%\Programs\DSH Trading Mygo\DSH Trading Mygo.exe" -out .\drill
-# the report: .\drill\proctree-<pid>.json; exit code 0 means the shell exited when
-# asked and no process of its tree survived it
-```
-
-**CI.** `mygo-shell` in `ci.yml` compiles the module for `windows/amd64` beside darwin/arm64 and linux/amd64, and `mygo-windows` runs `go vet ./...` and `go test ./...` on `windows-latest` with the runner's own GOOS: compiling proves the Windows files build, not that the Windows implementation runs. Neither job has a `needs`, so a red Go gate never hides the node matrix.
-
-The installer is not a release artifact: `build-desktop-mygo` in `desktop-release.yml` runs on `macos-latest` and produces the macOS `.app` and `.dmg` only, so a Windows installer comes from `build-mygo-win.sh` on a build machine.
-
-### Release pipeline: telling the two shells' artifacts apart
-
-`.github/workflows/desktop-release.yml` packs both shells from one tag. `build-desktop` (matrix `macos-latest` / `windows-latest`) keeps producing the Electron installers, and `build-desktop-mygo` (`macos-latest`, arm64 only) produces the mygo `.app` and `.dmg`. The mygo job generates the payload in the job — CI has no `/Applications/DSH Trading.app` to copy it from — with `fetch-node.mjs` → `stage-pnpm.mjs` → `build-runtime.mjs`, maps it with `stage-mygo-payload.mjs --platform darwin-arm64`, and packages it with `build-mygo-mac.sh --no-payload`. It repeats install and build, but not the tests the release already runs on the same commit — `pnpm test:desktop` and the whole `pnpm -r test` are the gate of `npm-publish` and `build-desktop`, and no Release is created unless all three jobs pass.
-
-The file names do not separate the shells: the mygo disk image is `dsh-trading-desktop-<version>-arm64.dmg` and the Electron one `dsh-trading-desktop-<version>-mac-<arch>.dmg`, so `-mac-` is the only difference and nothing may key off the name. What separates them:
-
-| | Electron | mygo |
-| --- | --- | --- |
-| workflow job | `build-desktop` (macOS + Windows matrix) | `build-desktop-mygo` (macOS) |
-| Actions artifact | `desktop-mac` / `desktop-win` | `desktop-mac-mygo` (`.dmg`) and `mygo-app-bundle` (`.app`) |
-| `CFBundleIdentifier` | `com.dsh-trading.desktop` | `com.dsh-trading.desktop.mygo` |
-| Release assets | dmg + zip per arch, Windows NSIS exe + zip | the arm64 `.dmg` |
-
-`github-release` downloads only artifacts matching `desktop-*` into `dist/`, hashes that directory and uploads it, so the mygo `.dmg` travels with the Electron files through the same `SHA256SUMS.txt`. The mygo `.app` is deliberately named without that prefix: a bundle is a directory, `sha256sum ./*` and `gh release create dist/*` take files, and a directory in `dist/` would break both.
-
-The mygo artifact is ad-hoc signed unless the repository holds the optional secrets: `--sign` is passed only when `MYGO_SIGN_IDENTITY` exists, and `--notarize` only when `APPLE_ID`, `APPLE_TEAM_ID` and `APPLE_APP_SPECIFIC_PASSWORD` are all set; the packaging step prints which mode it used. No secret is required, and a Developer ID build additionally needs the certificate in the runner's keychain, which this workflow does not import. The mygo version follows the tag like the Electron one: `mygo.json` carries the committed version and the job rewrites it in the runner with `set-mygo-version.mjs` (the counterpart of `scripts/set-desktop-version.mjs`), so `CFBundleShortVersionString` and the disk image name match the Release.
-
-The only trigger is a `v*` tag push: a PR or a push to main does not run this workflow, so the mygo job cannot be proven locally and its first real execution is a tag push. What a local machine can check is the workflow (YAML parse, `actionlint`, `pnpm ci-wiring:check`) and the command sequence up to the macOS-only steps; the run's log then carries the payload sizes, the signature, the artifact names and the agent-channel verdict `build-mygo-mac.sh` prints.
-
-### Agent channel
-
-The released app carries the automation plugin the shell imports (`mygo/automation.go`), because the agent channel is how a build is accepted and driven: `build-mygo-mac.sh` exports `MYGO_INSPECTOR=1` unless `--no-agent-channel` is given, mygo then leaves out `-tags mygo_noinspector`, and the plugin's `init` listens on the Unix socket `MYGO_AUTOMATION` names. Without that variable the plugin does nothing at all. A build that passes the tag instead compiles the plugin's `off.go` stand-in: nothing listens, and an app started with `MYGO_AUTOMATION` says on stderr that the channel is not in this build.
-
-`mygo/cmd/agentctl` is the local client (build it for the Mac with `CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -o agentctl ./cmd/agentctl`):
-
-```sh
-MYGO_AUTOMATION=/tmp/dsh-mygo.sock \
-  "mygo/build/darwin-arm64/DSH Trading Mygo.app/Contents/MacOS/DSH Trading Mygo" &
-
-agentctl windows                      # the app's windows, as JSON
-agentctl eval 'document.title'        # a script in the page, its JSON value back
-agentctl capture /tmp/window.png      # the window as a PNG
-agentctl idle 5s                      # wait until the window settles
-```
-
-- `windows` lists id, title, kind, url, bounds, focus and visibility. This shell's window is `kind: "page"`.
-- `eval <script>` evaluates the script in the page and prints the JSON value; `-window <id>` addresses a window other than the focused one.
-- `capture <file>` writes the window as a PNG without Screen Recording permission (the app renders its own window) and prints the byte and pixel size.
-- `idle [timeout]` waits until the window settles.
-
-**A page window has no accessibility tree.** The shell's window shows the GUI's web page, so `tree` answers `unsupported` ("window 7 shows a web page: use eval") and `act`/`input` only apply to windows of native UI. Everything the page shows is reachable through `eval` — `document.querySelector`, `getComputedStyle`, any `window.__x` the page set — and that is what the acceptance runs assert against. Use `capture` when the question is what the window looks like, and `eval` when it is what the page says.
-
-#### What shipping the channel costs
-
-The tag that keeps the inspector also compiles in the automation plugin, so both travel to the user:
-
-- The socket exists only when the app is started with `MYGO_AUTOMATION` naming a path, and the plugin creates it mode `0600` after tightening the umask (`github.com/egoist/mygo/plugins/automation/listen_unix.go`): only the user who launched the app can open it. Nothing listens in an ordinary double-click launch.
-- Whoever can open it sees what the window shows and acts on it: window geometry, a PNG capture, and `eval` in the GUI page, which reaches everything the page can — including the `window.desktop` bridge the page already calls. There is no elevation and no path into `$DSH_HOME` beyond what the page has.
-- The inspector of native UI adds about 250 KB to the binary. This shell's window keeps web developer tools off in a production build (`PageOptions.DevTools` stays `DevToolsAuto`, which is off once `production=1`), so the panel is not a way in here; the plugin is the part that answers.
-
-That is accepted because the acceptance runs drive the installed app: `windows`/`eval`/`capture`/`idle` against the artifact under test is the only end-to-end check that the shipped build works, and a separate debug-flavoured build would verify a binary nobody runs. It is a local surface on the user's own machine, gated by the user's own environment.
-
-`--no-agent-channel` builds the release without either: mygo then passes `-tags mygo_noinspector`, the stand-in stands in, and the artifact answers nothing on the socket. Use it for an artifact that must carry no local driver at all — a copy handed to someone who is not the operator, or a distribution where the extra surface is not wanted — at the price of losing the run-based acceptance (the script still proves the absence by launching the app and reading the stand-in's line, or, without a GUI session, by the binary's markers).
+| `DSH_HOME` | `~/.dsh-trading` | Isolated trading data home shared with the `dsh-trading` CLI. Non-`-trading` paths inherited from the environment are ignored. |
+| `DSH_DESKTOP_NO_ATTACH` | unset | Skip handoff to an existing loopback `dsh` GUI and always launch the bundled host. |
+| `MYGO_AUTOMATION` | unset | Unix socket path enabling the local automation channel (`cmd/agentctl`, mode `0600`). |
+
+## Signing & release notes
+
+- CI release artifacts default to ad-hoc signing on macOS (unless `MYGO_SIGN_IDENTITY` + `APPLE_*` secrets are provided) and unsigned NSIS on Windows.
+- On macOS first launch of an ad-hoc release: `xattr -cr "/Applications/dsh-trading.app" && open "/Applications/dsh-trading.app"`.
+- On Windows SmartScreen: More info → Run anyway.

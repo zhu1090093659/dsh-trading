@@ -26,6 +26,7 @@ type HostSpec struct {
 	Home              string
 	ShellPID          int
 	ParentEnv         []string
+	ExtraEnv          map[string]string
 	PrimaryRuntime    string
 	RuntimeOverlayDir string
 	ShellKind         string
@@ -44,7 +45,11 @@ func (s HostSpec) Env() []string { return s.envFor(runtime.GOOS) }
 func (s HostSpec) Dir() string   { return s.Home }
 
 func (s HostSpec) envFor(goos string) []string {
-	env := setEnv(setEnv(s.ParentEnv, HomeEnv, s.Home), ShellPIDEnv, strconv.Itoa(s.ShellPID))
+	env := s.ParentEnv
+	for k, v := range s.ExtraEnv {
+		env = setEnv(env, k, v)
+	}
+	env = setEnv(setEnv(env, HomeEnv, s.Home), ShellPIDEnv, strconv.Itoa(s.ShellPID))
 	if s.PrimaryRuntime != "" {
 		env = setEnv(env, PrimaryRuntimeEnv, s.PrimaryRuntime)
 	}

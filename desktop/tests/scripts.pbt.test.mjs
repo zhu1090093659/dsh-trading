@@ -18,7 +18,6 @@ import {
   assertSeedPatchRowsResolve,
   spawnOptionsFor,
 } from '../scripts/build-runtime.mjs';
-import { localHostProcesses, ownProcesses, parsePs } from '../scripts/attach-electron-drill.mjs';
 import { isMachO, isResigned, restore } from '../scripts/restore-mygo-dotfiles.mjs';
 import { PLATFORM_PACKAGES, keepTags, plan, prune } from '../scripts/prune-mygo-payload.mjs';
 
@@ -96,57 +95,6 @@ test('operator verifies assertHostCohort rejects any mixed-generation dsh-* pack
       }
     });
   }, { label: 'BUG-148', runs: 40 });
-});
-
-// BUG-214: Attach drill scopes local host checks to own process tree / PGID and keeps detached group cleanup.
-test('operator verifies attach-electron-drill ignores unrelated trading-web hosts and keeps group cleanup (BUG-214)', () => {
-  // Given: synthetic ps tables with drill descendants, same-PGID peers, and unrelated foreign trading-web processes
-  const drillSource = fs.readFileSync(path.join(desktopDir, 'scripts', 'attach-electron-drill.mjs'), 'utf8');
-  assert.equal(drillSource.includes('detached: true'), true);
-  assert.equal(drillSource.includes("process.kill(-pid, 'SIGKILL')"), true);
-
-  const arb = gen.record({
-    rootPid: gen.int(1000, 9000),
-    foreignCount: gen.int(1, 5),
-    ownChildren: gen.int(1, 4),
-    spawnOwnLocalHost: gen.bool(),
-    spawnPgidSiblingHost: gen.bool(),
-  });
-
-  // When / Then: parsePs + ownProcesses + localHostProcesses flag only own tree/PGID hosts, never foreign ones
-  assertProperty(arb, ({ rootPid, foreignCount, ownChildren, spawnOwnLocalHost, spawnPgidSiblingHost }) => {
-    const lines = [
-      `  ${rootPid}   1 ${rootPid} /app/electron desktop`,
-    ];
-    let parent = rootPid;
-    let nextPid = rootPid + 10;
-    for (let i = 0; i < ownChildren; i += 1) {
-      const cmd = i === ownChildren - 1 && spawnOwnLocalHost
-        ? 'node /opt/dsh/bin.js --profile trading-web --port 4123'
-        : `/app/electron --type=renderer-${i}`;
-      lines.push(`  ${nextPid} ${parent} ${rootPid} ${cmd}`);
-      parent = nextPid;
-      nextPid += 1;
-    }
-    if (spawnPgidSiblingHost) {
-      lines.push(`  ${nextPid}   1 ${rootPid} node /opt/dsh/bin.js --profile trading-web --port 4124`);
-      nextPid += 1;
-    }
-    for (let i = 0; i < foreignCount; i += 1) {
-      const fPid = 20000 + i * 3;
-      lines.push(`  ${fPid}   1 ${fPid} node /user/dsh/bin.js --profile trading-web --port ${5000 + i}`);
-    }
-    lines.push('malformed header line');
-
-    const rows = parsePs(lines.join('\n'));
-    const own = ownProcesses(rows, rootPid);
-    const hosts = localHostProcesses(rows, rootPid);
-    const expectedOwnCount = 1 + ownChildren + (spawnPgidSiblingHost ? 1 : 0);
-    assert.equal(own.length, expectedOwnCount);
-    assert.equal(own.some((r) => r.pid >= 20000), false);
-    const expectedHostCount = (spawnOwnLocalHost ? 1 : 0) + (spawnPgidSiblingHost ? 1 : 0);
-    assert.equal(hosts.length, expectedHostCount);
-  }, { label: 'BUG-214', runs: 80 });
 });
 
 // BUG-300: Every plugin row in seed cordis.patch.yml must resolve in node_modules and in build-runtime deps.

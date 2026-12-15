@@ -413,7 +413,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
           payloadAvailable: false,
           updateMode: 'manual',
           manualReason: 'shell_unsupported',
-          installerUrl: 'https://github.com/zhu1090093659/dsh-trading/releases/download/v0.13.0/dsh-trading-desktop-0.13.0-arm64.dmg',
+          installerUrl: 'https://github.com/zhu1090093659/dsh-trading/releases/download/v0.13.0/dsh-trading-0.13.0-arm64.dmg',
           hostUpgradeRequired: true,
           requiredHostVersion: '0.4.0',
           changelog: [
@@ -548,7 +548,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
       })()`,
       expect: `(() => {
         const text = document.body.innerText;
-        const hasReady = text.includes('新版本 0.10.3 已安装就绪') && text.includes('点击重启 DSH Trading 即可生效') && text.includes('侧栏一键重启');
+        const hasReady = text.includes('新版本 0.10.3 已安装就绪') && text.includes('点击重启 dsh-trading 即可生效') && text.includes('侧栏一键重启');
         const hasRange = text.includes('更新说明（0.10.1 → 0.10.3）') && text.includes('v0.10.3') && text.includes('v0.10.2');
         const sw = document.querySelector('input[role="switch"]');
         const restartBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === '重启应用');

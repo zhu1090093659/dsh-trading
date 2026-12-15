@@ -38,13 +38,22 @@ test('normalizeHostSymbols leaves the per-call execution token untouched', () =>
   assert.equal(normalizeHostSymbols(untouched), untouched);
 });
 
-test('every host hook ships in src/ and is unpacked by electron-builder', () => {
-  const builderConfig = fs.readFileSync(path.join(import.meta.dirname, '..', 'electron-builder.yml'), 'utf8');
+test('operator verifies every host hook ships in src/ and matches the mygo embedded hook copy', () => {
+  // Given the three host hooks in desktop/src/ and their go:embed copies under desktop/mygo/internal/shell/hooks/
+  const srcDir = path.join(import.meta.dirname, '..', 'src');
+  const mygoHooksDir = path.join(import.meta.dirname, '..', 'mygo', 'internal', 'shell', 'hooks');
+
+  // When comparing each hook across both locations
+  // Then every hook exists in both places and stays byte-for-byte identical
   for (const hook of ['host-symbol-normalizer.mjs', 'host-exit-tracer.mjs', 'host-orphan-guard.mjs']) {
-    assert.ok(fs.existsSync(path.join(import.meta.dirname, '..', 'src', hook)), hook + ' must exist in src/');
-    assert.ok(
-      builderConfig.includes('src/' + hook),
-      'asarUnpack must list ' + hook + ' so the external Node runtime can import it',
+    const srcPath = path.join(srcDir, hook);
+    const mygoPath = path.join(mygoHooksDir, hook);
+    assert.ok(fs.existsSync(srcPath), hook + ' must exist in src/');
+    assert.ok(fs.existsSync(mygoPath), hook + ' must exist in mygo/internal/shell/hooks/');
+    assert.equal(
+      fs.readFileSync(mygoPath, 'utf8'),
+      fs.readFileSync(srcPath, 'utf8'),
+      hook + ' embedded in mygo must match desktop/src/' + hook,
     );
   }
 });

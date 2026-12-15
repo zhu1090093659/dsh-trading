@@ -379,7 +379,7 @@ function drop(...roots) {
       check('the include compiles with the macro', built.status === 0, (built.stdout || '') + (built.stderr || ''));
       if (sevenzip) {
         const listed = spawnSync(sevenzip, ['l', '-slt', path.join(layout, 'probe-setup.exe')], { encoding: 'utf8' });
-        const entries = (listed.stdout.match(/^Path = .*$/gm) ?? []).join('\n');
+        const entries = (listed.stdout.replace(/\r/g, '').replace(/\\/g, '/').match(/^Path = .*$/gm) ?? []).join('\n');
         check('the installer carries every dotted file',
           entries.includes('runtime/host/node_modules/@earendil-works/pi-ai/dist/providers/data/.manifest.json')
           && entries.includes('runtime/host/.cache/inside.bin')

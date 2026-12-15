@@ -13,9 +13,9 @@ type Prompt struct {
 
 func Guidance() Prompt {
 	return Prompt{
-		Title:   "DSH Trading",
+		Title:   "dsh-trading",
 		Message: "Microsoft Edge WebView2 Runtime is missing / 缺少 Microsoft Edge WebView2 运行时",
-		Detail: "DSH Trading 的窗口由 Microsoft Edge WebView2 渲染，这台机器上没有安装该运行时。\n" +
+		Detail: "dsh-trading 的窗口由 Microsoft Edge WebView2 渲染，这台机器上没有安装该运行时。\n" +
 			"This window is drawn by Microsoft Edge WebView2, which this machine does not have.\n\n" +
 			"Windows 10 需要安装一次；Windows 11 通常自带，缺失说明安装已损坏，重新安装可修复。\n" +
 			"Windows 10 does not include it; Windows 11 usually does, so a missing one there is an installation to repair.\n\n" +
