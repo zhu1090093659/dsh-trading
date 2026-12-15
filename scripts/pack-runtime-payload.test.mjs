@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { mergeRuntimeManifests } from './merge-runtime-manifests.mjs'
 import { packRuntimePayload } from './pack-runtime-payload.mjs'
@@ -139,5 +140,45 @@ describe('pack-runtime-payload and merge-runtime-manifests', () => {
     // Then both cases fail closed with explicit diagnostics
     expect(missingError).toContain('required runtime target missing')
     expect(tamperError).toContain('size mismatch')
+  })
+
+  it('operator runs merge-runtime-manifests standalone in a clean checkout with no node_modules installed', () => {
+    // Given an isolated temp directory containing only merge-runtime-manifests.mjs (no node_modules, no sibling scripts) and three platform artifacts
+    const fx = makeRuntimeFixture({ hostPin: '0.4.0', nodeVersion: 'v24.22.3' })
+    writeFile(join(fx.runtimeRoot, 'node-darwin-x64', '.node-version'), 'v24.22.3\n')
+    mkdirSync(fx.distDir, { recursive: true })
+    writeFileSync(join(fx.distDir, 'updates-manifest-v2-v0.13.0.json'), JSON.stringify({
+      schema: 2,
+      version: '0.13.0',
+      tag: 'v0.13.0',
+      host: '@deepseek-ai/dsh@0.4.0',
+      generatedAt: '2026-12-15T00:00:00.000Z',
+      payload: { file: 'trading-update-v0.13.0.zip', sha256: 'a'.repeat(64), bytes: 100 },
+      packages: [{ name: '@dshtrading/base', version: '0.13.0' }],
+    }, null, 2))
+    packRuntimePayload({
+      tag: 'v0.13.0',
+      targets: ['darwin-arm64', 'darwin-x64', 'win32-x64'],
+      runtimeRoot: fx.runtimeRoot,
+      distDir: fx.distDir,
+      hostManifest: fx.hostManifest,
+    })
+    const isolated = mkdtempSync(join(tmpdir(), 'merge-standalone-'))
+    dirs.push(isolated)
+    const standaloneScript = join(isolated, 'merge-runtime-manifests.mjs')
+    copyFileSync(fileURLToPath(new URL('./merge-runtime-manifests.mjs', import.meta.url)), standaloneScript)
+
+    // When invoking the standalone script directly via node as github-release does
+    execFileSync(process.execPath, [
+      standaloneScript,
+      '--dir', fx.distDir,
+      '--tag', 'v0.13.0',
+      '--require-targets', 'darwin-arm64,darwin-x64,win32-x64',
+    ], { cwd: isolated, encoding: 'utf8' })
+
+    // Then all three targets merge cleanly without any third-party module resolution
+    const merged = JSON.parse(readFileSync(join(fx.distDir, 'updates-manifest-v2-v0.13.0.json'), 'utf8'))
+    expect(Object.keys(merged.runtime.targets)).toEqual(['darwin-arm64', 'darwin-x64', 'win32-x64'])
+    expect(existsSync(join(fx.distDir, 'runtime-meta-v0.13.0-win32-x64.json'))).toBe(false)
   })
 })

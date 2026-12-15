@@ -35,9 +35,12 @@ const SCOPE = '@dshtrading'
 const HOST_PACKAGE = '@deepseek-ai/dsh'
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 // fflate resolves inside the updater package (its runtime dependency), not at
-// the repo root (pnpm strict layout).
-const requireFromUpdater = createRequire(path.join(ROOT, 'packages', 'client-ui-updater', 'package.json'))
-const { zipSync } = requireFromUpdater('fflate')
+// the repo root (pnpm strict layout). Load lazily so callers importing only
+// resolveBundledHost work without node_modules installed.
+function loadZipSync() {
+  const requireFromUpdater = createRequire(path.join(ROOT, 'packages', 'client-ui-updater', 'package.json'))
+  return requireFromUpdater('fflate').zipSync
+}
 
 /** Windows resolves tar through System32; args are fixed constants — shell only on win32. */
 const spawnOptions = { env: { ...process.env }, shell: process.platform === 'win32' }
@@ -125,7 +128,7 @@ export function packUpdatePayload(options = {}) {
     fs.mkdirSync(distDir, { recursive: true })
     const payloadName = `trading-update-${tag}.zip`
     const payloadPath = path.join(distDir, payloadName)
-    const zipped = zipSync(zipEntries)
+    const zipped = loadZipSync()(zipEntries)
     fs.writeFileSync(payloadPath, zipped)
     const sha256 = createHash('sha256').update(zipped).digest('hex')
 

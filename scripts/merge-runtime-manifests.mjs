@@ -4,10 +4,29 @@
  * updates-manifest-v2-<tag>.json, verify archive hashes/sizes on disk, and
  * remove the temporary sidecar meta files before SHA256SUMS + release upload.
  */
+import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { sha256FileSync } from './pack-runtime-payload.mjs'
+
+// Keep zero workspace/third-party imports: github-release runs without `pnpm install`.
+function sha256FileSync(filePath) {
+  const hash = createHash('sha256')
+  const fd = fs.openSync(filePath, 'r')
+  const chunk = Buffer.allocUnsafe(1024 * 1024)
+  let total = 0
+  try {
+    for (;;) {
+      const n = fs.readSync(fd, chunk, 0, chunk.length, null)
+      if (n === 0) break
+      hash.update(n === chunk.length ? chunk : chunk.subarray(0, n))
+      total += n
+    }
+  } finally {
+    fs.closeSync(fd)
+  }
+  return { sha256: hash.digest('hex'), bytes: total }
+}
 
 export function mergeRuntimeManifests({ dir, tag, requireTargets = [] }) {
   const distDir = path.resolve(dir)
