@@ -198,6 +198,11 @@ function pairsFileAfterFolder(script) {
   return true;
 }
 
+/** Format a filesystem path as an NSIS string literal without escaping backslashes. */
+function nsisQuote(text) {
+  return '"' + text.split('$').join('$$') + '"';
+}
+
 /** Drop a temporary tree, whatever happened. */
 function drop(...roots) {
   for (const root of roots) fs.rmSync(root, { recursive: true, force: true });
@@ -400,11 +405,11 @@ function drop(...roots) {
         'SetCompressor zlib',
         'SetCompress off',
         'Name "dotfiles probe"',
-        'OutFile ' + JSON.stringify(path.join(layout, 'probe-setup.exe')),
+        'OutFile ' + nsisQuote(path.join(layout, 'probe-setup.exe')),
         'InstallDir "$TEMP\\probe"',
         'RequestExecutionLevel user',
         '!include "MUI2.nsh"',
-        '!include ' + JSON.stringify(path.join(app, 'installer', 'windows.nsh')),
+        '!include ' + nsisQuote(path.join(app, 'installer', 'windows.nsh')),
         'Section',
         '  !insertmacro customInstall',
         'SectionEnd',
@@ -415,7 +420,7 @@ function drop(...roots) {
       check('the include compiles with the macro', built.status === 0, (built.stdout || '') + (built.stderr || ''));
       if (sevenzip) {
         const listed = spawnSync(sevenzip, ['l', '-slt', path.join(layout, 'probe-setup.exe')], { encoding: 'utf8' });
-        const entries = (listed.stdout.replace(/\r/g, '').replace(/\\/g, '/').match(/^Path = .*$/gm) ?? []).join('\n');
+        const entries = ((listed.stdout || '').replace(/\r/g, '').replace(/\\/g, '/').match(/^Path = .*$/gm) ?? []).join('\n');
         check('the installer carries hidden-dir files via RestoreDotfiles without double-packing regular dotfiles',
           entries.includes('runtime/host/.cache/inside.bin')
           && !entries.includes('.manifest.json')

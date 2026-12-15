@@ -121,6 +121,22 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
       - run: pnpm -r test
+      - name: Ensure NSIS (makensis) is on PATH (Windows)
+        if: matrix.os == 'windows-latest'
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v makensis >/dev/null 2>&1; then
+            if [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
+              echo "C:\\Program Files (x86)\\NSIS" >> "$GITHUB_PATH"
+            elif [ -x "/c/Program Files/NSIS/makensis.exe" ]; then
+              echo "C:\\Program Files\\NSIS" >> "$GITHUB_PATH"
+            fi
+          fi
+      - name: Verify Windows payload staging and NSIS macro
+        if: matrix.os == 'windows-latest'
+        working-directory: desktop
+        run: node scripts/verify-windows-payload.mjs
 
   # mygo 桌面壳（Go 门禁）：desktop/mygo 是独立 Go 模块（不在 pnpm workspace），
   # static-gates 与三 OS 矩阵只覆盖 node/pnpm，这个模块此前没有任何 CI 覆盖——

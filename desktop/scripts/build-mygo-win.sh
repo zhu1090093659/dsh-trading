@@ -269,7 +269,7 @@ say "payload: $(du -sh "$payload" | cut -f1) under $payload"
 say "the hidden directories mygo drops, and the installer macro that puts them back"
 dotfiles_args=(--source "$payload" --prefix runtime --macro "$dotfiles_macro" --report "$work/dotfiles.json")
 "$node_bin" "$root/desktop/scripts/stage-mygo-dotfiles.mjs" "${dotfiles_args[@]}"
-report_field() { "$node_bin" -e 'const r=require(process.argv[1]);process.stdout.write(String(r[process.argv[2]]))' "$work/dotfiles.json" "$1"; }
+report_field() { "$node_bin" -e 'const fs=require("fs");const r=JSON.parse(fs.readFileSync(process.argv[1],"utf8"));process.stdout.write(String(r[process.argv[2]]))' "$work/dotfiles.json" "$1"; }
 dotfiles_files=$(report_field files)
 dotfiles_dirs=$(report_field dirs)
 dotfiles_bytes=$(report_field bytes)
@@ -315,16 +315,52 @@ shim="$work/bin"
 mkdir -p "$shim"
 real_makensis=$(command -v makensis)
 if [ "$is_windows" = 1 ]; then
-  real_makensis_win=$(cygpath -w "$real_makensis")
-  work_win=$(cygpath -w "$work")
-  cat > "$shim/makensis.cmd" <<SHIM
-@echo off
-for %%A in (%*) do (
-  if /i "%%~xA"==".nsi" copy /y "%%~A" "$work_win\\installer.nsi" >nul 2>&1
+  case "$real_makensis" in
+    *.exe|*.EXE) ;;
+    *) if [ -f "${real_makensis}.exe" ]; then real_makensis="${real_makensis}.exe"; fi ;;
+  esac
+  [ -n "$go" ] || fail "building the Windows makensis shim needs go on PATH (set GO_BIN)"
+  export DSH_REAL_MAKENSIS=$(cygpath -w "$real_makensis")
+  export DSH_MAKENSIS_COPY_NSI=$(cygpath -w "$work/installer.nsi")
+  cat > "$work/makensis_shim.go" <<'SHIM'
+package main
+
+import (
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
 )
-"$real_makensis_win" %*
-exit /b %ERRORLEVEL%
+
+func main() {
+	realBin := os.Getenv("DSH_REAL_MAKENSIS")
+	copyDst := os.Getenv("DSH_MAKENSIS_COPY_NSI")
+	for _, arg := range os.Args[1:] {
+		if strings.HasSuffix(strings.ToLower(arg), ".nsi") && copyDst != "" {
+			if in, err := os.Open(arg); err == nil {
+				if out, err := os.Create(copyDst); err == nil {
+					_, _ = io.Copy(out, in)
+					_ = out.Close()
+				}
+				_ = in.Close()
+			}
+		}
+	}
+	cmd := exec.Command(realBin, os.Args[1:]...)
+	cmd.Stdin = os.Stdin
+	cmd.Stdout = os.Stdout
+	cmd.Stderr = os.Stderr
+	if err := cmd.Run(); err != nil {
+		var ee *exec.ExitError
+		if errors.As(err, &ee) {
+			os.Exit(ee.ExitCode())
+		}
+		os.Exit(1)
+	}
+}
 SHIM
+  ( cd "$work" && CGO_ENABLED=0 "$go" build -o "$shim/makensis.exe" "$work/makensis_shim.go" )
 else
   cat > "$shim/makensis" <<SHIM
 #!/bin/sh
@@ -415,7 +451,9 @@ if [ "$installercheck" = 1 ]; then
   # comes out with the files this build packed.
   plugins='$PLUGINSDIR'
   say "what the installer carries ($sevenzip l -slt, then $sevenzip x)"
-  listing=$("$sevenzip" l -slt "$setup" 2>/dev/null || true)
+  setup_arg="$setup"
+  if [ "$is_windows" = 1 ]; then setup_arg=$(cygpath -w "$setup"); fi
+  listing=$("$sevenzip" l -slt "$setup_arg" 2>/dev/null || true)
   [ -n "$listing" ] || fail "$sevenzip could not read $setup"
   entries=$(echo "$listing" | tr -d '\r' | sed -n 's/^Path = //p' | tr '\\' '/')
 
@@ -447,7 +485,7 @@ if [ "$installercheck" = 1 ]; then
     say "  not packed: no vc_redist.x64.exe was on this machine, so the install step reports that instead"
   fi
 
-  if echo "$listing" | grep -qx 'Path = Uninstall.exe'; then
+  if echo "$listing" | tr -d '\r' | grep -qx 'Path = Uninstall.exe'; then
     say "  Uninstall.exe: 7z lists it (it is written at install time from the installer data)"
   else
     say "  Uninstall.exe: 7z lists no entry for it, because its parser stops at a command of the script above; the WriteUninstaller line of that script is what an install runs"
@@ -456,7 +494,9 @@ if [ "$installercheck" = 1 ]; then
   unpack="$work/unpacked"
   mkdir -p "$unpack"
   say "  unpacking the payload of the installer to check its bytes"
-  "$sevenzip" x -y -o"$unpack" "$setup" >"$work/extract.log" 2>&1 \
+  unpack_arg="$unpack"
+  if [ "$is_windows" = 1 ]; then unpack_arg=$(cygpath -w "$unpack"); fi
+  "$sevenzip" x -y -o"$unpack_arg" "$setup_arg" >"$work/extract.log" 2>&1 \
     || fail "$sevenzip could not unpack $setup (see $work/extract.log)"
 
   inside_bootstrapper="$unpack/$plugins/MicrosoftEdgeWebview2Setup.exe"

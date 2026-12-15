@@ -65,9 +65,10 @@ function nodeDistribution(source, platform) {
 function assertComplete(target, layout) {
   for (const parts of [['node', ...layout.executable], ['node', ...layout.npm], ['node', ...layout.npx], ...REQUIRED_PAYLOAD]) {
     const file = path.join(target, ...parts);
+    const display = parts.join('/');
     let stat;
-    try { stat = fs.lstatSync(file); } catch { throw new Error(`the staged payload is missing ${path.join(...parts)} (incomplete payload: ${target})`); }
-    if (stat.isDirectory()) throw new Error(`the staged payload has a directory where ${path.join(...parts)} is a file`);
+    try { stat = fs.lstatSync(file); } catch { throw new Error(`the staged payload is missing ${display} (incomplete payload: ${target})`); }
+    if (stat.isDirectory()) throw new Error(`the staged payload has a directory where ${display} is a file`);
   }
 }
 
@@ -76,7 +77,7 @@ function main() {
   const requested = options.platform;
   options.platform = targetPlatform(options.platform);
   if (options.platform !== requested) {
-    console.log(`[stage-mygo-payload] ${requested} is ${options.platform} in the payload (node-win32-x64, prune tag win32-x64)`);
+    console.log(`[stage-mygo-payload] ${requested} is ${options.platform} in the payload (node-${options.platform}, prune tag ${options.platform})`);
   }
   const node = nodeDistribution(options.from, options.platform);
   for (const name of ['host', 'profile-trading']) {
