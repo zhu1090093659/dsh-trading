@@ -1,5 +1,19 @@
 # @dshtrading/client-ui-trading
 
+## 0.12.4
+
+### Patch Changes
+
+- **软件更新面板优化（`@dshtrading/client-ui-updater`）**：将跨宿主世代升级告警与操作按钮（立即更新 / 前往 GitHub 下载完整安装包 / 重启应用）置顶到更新说明上方并收紧说明框高度，确保 640px 弹窗首屏可见；「上次检查」与发布日期改为本地时区格式化；手动点击检查更新增加显式状态反馈并渲染 `actionError` 错误提示。
+- **插件管理入口恢复与全局面板浮层呈现（`@dshtrading/client-ui-trading` / `@dshtrading/client-ui-settings`）**：新增 `GlobalPanelHost` 与 `shell-pad.css` 规则 17，在对话列折叠或右缘页签开启时仍以居中宽幅浮层完整呈现官方插件管理页（层级低于官方安装/卸载弹窗与下拉菜单）；在设置页按宿主能力条件注册「插件管理」入口，并隔离插件详情页嵌套渲染避免误关闭。
+  - @dshtrading/api@0.12.4
+  - @dshtrading/holdings@0.12.4
+  - @dshtrading/indicators@0.12.4
+  - @dshtrading/knowledge@0.12.4
+  - @dshtrading/router@0.12.4
+  - @dshtrading/strategies@0.12.4
+  - @dshtrading/watchlist@0.12.4
+
 ## 0.12.3
 
 ### Patch Changes

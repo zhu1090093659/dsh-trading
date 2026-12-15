@@ -1,5 +1,16 @@
 # @dshtrading/hk
 
+## 0.12.4
+
+### Patch Changes
+
+- @dshtrading/connector-eastmoney@0.12.4
+- @dshtrading/connector-futu@0.12.4
+- @dshtrading/connector-longbridge@0.12.4
+- @dshtrading/connector-tencent@0.12.4
+- @dshtrading/connector-tiger@0.12.4
+- @dshtrading/kit-hk@0.12.4
+
 ## 0.12.3
 
 ### Patch Changes

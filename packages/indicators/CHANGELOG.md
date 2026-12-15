@@ -1,5 +1,12 @@
 # @dshtrading/indicators
 
+## 0.12.4
+
+### Patch Changes
+
+- @dshtrading/api@0.12.4
+- @dshtrading/dsh-home@0.12.4
+
 ## 0.12.3
 
 ### Patch Changes
