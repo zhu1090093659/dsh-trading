@@ -9,8 +9,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { desktopDir, errMsg, isEntryPoint, relDesktop, sha256, sha256File } from './_lib.mjs';
 
-const BOOTSTRAPPER_URL = 'https://go.microsoft.com/fwlink/p/?LinkId=2124703';
-const BOOTSTRAPPER_SHA256 = 'cf2f2445fef0c5c14e372045f84998771eeb8bb01d59be4afd00692fa160082e';
+// Immutable Microsoft Edge delivery URL resolved from https://go.microsoft.com/fwlink/p/?LinkId=2124703.
+// Pinning the content-addressed GUID URL instead of the rolling fwlink prevents Microsoft's periodic
+// bootstrapper refreshes from breaking SHA-256 verification mid-release while preserving integrity checks.
+const BOOTSTRAPPER_URL = 'https://msedge.sf.dl.delivery.mp.microsoft.com/filestreamingservice/files/6bc1cc9e-830a-4e02-b84e-12837808139d/MicrosoftEdgeWebview2Setup.exe';
+const BOOTSTRAPPER_SHA256 = 'aa0d34bc63ae42c4f6164c2ee6ecfdf573004a2d073234ef23394a8d8ada2577';
 const targetFile = path.join(desktopDir, 'mygo', 'resources', 'windows-amd64', 'MicrosoftEdgeWebview2Setup.exe');
 
 function mismatch(target) {

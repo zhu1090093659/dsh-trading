@@ -121,22 +121,6 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm -r build
       - run: pnpm -r test
-      - name: Ensure NSIS (makensis) is on PATH (Windows)
-        if: matrix.os == 'windows-latest'
-        shell: bash
-        run: |
-          set -euo pipefail
-          if ! command -v makensis >/dev/null 2>&1; then
-            if [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
-              echo "C:\\Program Files (x86)\\NSIS" >> "$GITHUB_PATH"
-            elif [ -x "/c/Program Files/NSIS/makensis.exe" ]; then
-              echo "C:\\Program Files\\NSIS" >> "$GITHUB_PATH"
-            fi
-          fi
-      - name: Verify Windows payload staging and NSIS macro
-        if: matrix.os == 'windows-latest'
-        working-directory: desktop
-        run: node scripts/verify-windows-payload.mjs
 
   # mygo 桌面壳（Go 门禁）：desktop/mygo 是独立 Go 模块（不在 pnpm workspace），
   # static-gates 与三 OS 矩阵只覆盖 node/pnpm，这个模块此前没有任何 CI 覆盖——
@@ -258,3 +242,51 @@ jobs:
       - name: go test
         working-directory: desktop/mygo
         run: go test ./...
+
+      # 端到端 Windows 打包冒烟（使用轻量夹具载荷跑完 build-mygo-win.sh 全链路）：
+      # 覆盖 verify-windows-payload.mjs（61 项含真 makensis+7z）、fetch-webview2.mjs、
+      # 原生 Go makensis.exe 包装、mygo build -version、NSIS 中英双语编译与 7z 解包校验，
+      # 防止 Windows 专属路径/工具链回归拖到发版打 tag 才暴露。
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Ensure NSIS (makensis) is on PATH
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v makensis >/dev/null 2>&1; then
+            if [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ]; then
+              echo "C:\\Program Files (x86)\\NSIS" >> "$GITHUB_PATH"
+            elif [ -x "/c/Program Files/NSIS/makensis.exe" ]; then
+              echo "C:\\Program Files\\NSIS" >> "$GITHUB_PATH"
+            else
+              choco install nsis -y
+              echo "C:\\Program Files (x86)\\NSIS" >> "$GITHUB_PATH"
+            fi
+          fi
+
+      - name: Smoke-test Windows NSIS packaging end-to-end
+        shell: bash
+        run: |
+          set -euo pipefail
+          fixture="$(mktemp -d "${TMPDIR:-/tmp}/win-smoke-payload.XXXXXX")"
+          trap 'rm -rf "$fixture"' EXIT
+          mkdir -p \
+            "$fixture/node-win32-x64" \
+            "$fixture/host/node_modules/@deepseek-ai/dsh/lib" \
+            "$fixture/host/node_modules/@earendil-works/pi-ai/dist/providers/data" \
+            "$fixture/host/.cache" \
+            "$fixture/host/.empty" \
+            "$fixture/profile-trading"
+          printf 'MZ fixture node' > "$fixture/node-win32-x64/node.exe"
+          printf '@echo off\r\n' > "$fixture/node-win32-x64/npm.cmd"
+          printf '@echo off\r\n' > "$fixture/node-win32-x64/npx.cmd"
+          printf 'v24.22.3\n' > "$fixture/node-win32-x64/.node-version"
+          printf '// host fixture\n' > "$fixture/host/node_modules/@deepseek-ai/dsh/lib/bin.js"
+          printf '{"providers":[]}\n' > "$fixture/host/node_modules/@earendil-works/pi-ai/dist/providers/data/.manifest.json"
+          printf 'cache bytes' > "$fixture/host/.cache/inside.bin"
+          printf '{"name":"profile-trading"}\n' > "$fixture/profile-trading/package.json"
+          printf 'plugins: []\n' > "$fixture/profile-trading/cordis.patch.yml"
+          printf '{"host":"fixture"}\n' > "$fixture/VERSION.json"
+          DSH_MYGO_PAYLOAD_SRC="$fixture" desktop/scripts/build-mygo-win.sh --platform windows/amd64 --version 0.0.0-ci
