@@ -9,20 +9,27 @@ import (
 )
 
 const (
-	profileName     = "trading-web"
-	hostBindAddress = "127.0.0.1"
-	HomeEnv         = "DSH_HOME"
-	ShellPIDEnv     = "DSH_DESKTOP_SHELL_PID"
+	profileName          = "trading-web"
+	hostBindAddress      = "127.0.0.1"
+	HomeEnv              = "DSH_HOME"
+	ShellPIDEnv          = "DSH_DESKTOP_SHELL_PID"
+	RuntimeOverlayEnv    = "DSH_DESKTOP_RUNTIME_OVERLAY"
+	RuntimeOverlayDirEnv = "DSH_DESKTOP_RUNTIME_OVERLAY_DIR"
+	ShellKindEnv         = "DSH_DESKTOP_SHELL_KIND"
+	ShellVersionEnv      = "DSH_DESKTOP_SHELL_VERSION"
 )
 
 type HostSpec struct {
-	Paths          RuntimePaths
-	Hooks          []string
-	Port           int
-	Home           string
-	ShellPID       int
-	ParentEnv      []string
-	PrimaryRuntime string
+	Paths             RuntimePaths
+	Hooks             []string
+	Port              int
+	Home              string
+	ShellPID          int
+	ParentEnv         []string
+	PrimaryRuntime    string
+	RuntimeOverlayDir string
+	ShellKind         string
+	ShellVersion      string
 }
 
 func (s HostSpec) Args() []string {
@@ -40,6 +47,15 @@ func (s HostSpec) envFor(goos string) []string {
 	env := setEnv(setEnv(s.ParentEnv, HomeEnv, s.Home), ShellPIDEnv, strconv.Itoa(s.ShellPID))
 	if s.PrimaryRuntime != "" {
 		env = setEnv(env, PrimaryRuntimeEnv, s.PrimaryRuntime)
+	}
+	if s.RuntimeOverlayDir != "" {
+		env = setEnv(setEnv(env, RuntimeOverlayEnv, "1"), RuntimeOverlayDirEnv, s.RuntimeOverlayDir)
+	}
+	if s.ShellKind != "" {
+		env = setEnv(env, ShellKindEnv, s.ShellKind)
+	}
+	if s.ShellVersion != "" {
+		env = setEnv(env, ShellVersionEnv, s.ShellVersion)
 	}
 	key, current := lookupPath(env, goos)
 	value := nodeBinDir(goos, s.Paths.NodeHome) + pathListSeparator(goos) + current

@@ -108,6 +108,8 @@ export function apply(ctx: Context): void {
 }
 
 export { UpdaterError, UpdaterService } from './updater-service.ts'
-export type { UpdaterChangelogEntry, UpdaterLatest, UpdaterSnapshot } from './updater-service.ts'
+export type {
+  UpdaterChangelogEntry, UpdaterLatest, UpdaterManualReason, UpdaterSnapshot, UpdaterUpdateMode,
+} from './updater-service.ts'
 export { discoverEnvironment } from './environment.ts'
 export { extractReleaseNotes } from './notes.ts'

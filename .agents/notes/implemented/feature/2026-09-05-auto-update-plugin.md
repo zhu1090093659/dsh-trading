@@ -151,6 +151,23 @@ arm64+x64、win nsis/zip x64）→ GitHub Release 附全部安装包 + SHA256SUM
   3. **检查反馈与错误显式呈现**：手动触发 `requestUpdaterCheck(true)` 成功后按结果展示 `checkedManualRequired` / `checkedAvailable` 状态文案；桥请求失败时通过 `role="alert"` 渲染 `actionError` 正文，隐去陈旧「已是最新版本。」并将原检查按钮就地切换为「重试」避免双按钮并列。
 - **验证**：`packages/client-ui-updater/test/format-time.test.ts`（3 例 BDD）+ `harness/updater-panel-notes.harness.tsx`（7 态 CDP 实渲含 `cardFits` 断言与 `07-action-error` 校验，并经逐图核检）。
 
+### D13：跨宿主世代运行时覆盖层自动升级（2026-12-15）
+
+- **问题根因**：`@deepseek-ai/dsh` 宿主闭包频繁迭代时，桌面壳（Electron 与 mygo）此前只从安装包只读目录 `resources/runtime/` 加载 `host/` 与 `profile-trading/`，增量更新只换 live profile 的 `@dshtrading/*`，遇到宿主世代变化只能阻断并要求用户手动去 GitHub Releases 重新下载完整安装包。
+- **用户目录运行时覆盖层架构（不动 `.app` / `$INSTDIR`）**：
+  1. **状态目录与原子指针（`<dshHome>/runtime/`）**：覆盖层落在 `~/.dsh-trading/runtime/releases/<tag>/`（含按平台裁剪的 `host/`、`profile-trading/` 与重算 `profileHash` 的 `VERSION.json`），由原子写入的 `active.json`（`schema: 1`，含 `version`/`tag`/`host`/`nodeMajor`/`minNode`/`runtimeDir`/`status: pending|verified`/`bootAttempts` 与单层 `previous` 备援指针）驱动。不修改已安装的 `.app` 或安装目录，因此不触发 macOS Gatekeeper 弹窗、不破坏本机签名包的 macOS TCC（辅助功能/屏幕录制）授权、不触发 Windows SmartScreen/UAC。
+  2. **双壳加载、能力握手与试启自动回滚（Electron `desktop/src/runtime-overlay.cjs` + `main.cjs`；mygo `desktop/mygo/internal/overlay/overlay.go` + `launch/hostcmd.go` + `shell/shell.go`）**：
+     - 双壳在派生宿主进程时注入 `DSH_DESKTOP_RUNTIME_OVERLAY=1`、`DSH_DESKTOP_RUNTIME_OVERLAY_DIR=<home>/runtime`、`DSH_DESKTOP_SHELL_KIND=electron|mygo` 与 `DSH_DESKTOP_SHELL_VERSION=<appVersion>`；旧版壳（`<=0.12.4`）未注入该握手，更新器自动 fail-closed 引导做最后一次完整包安装，避免无限重启循环。
+     - 启动选路：若安装包自身 `appVersion >= active.version`（用户安装了更新的完整安装包），内置运行时直接接管并清理旧覆盖层；校验 Node 主版本与 `minNode`、路径防穿越（必须严格落在 `releases/` 下）、`hostBin`/`profile-trading/package.json` 与 `VERSION.json` `host` 一致性。
+     - 试启健康守卫：`status === 'pending'` 启动前原子递增 `bootAttempts`（上限 2）；在 GUI 就绪前若发生启动失败、超时或进程早退，壳直接回滚至已验证的 `previous` 覆盖层或内置运行时（由 `VERSION.json` stamp 变化触发 `profileAction = reseed` 自动恢复 profile）并立即重试启动，不消耗异常重启预算、不砖机；GUI 就绪后置 `status = 'verified'` 并清理 `releases/` 下历史淘汰目录。
+  3. **向后兼容清单扩展与 CI 打包管线（`scripts/pack-runtime-payload.mjs` + `scripts/merge-runtime-manifests.mjs` + `.github/workflows/desktop-release.yml`）**：
+     - `updates-manifest-v2-<tag>.json` 维持 `schema: 2`（旧客户端忽略未知字段，继续安全拦截跨宿主升级），新增可选 `runtime: { nodeVersion, nodeMajor, minNode, targets }`。
+     - `build-desktop` 矩阵在 `macos-latest` 复用 `desktop/scripts/prune-mygo-payload.mjs` 打包 `darwin-arm64` / `darwin-x64`、在 `windows-latest` 打包 `win32-x64` 的 `runtime-update-<tag>-<platform>.tar.gz`（macOS 置 `COPYFILE_DISABLE=1` 避免 `._*` 污染）与 sidecar `runtime-meta-*.json`；`github-release` 在生成 `SHA256SUMS.txt` 前由 `merge-runtime-manifests.mjs` 复核磁盘字节数与 SHA-256、强制校验三平台齐全并合入清单，再删除临时 meta 文件。
+  4. **更新器流式安装与界面分级引导（`packages/client-ui-updater`）**：
+     - 宿主世代相同继续走 ~3.6 MB 轻量 `trading-update-<tag>.zip`；跨宿主世代且满足壳能力握手、平台目标齐全与 Node 兼容时，进入 `updateMode: 'runtime'`，跟随 `autoInstall` 开关自动后台流式落盘下载（不占整包内存）+ SHA-256 校验 + `tar -tzf` 路径白名单拦截 tar-slip + 解压无符号链接与 `VERSION.json` 校验 + 原子写入 `active.json`；`pendingRestartVersion` 与 `availabilityOf` 同步读取 `active.json` 防止重启前重复下载。
+     - 仅在旧壳缺握手、Node 跨主版本升级或无平台目标时退回人工完整包，并根据 `platformKey` + `shellKind`（Electron 对 mygo）从 Release 资产中匹配精准安装包直链（`下载安装包`）。
+- **验证**：`desktop/tests/runtime-overlay.test.mjs`、`desktop/mygo/internal/overlay/overlay_test.go` + `launch/hostcmd_test.go`（含 Go 交叉编译 darwin/arm64 与 windows/amd64）、`scripts/pack-runtime-payload.test.mjs`、`packages/client-ui-updater/test/runtime-overlay-updater.test.ts` 与 `harness/updater-panel-notes.harness.tsx`（10 态 CDP 实渲含跨宿主可更新、运行时流式下载字节进度、旧壳精准直链回退三态，并经独立视觉逐图核验）全部通过。
+
 ### D7：i18n 与门禁
 
 - 新命名空间 dshtrading.updater：本包 locales.ts zh/en 单一来源（typed register）；
@@ -188,8 +205,7 @@ arm64+x64、win nsis/zip x64）→ GitHub Release 附全部安装包 + SHA256SUM
 ## 未竟事项（后续候选）
 
 - 更新通道稳定性设置（检查频率/仅 Wi-Fi 类策略）——目前固定 6h，无持久化设置项。
-- 宿主闭包（@deepseek-ai/dsh）增量更新——需 npm registry 通道 + 宿主二进制替换
-  策略，属完整安装包通道的长期演进。
+- 随包 Node 主版本与原生壳二进制的跨世代升级——当前覆盖层覆盖 `@deepseek-ai/dsh` 宿主与插件闭包，Node 跨主版本仍通过精准直链完整安装包完成。
 
 
 ## Alternatives considered

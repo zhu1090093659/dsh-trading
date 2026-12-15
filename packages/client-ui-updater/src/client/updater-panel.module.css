@@ -82,12 +82,23 @@
   font-size: 12.5px;
   line-height: 1.5;
 }
+.runtimeNotice {
+  margin: 0;
+  padding: 7px 10px;
+  border: 1px solid var(--upd-border);
+  border-radius: var(--dsw-futu-radius-md);
+  background: var(--upd-bg-hover);
+  color: var(--upd-text-secondary);
+  font-size: 12.5px;
+  line-height: 1.5;
+}
 .meta { margin: 0; font-size: 12.5px; color: var(--upd-text-secondary); line-height: 1.5; }
 .notesTitle { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--upd-text-secondary); }
 .currentNotesHead { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 
 .notesBox { display: flex; flex-direction: column; gap: 12px; padding: 10px 12px; border: 1px solid var(--upd-border); border-radius: var(--dsw-futu-radius-md); background: var(--upd-bg-hover); max-height: 168px; overflow: auto; }
 .availableCardManual .notesBox { max-height: 108px; }
+.availableCardRuntime .notesBox { max-height: 112px; }
 .notesVersionGroup { display: flex; flex-direction: column; gap: 6px; }
 .notesVersionGroup + .notesVersionGroup { padding-top: 10px; border-top: 1px solid var(--upd-border); }
 .notesVersionHead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }

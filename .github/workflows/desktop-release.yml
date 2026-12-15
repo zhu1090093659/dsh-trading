@@ -107,12 +107,14 @@ jobs:
           - os: macos-latest
             builder-args: --mac dmg zip --arm64 --x64
             artifact: desktop-mac
+            runtime-targets: darwin-arm64,darwin-x64
             electron-cache-path: |
               ~/Library/Caches/electron
               ~/Library/Caches/electron-builder
           - os: windows-latest
             builder-args: --win nsis zip --x64
             artifact: desktop-win
+            runtime-targets: win32-x64
             electron-cache-path: |
               ~\AppData\Local\electron\Cache
               ~\AppData\Local\electron-builder\Cache
@@ -185,6 +187,15 @@ jobs:
           UPDATE_TAG: ${{ github.ref_name }}
         run: node scripts/pack-update-payload.mjs
 
+      # 跨宿主世代运行时覆盖包：按当前平台裁剪 host + profile-trading + VERSION.json，
+      # 由 github-release 合并进 updates-manifest-v2-<tag>.json，使客户端在
+      # @deepseek-ai/dsh 升级时可应用内自动下载校验并重启切换。
+      - name: Pack runtime overlay payloads
+        env:
+          UPDATE_TAG: ${{ github.ref_name }}
+          TARGET_PLATFORMS: ${{ matrix.runtime-targets }}
+        run: node scripts/pack-runtime-payload.mjs
+
       - name: Upload desktop artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -193,7 +204,9 @@ jobs:
             desktop/dist/*.dmg
             desktop/dist/*.exe
             desktop/dist/*.zip
+            desktop/dist/*.tar.gz
             desktop/dist/updates-manifest-*.json
+            desktop/dist/runtime-meta-*.json
           if-no-files-found: error
 
   # 双轨期第二轨：mygo 壳（Go + 系统 WebView，arm64）。Electron 轨（build-desktop）
@@ -361,6 +374,13 @@ jobs:
           pattern: desktop-*
           merge-multiple: true
           path: dist
+
+      - name: Merge runtime overlay metadata into update manifest
+        run: |
+          node scripts/merge-runtime-manifests.mjs \
+            --dir dist \
+            --tag "$GITHUB_REF_NAME" \
+            --require-targets darwin-arm64,darwin-x64,win32-x64
 
       - name: Generate SHA256 checksums
         run: |

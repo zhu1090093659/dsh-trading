@@ -1,0 +1,143 @@
+import { execFileSync } from 'node:child_process'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+import { mergeRuntimeManifests } from './merge-runtime-manifests.mjs'
+import { packRuntimePayload } from './pack-runtime-payload.mjs'
+
+const dirs = []
+afterEach(() => {
+  for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
+function writeFile(target, content) {
+  mkdirSync(join(target, '..'), { recursive: true })
+  writeFileSync(target, content)
+}
+
+function makeRuntimeFixture({ hostPin = '0.4.0', nodeVersion = 'v24.22.3' } = {}) {
+  const root = mkdtempSync(join(tmpdir(), 'pack-runtime-payload-'))
+  dirs.push(root)
+  const runtimeRoot = join(root, 'runtime')
+  const distDir = join(root, 'dist')
+  const hostManifest = join(root, 'host-package.json')
+
+  writeFile(hostManifest, JSON.stringify({ name: 'dsh-desktop-host-runtime', dependencies: { '@deepseek-ai/dsh': hostPin } }))
+  writeFile(join(runtimeRoot, 'VERSION.json'), JSON.stringify({
+    node: 'see .node-version',
+    host: `@deepseek-ai/dsh@${hostPin}`,
+    profileHash: 'unpruned-hash',
+  }))
+  for (const plat of ['darwin-arm64', 'win32-x64']) {
+    writeFile(join(runtimeRoot, `node-${plat}`, '.node-version'), nodeVersion + '\n')
+  }
+  // Host entrypoint + per-platform optional packages + source map to verify pruning.
+  writeFile(join(runtimeRoot, 'host', 'node_modules', '@deepseek-ai', 'dsh', 'package.json'), JSON.stringify({
+    name: '@deepseek-ai/dsh',
+    version: hostPin,
+    engines: { node: '>=24.20.0' },
+  }))
+  writeFile(join(runtimeRoot, 'host', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'), 'console.log("dsh")\n')
+  writeFile(join(runtimeRoot, 'host', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js.map'), '{"mappings":""}\n')
+  writeFile(join(runtimeRoot, 'host', 'node_modules', '@img', 'sharp-darwin-arm64', 'package.json'), JSON.stringify({
+    name: '@img/sharp-darwin-arm64', os: ['darwin'], cpu: ['arm64'],
+  }))
+  writeFile(join(runtimeRoot, 'host', 'node_modules', '@img', 'sharp-win32-x64', 'package.json'), JSON.stringify({
+    name: '@img/sharp-win32-x64', os: ['win32'], cpu: ['x64'],
+  }))
+  writeFile(join(runtimeRoot, 'profile-trading', 'package.json'), JSON.stringify({ name: 'dsh-profile-trading-web' }))
+  writeFile(join(runtimeRoot, 'profile-trading', 'cordis.patch.yml'), '[]\n')
+  writeFile(join(runtimeRoot, 'profile-trading', 'node_modules', '@dshtrading', 'base', 'package.json'), JSON.stringify({
+    name: '@dshtrading/base', version: '0.13.0',
+  }))
+  return { root, runtimeRoot, distDir, hostManifest }
+}
+
+describe('pack-runtime-payload and merge-runtime-manifests', () => {
+  it('operator packs pruned per-platform runtime tarballs and merges verified targets into updates-manifest-v2', () => {
+    // Given a staged multi-platform runtime tree and a base schema-2 update manifest
+    const fx = makeRuntimeFixture({ hostPin: '0.4.0', nodeVersion: 'v24.22.3' })
+    mkdirSync(fx.distDir, { recursive: true })
+    writeFileSync(join(fx.distDir, 'updates-manifest-v2-v0.13.0.json'), JSON.stringify({
+      schema: 2,
+      version: '0.13.0',
+      tag: 'v0.13.0',
+      host: '@deepseek-ai/dsh@0.4.0',
+      generatedAt: '2026-12-15T00:00:00.000Z',
+      payload: { file: 'trading-update-v0.13.0.zip', sha256: 'a'.repeat(64), bytes: 100 },
+      packages: [{ name: '@dshtrading/base', version: '0.13.0' }],
+    }, null, 2))
+
+    // When packRuntimePayload packs darwin-arm64 and win32-x64 and mergeRuntimeManifests merges them
+    const packed = packRuntimePayload({
+      tag: 'v0.13.0',
+      targets: ['darwin-arm64', 'win32-x64'],
+      runtimeRoot: fx.runtimeRoot,
+      distDir: fx.distDir,
+      hostManifest: fx.hostManifest,
+    })
+    const merged = mergeRuntimeManifests({
+      dir: fx.distDir,
+      tag: 'v0.13.0',
+      requireTargets: ['darwin-arm64', 'win32-x64'],
+    })
+
+    // Then archives are pruned to their target platform, manifest embeds verified runtime targets, and sidecar metas are removed
+    expect(packed).toHaveLength(2)
+    const macEntries = String(execFileSync('tar', ['-tzf', packed[0].archivePath]))
+    expect(macEntries).toContain('host/node_modules/@img/sharp-darwin-arm64/package.json')
+    expect(macEntries).not.toContain('sharp-win32-x64')
+    expect(macEntries).not.toContain('bin.js.map')
+
+    const updatedManifest = JSON.parse(readFileSync(merged.manifestPath, 'utf8'))
+    expect(updatedManifest.schema).toBe(2)
+    expect(updatedManifest.runtime.nodeVersion).toBe('v24.22.3')
+    expect(updatedManifest.runtime.nodeMajor).toBe(24)
+    expect(updatedManifest.runtime.minNode).toBe('24.20.0')
+    expect(Object.keys(updatedManifest.runtime.targets)).toEqual(['darwin-arm64', 'win32-x64'])
+    expect(updatedManifest.runtime.targets['darwin-arm64'].sha256).toBe(packed[0].meta.sha256)
+    expect(existsSync(packed[0].metaPath)).toBe(false)
+    expect(existsSync(packed[1].metaPath)).toBe(false)
+  })
+
+  it('operator fails closed when a required runtime target is missing or tampered on disk', () => {
+    // Given a packed darwin-arm64 archive whose bytes are tampered before merge
+    const fx = makeRuntimeFixture({ hostPin: '0.4.0' })
+    mkdirSync(fx.distDir, { recursive: true })
+    writeFileSync(join(fx.distDir, 'updates-manifest-v2-v0.13.0.json'), JSON.stringify({
+      schema: 2, version: '0.13.0', tag: 'v0.13.0', host: '@deepseek-ai/dsh@0.4.0',
+      generatedAt: '2026-12-15T00:00:00.000Z',
+      payload: { file: 'trading-update-v0.13.0.zip', sha256: 'a'.repeat(64), bytes: 100 },
+      packages: [{ name: '@dshtrading/base', version: '0.13.0' }],
+    }))
+    const [mac] = packRuntimePayload({
+      tag: 'v0.13.0',
+      targets: ['darwin-arm64'],
+      runtimeRoot: fx.runtimeRoot,
+      distDir: fx.distDir,
+      hostManifest: fx.hostManifest,
+    })
+
+    // When requiring a missing win32-x64 target
+    let missingError = ''
+    try {
+      mergeRuntimeManifests({ dir: fx.distDir, tag: 'v0.13.0', requireTargets: ['darwin-arm64', 'win32-x64'] })
+    } catch (error) {
+      missingError = error instanceof Error ? error.message : String(error)
+    }
+
+    // And when the archive file is corrupted on disk
+    writeFileSync(mac.archivePath, Buffer.from('corrupted'))
+    let tamperError = ''
+    try {
+      mergeRuntimeManifests({ dir: fx.distDir, tag: 'v0.13.0', requireTargets: ['darwin-arm64'] })
+    } catch (error) {
+      tamperError = error instanceof Error ? error.message : String(error)
+    }
+
+    // Then both cases fail closed with explicit diagnostics
+    expect(missingError).toContain('required runtime target missing')
+    expect(tamperError).toContain('size mismatch')
+  })
+})

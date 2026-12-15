@@ -106,6 +106,24 @@ func TestEnvAppendsADshHomeThatTheParentDidNotSet(t *testing.T) {
 	}
 }
 
+func TestEnvInjectsOverlayAndShellCapabilityWhenConfigured(t *testing.T) {
+	host := spec(t, nil)
+	host.RuntimeOverlayDir = filepath.Join(host.Home, "runtime")
+	host.ShellKind = "mygo"
+	host.ShellVersion = "0.12.5"
+	env := host.Env()
+	for key, want := range map[string]string{
+		RuntimeOverlayEnv:    "1",
+		RuntimeOverlayDirEnv: host.RuntimeOverlayDir,
+		ShellKindEnv:         "mygo",
+		ShellVersionEnv:      "0.12.5",
+	} {
+		if got, ok := lookupEnv(env, key); !ok || got != want {
+			t.Errorf("env %s = %q (ok=%v), want %q", key, got, ok, want)
+		}
+	}
+}
+
 func TestFileURLUsesTheTargetPlatformsShape(t *testing.T) {
 	// A file URL keeps forward slashes on every platform, and a Windows drive
 	// path needs the leading slash that makes C:/… the URL path.

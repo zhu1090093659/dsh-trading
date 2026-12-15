@@ -9,6 +9,8 @@ export const DESKTOP_SEED_MARKER = '.dsh-desktop-seed.json'
 const OWN_PACKAGE_NAME = '@dshtrading/client-ui-updater'
 const STAMP_HOST_PATTERN = /@deepseek-ai\/dsh@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/
 
+export type DesktopShellKind = 'electron' | 'mygo'
+
 export interface DesktopSeedMarker {
   stamp?: string
   appVersion?: string
@@ -22,9 +24,20 @@ export interface UpdaterEnvironment {
   desktopMarker: DesktopSeedMarker | undefined
   packagesRoot: string | undefined
   supported: boolean
+  runtimeOverlayDir: string | undefined
+  runtimeOverlaySupported: boolean
+  platformKey: string
+  nodeVersion: string
+  shellKind: DesktopShellKind | undefined
 }
 
-export interface DiscoverOptions {
+export interface DiscoverRuntimeOptions {
+  env?: Readonly<Record<string, string | undefined>>
+  platformKey?: string
+  nodeVersion?: string
+}
+
+export interface DiscoverOptions extends DiscoverRuntimeOptions {
   fromFile?: string
 }
 
@@ -53,7 +66,35 @@ function readJsonObj<T>(file: string): T | undefined {
   }
 }
 
-export function discoverEnvironmentFrom(startFile: string): UpdaterEnvironment {
+function isDirOrParentWritable(targetDir: string): boolean {
+  let cursor = path.resolve(targetDir)
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (fs.existsSync(cursor)) {
+      try {
+        fs.accessSync(cursor, fs.constants.W_OK)
+        return true
+      } catch {
+        return false
+      }
+    }
+    const parent = path.dirname(cursor)
+    if (parent === cursor) break
+    cursor = parent
+  }
+  return false
+}
+
+function parseShellKind(raw: string | undefined): DesktopShellKind | undefined {
+  const trimmed = raw?.trim().toLowerCase()
+  return trimmed === 'electron' || trimmed === 'mygo' ? trimmed : undefined
+}
+
+export function discoverEnvironmentFrom(startFile: string, options: DiscoverRuntimeOptions = {}): UpdaterEnvironment {
+  const envVars = options.env ?? process.env
+  const platformKey = options.platformKey ?? `${process.platform}-${process.arch}`
+  const nodeVersion = options.nodeVersion ?? process.versions.node
+  const shellKind = parseShellKind(envVars.DSH_DESKTOP_SHELL_KIND)
+
   const familyVersion = walkUp(startFile, 12, (dir) => {
     const pkg = readJsonObj<{ name?: string; version?: string }>(path.join(dir, 'package.json'))
     return pkg?.name === OWN_PACKAGE_NAME && typeof pkg.version === 'string' ? pkg.version : undefined
@@ -66,9 +107,31 @@ export function discoverEnvironmentFrom(startFile: string): UpdaterEnvironment {
   if (packagesRoot !== undefined && fs.existsSync(packagesRoot)) {
     try { fs.accessSync(packagesRoot, fs.constants.W_OK); writable = true } catch {}
   }
-  return { familyVersion, hostVersion, profileRoot, desktopMarker, packagesRoot, supported: profileRoot !== undefined && writable }
+  const supported = profileRoot !== undefined && writable
+
+  let runtimeOverlayDir: string | undefined
+  if (supported && envVars.DSH_DESKTOP_RUNTIME_OVERLAY?.trim() === '1') {
+    const rawOverlayDir = envVars.DSH_DESKTOP_RUNTIME_OVERLAY_DIR?.trim()
+    if (rawOverlayDir && isDirOrParentWritable(rawOverlayDir)) {
+      runtimeOverlayDir = path.resolve(rawOverlayDir)
+    }
+  }
+
+  return {
+    familyVersion,
+    hostVersion,
+    profileRoot,
+    desktopMarker,
+    packagesRoot,
+    supported,
+    runtimeOverlayDir,
+    runtimeOverlaySupported: supported && runtimeOverlayDir !== undefined,
+    platformKey,
+    nodeVersion,
+    shellKind,
+  }
 }
 
 export function discoverEnvironment(options: DiscoverOptions = {}): UpdaterEnvironment {
-  return discoverEnvironmentFrom(options.fromFile ?? fileURLToPath(import.meta.url))
+  return discoverEnvironmentFrom(options.fromFile ?? fileURLToPath(import.meta.url), options)
 }

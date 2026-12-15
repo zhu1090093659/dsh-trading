@@ -8,9 +8,13 @@ import { unzipSync } from 'fflate'
 import type { UpdaterEnvironment } from './environment.ts'
 import {
   fetchRecentReleases, GithubRateLimitError, manifestAssetName, normalizeHostVersion,
-  parseUpdateManifest, payloadAssetName, type FetchReleaseOptions, type ReleaseInfo, type UpdateManifest,
+  parseUpdateManifest, pickInstallerAssetUrl, type FetchReleaseOptions, type ReleaseInfo, type UpdateManifest,
 } from './github.ts'
 import { extractReleaseNotes } from './notes.ts'
+import {
+  activateStagedRuntimeOverlay, downloadRuntimeArchive, extractAndVerifyRuntimeArchive,
+  isNodeCompatibleForRuntime, readPendingOverlayVersion,
+} from './runtime-overlay-install.ts'
 import { compareVersions, isNewerVersion, parseVersion, type SemVer } from './semver.ts'
 
 export class UpdaterError extends Error {
@@ -19,6 +23,8 @@ export class UpdaterError extends Error {
 
 export type UpdaterApplyPhase = 'idle' | 'running' | 'done' | 'error'
 export type UpdaterApplyStep = 'prepare' | 'download' | 'verify' | 'install'
+export type UpdaterUpdateMode = 'plugins' | 'runtime' | 'manual'
+export type UpdaterManualReason = 'host_upgrade' | 'node_upgrade' | 'shell_unsupported' | 'payload_missing'
 
 export interface UpdaterChangelogEntry {
   version: string; tagName: string; publishedAt: string | undefined; notes: string; url: string
@@ -28,6 +34,10 @@ export interface UpdaterLatest {
   version: string; tagName: string; name: string; notes: string; url: string
   publishedAt: string | undefined
   payloadAvailable: boolean
+  updateMode?: UpdaterUpdateMode | undefined
+  runtimePayloadBytes?: number | undefined
+  manualReason?: UpdaterManualReason | undefined
+  installerUrl?: string | undefined
   hostUpgradeRequired?: boolean
   requiredHostVersion?: string | undefined
   changelog?: UpdaterChangelogEntry[]
@@ -40,6 +50,7 @@ export interface UpdaterCheckState {
 
 export interface UpdaterApplyState {
   phase: UpdaterApplyPhase; step: UpdaterApplyStep | undefined
+  mode?: 'plugins' | 'runtime' | undefined
   startedAt: string | undefined; finishedAt: string | undefined
   targetVersion: string | undefined; updated: string[]; skippedCount: number; error: string | undefined
 }
@@ -51,7 +62,7 @@ export interface UpdaterProgress {
 export interface UpdaterSnapshot {
   environment: {
     familyVersion: string; hostVersion: string | undefined; appVersion: string | undefined
-    profileRoot: string | undefined; supported: boolean
+    profileRoot: string | undefined; supported: boolean; runtimeOverlaySupported?: boolean
   }
   settings: { autoInstall: boolean }
   check: UpdaterCheckState
@@ -81,7 +92,7 @@ const SWAP_RETRY_DELAY_MS = 300
 const TRANSIENT_FS_CODES = new Set(['EPERM', 'EBUSY', 'ENOTEMPTY', 'EACCES'])
 
 const applyIdle = (): UpdaterApplyState => ({
-  phase: 'idle', step: undefined, startedAt: undefined, finishedAt: undefined,
+  phase: 'idle', step: undefined, mode: undefined, startedAt: undefined, finishedAt: undefined,
   targetVersion: undefined, updated: [], skippedCount: 0, error: undefined,
 })
 
@@ -211,8 +222,21 @@ export class UpdaterService {
     }
     if (latest.requiredHostVersion !== undefined) {
       const host = this.hostCompatibility(latest.requiredHostVersion)
-      if (!host.compatible && (next.payloadAvailable !== false || next.hostUpgradeRequired !== true)) {
-        next = { ...next, payloadAvailable: false, hostUpgradeRequired: true }
+      if (!host.compatible) {
+        const canRunOverlay = latest.updateMode === 'runtime' && this.env.runtimeOverlaySupported
+        if (canRunOverlay) {
+          if (next.payloadAvailable !== true || next.hostUpgradeRequired !== true) {
+            next = { ...next, payloadAvailable: true, hostUpgradeRequired: true, updateMode: 'runtime' }
+          }
+        } else if (next.payloadAvailable !== false || next.hostUpgradeRequired !== true || next.updateMode === 'runtime') {
+          next = {
+            ...next,
+            payloadAvailable: false,
+            hostUpgradeRequired: true,
+            updateMode: 'manual',
+            manualReason: next.manualReason ?? (latest.updateMode === 'runtime' ? 'shell_unsupported' : 'host_upgrade'),
+          }
+        }
       }
     }
     return next
@@ -284,20 +308,58 @@ export class UpdaterService {
   }
 
   private async inspectLatest(release: ReleaseInfo, releases: readonly ReleaseInfo[]): Promise<UpdaterLatest> {
+    const installerUrl = pickInstallerAssetUrl(release, this.env.platformKey, this.env.shellKind)
     const base = {
       version: release.version ?? '', tagName: release.tagName, name: release.name,
       notes: extractReleaseNotes(release.notes), url: release.url, publishedAt: release.publishedAt,
       changelog: this.buildChangelog(releases, release.version),
+      ...(installerUrl !== undefined ? { installerUrl } : {}),
     }
-    const unavailable = { ...base, payloadAvailable: false, hostUpgradeRequired: false, requiredHostVersion: undefined }
+    const unavailable: UpdaterLatest = {
+      ...base, payloadAvailable: false, updateMode: 'manual', manualReason: 'payload_missing',
+      hostUpgradeRequired: false, requiredHostVersion: undefined,
+    }
     const manifestAsset = release.assets.find((a) => a.name === manifestAssetName(release.tagName))
-    const hasPayload = release.assets.some((a) => a.name === payloadAssetName(release.tagName))
-    if (!manifestAsset || !hasPayload) return unavailable
+    if (!manifestAsset) return unavailable
     try {
       const manifest = parseUpdateManifest(await this.downloadText(this.options.github?.fetchImpl ?? fetch, manifestAsset.url))
       if (manifest.version !== base.version || manifest.tag !== release.tagName) return unavailable
       const host = this.hostCompatibility(manifest.host)
-      return { ...base, payloadAvailable: host.compatible, hostUpgradeRequired: !host.compatible, requiredHostVersion: host.requiredVersion }
+      if (host.compatible) {
+        const hasPayload = release.assets.some((a) => a.name === manifest.payload.file)
+        if (!hasPayload) {
+          return { ...unavailable, requiredHostVersion: host.requiredVersion }
+        }
+        return {
+          ...base, payloadAvailable: true, updateMode: 'plugins',
+          hostUpgradeRequired: false, requiredHostVersion: host.requiredVersion,
+        }
+      }
+
+      const runtimeTarget = manifest.runtime?.targets[this.env.platformKey]
+      const hasRuntimeAsset = runtimeTarget !== undefined && release.assets.some((a) => a.name === runtimeTarget.file)
+      if (!manifest.runtime || !runtimeTarget || !hasRuntimeAsset) {
+        return {
+          ...base, payloadAvailable: false, updateMode: 'manual', manualReason: 'host_upgrade',
+          hostUpgradeRequired: true, requiredHostVersion: host.requiredVersion,
+        }
+      }
+      if (!this.env.runtimeOverlaySupported) {
+        return {
+          ...base, payloadAvailable: false, updateMode: 'manual', manualReason: 'shell_unsupported',
+          hostUpgradeRequired: true, requiredHostVersion: host.requiredVersion,
+        }
+      }
+      if (!isNodeCompatibleForRuntime(this.env.nodeVersion, manifest.runtime.nodeMajor, manifest.runtime.minNode)) {
+        return {
+          ...base, payloadAvailable: false, updateMode: 'manual', manualReason: 'node_upgrade',
+          hostUpgradeRequired: true, requiredHostVersion: host.requiredVersion,
+        }
+      }
+      return {
+        ...base, payloadAvailable: true, updateMode: 'runtime', runtimePayloadBytes: runtimeTarget.bytes,
+        hostUpgradeRequired: true, requiredHostVersion: host.requiredVersion,
+      }
     } catch (error) {
       this.log('manifest inspect failed: ' + (error instanceof Error ? error.message : String(error)))
       return unavailable
@@ -308,17 +370,19 @@ export class UpdaterService {
     if (this.disposed || !this.autoInstall || !this.env.supported || !this.env.profileRoot || !this.env.packagesRoot) return
     if (this.applyInFlight || this.applyState.phase === 'running' || this.checkState.status !== 'ok') return
     const latest = this.reconcileLatest(this.checkState.latest)
-    if (!latest || !this.availabilityOf(latest) || latest.hostUpgradeRequired || !latest.payloadAvailable) return
+    if (!latest || !this.availabilityOf(latest) || !latest.payloadAvailable) return
+    if (latest.updateMode === 'runtime' && !this.env.runtimeOverlaySupported) return
     if (this.autoApplyAttemptedVersion === latest.version) return
-    this.log(`auto-update starting for ${latest.tagName}`)
+    this.log(`auto-update starting for ${latest.tagName} (${latest.updateMode ?? 'plugins'})`)
     this.beginApply(latest)
   }
 
   private beginApply(target: UpdaterLatest): void {
     this.applyInFlight = true
     this.autoApplyAttemptedVersion = target.version
+    const mode: 'plugins' | 'runtime' = target.updateMode === 'runtime' ? 'runtime' : 'plugins'
     this.applyState = {
-      phase: 'running', step: 'prepare', startedAt: new Date(this.now()).toISOString(),
+      phase: 'running', step: 'prepare', mode, startedAt: new Date(this.now()).toISOString(),
       finishedAt: undefined, targetVersion: target.version, updated: [], skippedCount: 0, error: undefined,
     }
     this.progress = undefined
@@ -340,11 +404,11 @@ export class UpdaterService {
     if (this.checkState.status !== 'ok' || !latest || !this.availabilityOf(latest)) {
       throw new UpdaterError('UPDATER_NO_UPDATE', 'no newer release is available')
     }
-    if (latest.hostUpgradeRequired === true) {
-      throw new UpdaterError('UPDATER_HOST_UPGRADE_REQUIRED',
-        `release ${latest.tagName} requires host ${latest.requiredHostVersion ?? 'unknown'}, current host is ${this.env.hostVersion ?? 'unknown'}; download the full installer`)
-    }
     if (latest.payloadAvailable !== true) {
+      if (latest.hostUpgradeRequired === true) {
+        throw new UpdaterError('UPDATER_HOST_UPGRADE_REQUIRED',
+          `release ${latest.tagName} requires host ${latest.requiredHostVersion ?? 'unknown'}, current host is ${this.env.hostVersion ?? 'unknown'}; download the full installer`)
+      }
       throw new UpdaterError('UPDATER_PAYLOAD_UNAVAILABLE', 'this release does not carry the incremental payload')
     }
     this.beginApply(latest)
@@ -368,9 +432,10 @@ export class UpdaterService {
     }
     const host = this.hostCompatibility(manifest.host)
     if (!host.compatible) {
-      throw new UpdaterError('UPDATER_HOST_UPGRADE_REQUIRED',
-        `release ${manifest.tag} requires host ${host.requiredVersion ?? manifest.host}, current host is ${this.env.hostVersion ?? 'unknown'}; download the full installer`)
+      await this.runRuntimeOverlayApply(target, release, manifest, fetchImpl, host.requiredVersion)
+      return
     }
+    this.applyState = { ...this.applyState, mode: 'plugins' }
     const payloadAsset = release.assets.find((a) => a.name === manifest.payload.file)
     if (!payloadAsset) throw new UpdaterError('UPDATER_PAYLOAD_UNAVAILABLE', 'payload zip asset missing')
 
@@ -420,11 +485,83 @@ export class UpdaterService {
 
     for (const swap of swapped) rmRf(swap.backup)
     this.applyState = {
-      phase: 'done', step: undefined, startedAt: this.applyState.startedAt, finishedAt: new Date(this.now()).toISOString(),
+      phase: 'done', step: undefined, mode: 'plugins', startedAt: this.applyState.startedAt, finishedAt: new Date(this.now()).toISOString(),
       targetVersion: target.version, updated, skippedCount, error: undefined,
     }
     this.reconcilePersistedAvailability()
     this.log(`update applied: ${updated.length} package(s) -> ${target.version} (restart to activate)`)
+  }
+
+  private async runRuntimeOverlayApply(
+    target: UpdaterLatest,
+    release: ReleaseInfo,
+    manifest: UpdateManifest,
+    fetchImpl: typeof fetch,
+    requiredHostVersion: string | undefined,
+  ): Promise<void> {
+    const overlayDir = this.env.runtimeOverlayDir
+    const runtimeBlock = manifest.runtime
+    const runtimeTarget = runtimeBlock?.targets[this.env.platformKey]
+    const runtimeAsset = runtimeTarget === undefined ? undefined : release.assets.find((a) => a.name === runtimeTarget.file)
+    if (!this.env.runtimeOverlaySupported || !overlayDir || !runtimeBlock || !runtimeTarget || !runtimeAsset) {
+      throw new UpdaterError('UPDATER_HOST_UPGRADE_REQUIRED',
+        `release ${manifest.tag} requires host ${requiredHostVersion ?? manifest.host}, current host is ${this.env.hostVersion ?? 'unknown'}; download the full installer`)
+    }
+    if (!isNodeCompatibleForRuntime(this.env.nodeVersion, runtimeBlock.nodeMajor, runtimeBlock.minNode)) {
+      throw new UpdaterError('UPDATER_HOST_UPGRADE_REQUIRED',
+        `release ${manifest.tag} requires Node ${runtimeBlock.minNode ?? runtimeBlock.nodeVersion} (major ${runtimeBlock.nodeMajor}), current Node is ${this.env.nodeVersion}; download the full installer`)
+    }
+
+    this.applyState = { ...this.applyState, mode: 'runtime', step: 'download' }
+    const stagingBase = path.join(overlayDir, 'staging', `runtime-${process.pid}-${this.now()}`)
+    const archivePath = path.join(stagingBase, runtimeTarget.file)
+    const extractDir = path.join(stagingBase, 'extracted')
+    const makeError = (code: string, message: string) => new UpdaterError(code, message)
+    try {
+      await downloadRuntimeArchive({
+        fetchImpl,
+        asset: runtimeAsset,
+        target: runtimeTarget,
+        destPath: archivePath,
+        onProgress: (bytes, total, percent) => {
+          this.progress = { step: 'download', bytes, total, percent }
+        },
+        makeError,
+      })
+      this.log(`runtime archive downloaded: ${runtimeTarget.bytes} bytes, sha256 ok`)
+
+      this.applyState = { ...this.applyState, step: 'verify' }
+      this.progress = { step: 'verify', bytes: undefined, total: undefined, percent: undefined }
+      await extractAndVerifyRuntimeArchive({
+        archivePath,
+        stagingDir: extractDir,
+        expectedHost: manifest.host,
+        makeError,
+      })
+
+      this.applyState = { ...this.applyState, step: 'install' }
+      this.progress = { step: 'install', bytes: undefined, total: undefined, percent: undefined }
+      await activateStagedRuntimeOverlay({
+        overlayDir,
+        stagingDir: extractDir,
+        version: manifest.version,
+        tag: manifest.tag,
+        host: manifest.host,
+        runtime: runtimeBlock,
+        now: this.now,
+        renameWithRetry: (from, to) => renameWithRetry(from, to, this.log),
+      })
+    } finally {
+      rmRf(stagingBase)
+    }
+
+    this.applyState = {
+      phase: 'done', step: undefined, mode: 'runtime', startedAt: this.applyState.startedAt,
+      finishedAt: new Date(this.now()).toISOString(), targetVersion: target.version,
+      updated: [manifest.host, ...manifest.packages.map((p) => p.name)], skippedCount: 0, error: undefined,
+    }
+    this.reconcilePersistedAvailability()
+    this.log(`runtime overlay staged: ${manifest.tag} (${manifest.host}, restart to activate)`)
   }
 
   private installedVersionOf(packageDir: string): string {
@@ -434,11 +571,16 @@ export class UpdaterService {
     } catch { return 'missing' }
   }
 
-  /** Live on-disk family version (BUG-345). */
+  /** Live on-disk family version (BUG-345), including staged pending runtime overlays. */
   private installedFamilyVersion(): string {
-    if (this.env.packagesRoot === undefined) return this.env.familyVersion
-    const installed = this.installedVersionOf(path.join(this.env.packagesRoot, 'client-ui-updater'))
-    return installed === 'unknown' || installed === 'missing' ? this.env.familyVersion : installed
+    const onDisk = this.env.packagesRoot === undefined
+      ? this.env.familyVersion
+      : (() => {
+          const installed = this.installedVersionOf(path.join(this.env.packagesRoot, 'client-ui-updater'))
+          return installed === 'unknown' || installed === 'missing' ? this.env.familyVersion : installed
+        })()
+    const pendingOverlay = readPendingOverlayVersion(this.env.runtimeOverlayDir)
+    return pendingOverlay !== undefined && isNewerVersion(pendingOverlay, onDisk) ? pendingOverlay : onDisk
   }
 
   private availabilityOf(latest: UpdaterLatest | undefined): boolean {
@@ -525,11 +667,17 @@ export class UpdaterService {
   }
 
   private pendingRestartVersion(): string | undefined {
-    if (this.applyState.phase === 'done' && this.applyState.targetVersion && isNewerVersion(this.applyState.targetVersion, this.env.familyVersion)) {
-      return this.applyState.targetVersion
+    const candidates = [
+      this.applyState.phase === 'done' ? this.applyState.targetVersion : undefined,
+      this.installedFamilyVersion(),
+      readPendingOverlayVersion(this.env.runtimeOverlayDir),
+    ]
+    let best: string | undefined
+    for (const version of candidates) {
+      if (version === undefined || !isNewerVersion(version, this.env.familyVersion)) continue
+      if (best === undefined || isNewerVersion(version, best)) best = version
     }
-    const onDisk = this.installedFamilyVersion()
-    return isNewerVersion(onDisk, this.env.familyVersion) ? onDisk : undefined
+    return best
   }
 
   snapshot(): UpdaterSnapshot {
@@ -538,7 +686,8 @@ export class UpdaterService {
     return {
       environment: {
         familyVersion: this.env.familyVersion, hostVersion: this.env.hostVersion,
-        appVersion: this.env.desktopMarker?.appVersion, profileRoot: this.env.profileRoot, supported: this.env.supported,
+        appVersion: this.env.desktopMarker?.appVersion, profileRoot: this.env.profileRoot,
+        supported: this.env.supported, runtimeOverlaySupported: this.env.runtimeOverlaySupported,
       },
       settings: { autoInstall: this.autoInstall },
       check: { ...this.checkState, latest, available: this.availabilityOf(latest) },

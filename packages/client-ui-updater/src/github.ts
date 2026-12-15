@@ -1,6 +1,7 @@
 /**
  * GitHub Releases client and schema-v2 update manifest validator.
  */
+import type { DesktopShellKind } from './environment.ts'
 import { compareVersions, parseVersion } from './semver.ts'
 
 export class GithubRateLimitError extends Error {
@@ -33,6 +34,19 @@ export interface FetchReleaseOptions {
   stopAtVersion?: string
 }
 
+export interface RuntimeTargetPayload {
+  file: string
+  sha256: string
+  bytes: number
+}
+
+export interface RuntimeManifestBlock {
+  nodeVersion: string
+  nodeMajor: number
+  minNode?: string | undefined
+  targets: Record<string, RuntimeTargetPayload>
+}
+
 export interface UpdateManifest {
   schema: 2
   version: string
@@ -40,14 +54,17 @@ export interface UpdateManifest {
   host: string
   generatedAt: string
   payload: { file: string; sha256: string; bytes: number }
+  runtime?: RuntimeManifestBlock | undefined
   packages: Array<{ name: string; version: string }>
 }
 
 export const GITHUB_API_BASE = 'https://api.github.com'
 export const manifestAssetName = (tagName: string): string => `updates-manifest-v2-${tagName}.json`
 export const payloadAssetName = (tagName: string): string => `trading-update-${tagName}.zip`
+export const runtimePayloadAssetName = (tagName: string, platformKey: string): string => `runtime-update-${tagName}-${platformKey}.tar.gz`
 
 const HOST_SEMVER_RE = /^(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/
+const SHA256_RE = /^[0-9a-f]{64}$/i
 
 export function normalizeHostVersion(raw: string | undefined): string | undefined {
   if (typeof raw !== 'string') return undefined
@@ -55,6 +72,32 @@ export function normalizeHostVersion(raw: string | undefined): string | undefine
   if (!trimmed) return undefined
   const version = trimmed.startsWith('@deepseek-ai/dsh@') ? trimmed.slice('@deepseek-ai/dsh@'.length) : trimmed
   return HOST_SEMVER_RE.exec(version)?.[1]
+}
+
+export function pickInstallerAssetUrl(
+  release: ReleaseInfo,
+  platformKey: string,
+  shellKind: DesktopShellKind | undefined,
+): string | undefined {
+  const version = release.version
+  if (!version) return undefined
+  const candidates: string[] = []
+  if (platformKey === 'darwin-arm64') {
+    if (shellKind === 'mygo') {
+      candidates.push(`dsh-trading-desktop-${version}-arm64.dmg`, `dsh-trading-desktop-${version}-mac-arm64.dmg`)
+    } else {
+      candidates.push(`dsh-trading-desktop-${version}-mac-arm64.dmg`, `dsh-trading-desktop-${version}-arm64.dmg`)
+    }
+  } else if (platformKey === 'darwin-x64') {
+    candidates.push(`dsh-trading-desktop-${version}-mac-x64.dmg`)
+  } else if (platformKey === 'win32-x64') {
+    candidates.push(`dsh-trading-desktop-${version}-win-x64.exe`)
+  }
+  for (const name of candidates) {
+    const asset = release.assets.find((a) => a.name === name)
+    if (asset) return asset.url
+  }
+  return undefined
 }
 
 function parseAsset(raw: unknown): ReleaseAsset | undefined {
@@ -147,6 +190,44 @@ export async function fetchRecentReleases(options: FetchReleaseOptions): Promise
   return collected
 }
 
+function parseRuntimeBlock(raw: unknown): RuntimeManifestBlock {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new Error('updates-manifest runtime block malformed')
+  }
+  const r = raw as Record<string, unknown>
+  if (typeof r.nodeVersion !== 'string' || !r.nodeVersion.trim()) {
+    throw new Error('updates-manifest runtime nodeVersion malformed')
+  }
+  if (typeof r.nodeMajor !== 'number' || !Number.isInteger(r.nodeMajor) || r.nodeMajor <= 0) {
+    throw new Error('updates-manifest runtime nodeMajor malformed')
+  }
+  let minNode: string | undefined
+  if (r.minNode !== undefined) {
+    if (typeof r.minNode !== 'string' || parseVersion(r.minNode) === undefined) {
+      throw new Error('updates-manifest runtime minNode malformed')
+    }
+    minNode = r.minNode.trim()
+  }
+  if (!r.targets || typeof r.targets !== 'object' || Array.isArray(r.targets)) {
+    throw new Error('updates-manifest runtime targets malformed')
+  }
+  const targets: Record<string, RuntimeTargetPayload> = {}
+  for (const [key, value] of Object.entries(r.targets as Record<string, unknown>)) {
+    if (!value || typeof value !== 'object') throw new Error(`updates-manifest runtime target ${key} malformed`)
+    const t = value as { file?: unknown; sha256?: unknown; bytes?: unknown }
+    if (typeof t.file !== 'string' || !t.file.trim() || typeof t.sha256 !== 'string' || !SHA256_RE.test(t.sha256) || typeof t.bytes !== 'number' || t.bytes <= 0) {
+      throw new Error(`updates-manifest runtime target ${key} malformed`)
+    }
+    targets[key] = { file: t.file, sha256: t.sha256.toLowerCase(), bytes: t.bytes }
+  }
+  return {
+    nodeVersion: r.nodeVersion.trim(),
+    nodeMajor: r.nodeMajor,
+    ...(minNode !== undefined ? { minNode } : {}),
+    targets,
+  }
+}
+
 export function parseUpdateManifest(text: string): UpdateManifest {
   const raw = JSON.parse(text) as Record<string, unknown>
   if (raw.schema !== 2) throw new Error('unsupported updates-manifest schema')
@@ -164,6 +245,7 @@ export function parseUpdateManifest(text: string): UpdateManifest {
     return { name: e.name, version: e.version }
   })
   if (typeof raw.version !== 'string' || typeof raw.tag !== 'string') throw new Error('updates-manifest version/tag missing')
+  const runtime = raw.runtime === undefined ? undefined : parseRuntimeBlock(raw.runtime)
   return {
     schema: 2,
     version: raw.version,
@@ -171,6 +253,7 @@ export function parseUpdateManifest(text: string): UpdateManifest {
     host: raw.host.trim(),
     generatedAt: typeof raw.generatedAt === 'string' ? raw.generatedAt : '',
     payload,
+    ...(runtime !== undefined ? { runtime } : {}),
     packages,
   }
 }

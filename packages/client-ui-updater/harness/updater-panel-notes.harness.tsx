@@ -296,6 +296,153 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
       pendingVersion: '0.10.3',
     }
   },
+  setRuntimeUpgradeAvailableScenario: () => {
+    activeSnapshot = {
+      ...activeSnapshot,
+      environment: { ...activeSnapshot.environment, familyVersion: '0.12.5', hostVersion: '0.3.0-rc.1', appVersion: '0.12.5', runtimeOverlaySupported: true },
+      settings: { autoInstall: false },
+      check: {
+        ...activeSnapshot.check,
+        available: true,
+        latest: {
+          version: '0.13.0',
+          tagName: 'v0.13.0',
+          name: 'dsh-trading v0.13.0',
+          notes: MULTI_VERSION_NOTES_100,
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.13.0',
+          publishedAt: '2026-12-15T06:00:00.000Z',
+          payloadAvailable: true,
+          updateMode: 'runtime',
+          runtimePayloadBytes: 128 * 1024 * 1024,
+          hostUpgradeRequired: true,
+          requiredHostVersion: '0.4.0',
+          changelog: [
+            {
+              version: '0.13.0',
+              tagName: 'v0.13.0',
+              publishedAt: '2026-12-15T06:00:00.000Z',
+              notes: MULTI_VERSION_NOTES_100,
+              url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.13.0',
+            },
+          ],
+        },
+      },
+      apply: {
+        phase: 'idle',
+        step: undefined,
+        mode: undefined,
+        startedAt: undefined,
+        finishedAt: undefined,
+        targetVersion: undefined,
+        updated: [],
+        skippedCount: 0,
+        error: undefined,
+      },
+      progress: undefined,
+      restartRequired: false,
+      pendingVersion: undefined,
+    }
+  },
+  setRuntimeDownloadingScenario: () => {
+    activeSnapshot = {
+      ...activeSnapshot,
+      environment: { ...activeSnapshot.environment, familyVersion: '0.12.5', hostVersion: '0.3.0-rc.1', appVersion: '0.12.5', runtimeOverlaySupported: true },
+      settings: { autoInstall: true },
+      check: {
+        ...activeSnapshot.check,
+        available: true,
+        latest: {
+          version: '0.13.0',
+          tagName: 'v0.13.0',
+          name: 'dsh-trading v0.13.0',
+          notes: MULTI_VERSION_NOTES_100,
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.13.0',
+          publishedAt: '2026-12-15T06:00:00.000Z',
+          payloadAvailable: true,
+          updateMode: 'runtime',
+          runtimePayloadBytes: 128 * 1024 * 1024,
+          hostUpgradeRequired: true,
+          requiredHostVersion: '0.4.0',
+          changelog: [
+            {
+              version: '0.13.0',
+              tagName: 'v0.13.0',
+              publishedAt: '2026-12-15T06:00:00.000Z',
+              notes: MULTI_VERSION_NOTES_100,
+              url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.13.0',
+            },
+          ],
+        },
+      },
+      apply: {
+        phase: 'running',
+        step: 'download',
+        mode: 'runtime',
+        startedAt: '2026-12-15T06:01:00.000Z',
+        finishedAt: undefined,
+        targetVersion: '0.13.0',
+        updated: [],
+        skippedCount: 0,
+        error: undefined,
+      },
+      progress: {
+        step: 'download',
+        bytes: 58 * 1024 * 1024,
+        total: 128 * 1024 * 1024,
+        percent: 45,
+      },
+      restartRequired: false,
+      pendingVersion: undefined,
+    }
+  },
+  setShellUnsupportedDirectInstallerScenario: () => {
+    activeSnapshot = {
+      ...activeSnapshot,
+      environment: { ...activeSnapshot.environment, familyVersion: '0.12.4', hostVersion: '0.3.0-rc.1', appVersion: '0.12.4', runtimeOverlaySupported: false },
+      settings: { autoInstall: true },
+      check: {
+        ...activeSnapshot.check,
+        available: true,
+        latest: {
+          version: '0.13.0',
+          tagName: 'v0.13.0',
+          name: 'dsh-trading v0.13.0',
+          notes: MULTI_VERSION_NOTES_100,
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.13.0',
+          publishedAt: '2026-12-15T06:00:00.000Z',
+          payloadAvailable: false,
+          updateMode: 'manual',
+          manualReason: 'shell_unsupported',
+          installerUrl: 'https://github.com/zhu1090093659/dsh-trading/releases/download/v0.13.0/dsh-trading-desktop-0.13.0-arm64.dmg',
+          hostUpgradeRequired: true,
+          requiredHostVersion: '0.4.0',
+          changelog: [
+            {
+              version: '0.13.0',
+              tagName: 'v0.13.0',
+              publishedAt: '2026-12-15T06:00:00.000Z',
+              notes: MULTI_VERSION_NOTES_100,
+              url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.13.0',
+            },
+          ],
+        },
+      },
+      apply: {
+        phase: 'idle',
+        step: undefined,
+        mode: undefined,
+        startedAt: undefined,
+        finishedAt: undefined,
+        targetVersion: undefined,
+        updated: [],
+        skippedCount: 0,
+        error: undefined,
+      },
+      progress: undefined,
+      restartRequired: false,
+      pendingVersion: undefined,
+    }
+  },
   setUpToDateScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
@@ -452,6 +599,71 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
         return {
           ok,
           detail: 'alert=' + (alert?.textContent ?? 'none') + ' retry=' + Boolean(retryBtn),
+        };
+      })()`,
+    },
+    {
+      name: '08-runtime-upgrade-available',
+      run: `(() => {
+        __h.applyTheme(false);
+        __h.setRuntimeUpgradeAvailableScenario();
+        const btn = [...document.querySelectorAll('button')].find((el) => el.textContent === '重试' || el.textContent === '检查更新');
+        btn?.click();
+        return new Promise((r) => setTimeout(r, 60));
+      })()`,
+      expect: `(() => {
+        const text = document.body.innerText;
+        const frameRect = __h.getFrameEl().getBoundingClientRect();
+        const notice = [...document.querySelectorAll('[role="status"]')].find((el) => el.textContent?.includes('含底层宿主升级（0.4.0，约 128 MB）'));
+        const applyBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === '立即更新');
+        const cardEl = notice?.closest('div');
+        const cardFits = Boolean(cardEl && cardEl.getBoundingClientRect().bottom <= frameRect.bottom + 1);
+        return {
+          ok: Boolean(notice && applyBtn && cardFits && __h.checkNoHorizontalOverflow()),
+          detail: 'notice=' + Boolean(notice) + ' applyBtn=' + Boolean(applyBtn) + ' cardFits=' + cardFits + ' hasText=' + text.includes('128 MB'),
+        };
+      })()`,
+    },
+    {
+      name: '09-runtime-downloading',
+      run: `(() => {
+        __h.applyTheme(false);
+        __h.setRuntimeDownloadingScenario();
+        return __h.clickCheckNow();
+      })()`,
+      expect: `(() => {
+        const text = document.body.innerText;
+        const bar = document.querySelector('[role="progressbar"]');
+        const ok = text.includes('正在下载运行时更新包…') && text.includes('45%（58 MB / 128 MB）') && bar?.getAttribute('aria-valuenow') === '45' && __h.checkNoHorizontalOverflow();
+        return {
+          ok,
+          detail: 'label=' + text.includes('正在下载运行时更新包…') + ' bytes=' + text.includes('45%（58 MB / 128 MB）'),
+        };
+      })()`,
+    },
+    {
+      name: '10-shell-unsupported-direct-installer',
+      run: `(() => {
+        __h.applyTheme(false);
+        __h.setShellUnsupportedDirectInstallerScenario();
+        return new Promise((r) => {
+          setTimeout(() => {
+            const btn = [...document.querySelectorAll('button')].find((el) => el.textContent === '检查更新');
+            btn?.click();
+            setTimeout(r, 60);
+          }, 1300);
+        });
+      })()`,
+      expect: `(() => {
+        const text = document.body.innerText;
+        const frameRect = __h.getFrameEl().getBoundingClientRect();
+        const notice = [...document.querySelectorAll('[role="status"]')].find((el) => el.textContent?.includes('当前桌面应用壳较旧'));
+        const directLink = [...document.querySelectorAll('a')].find((a) => a.textContent === '下载安装包');
+        const cardEl = notice?.closest('div');
+        const cardFits = Boolean(cardEl && cardEl.getBoundingClientRect().bottom <= frameRect.bottom + 1);
+        return {
+          ok: Boolean(notice && directLink && directLink.getAttribute('href')?.endsWith('.dmg') && cardFits && __h.checkNoHorizontalOverflow()),
+          detail: 'notice=' + Boolean(notice) + ' directLink=' + Boolean(directLink) + ' cardFits=' + cardFits + ' textOk=' + text.includes('之后跨宿主升级即可在应用内自动完成'),
         };
       })()`,
     },

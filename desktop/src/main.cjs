@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const rt = require('./runtime.cjs');
+const overlay = require('./runtime-overlay.cjs');
 const px = require('./proxy.cjs');
 
 const READY_TIMEOUT_MS = 180000;
@@ -31,7 +32,16 @@ function pushLogLine(line) {
 }
 
 function childEnv(home, nodeHome, primaryRuntime, proxyOverlay = {}) {
-  const env = { ...process.env, ...proxyOverlay, DSH_HOME: home, DSH_DESKTOP_SHELL_PID: String(process.pid) };
+  const env = {
+    ...process.env,
+    ...proxyOverlay,
+    DSH_HOME: home,
+    DSH_DESKTOP_SHELL_PID: String(process.pid),
+    DSH_DESKTOP_RUNTIME_OVERLAY: '1',
+    DSH_DESKTOP_RUNTIME_OVERLAY_DIR: overlay.overlayRootDir(home),
+    DSH_DESKTOP_SHELL_KIND: 'electron',
+    DSH_DESKTOP_SHELL_VERSION: app.getVersion(),
+  };
   if (primaryRuntime !== undefined) env.DSH_PRIMARY_RUNTIME = primaryRuntime;
   const nodeBinDir = process.platform === 'win32' ? nodeHome : path.join(nodeHome, 'bin');
   env.PATH = nodeBinDir + path.delimiter + (env.PATH || env.Path || '');
@@ -146,54 +156,81 @@ async function recoverHost(plan) {
   try { await boot(); } catch (error) { const msg = errMsg(error); pushLogLine('[desktop] host restart failed: ' + msg); await showError(msg); }
 }
 
-async function bootOnce() {
+async function bootOnce(allowOverlayFallback = true) {
   bootUrls.reset();
-  const runtime = rt.resolveRuntimePaths(resourcesRoot(), process.platform, process.arch, app.isPackaged);
+  const bundled = rt.resolveRuntimePaths(resourcesRoot(), process.platform, process.arch, app.isPackaged);
   const { home, ignored } = rt.selectDshHome(process.env, os.homedir());
   if (ignored !== undefined) pushLogLine(`[desktop] ignored inherited DSH_HOME=${ignored} (not a trading home); using ${home}`);
   pushLogLine('[desktop] dsh home: ' + home);
-  if (!fs.existsSync(runtime.nodeBin)) throw new Error('bundled Node runtime is missing: ' + runtime.nodeBin);
-  if (!fs.existsSync(runtime.hostBin)) throw new Error('bundled dsh host is missing: ' + runtime.hostBin);
-  const stampText = rt.runtimeSeedStamp(rt.readStampFile(runtime.stampFile));
-  const profileDir = path.join(home, 'profiles', 'trading-web');
-  const action = rt.profileAction(profileDir, stampText);
-  if (action !== 'leave') {
-    setStatus(action === 'seed' ? 'Installing the bundled web profile…' : 'Updating the bundled web profile…');
-    pushLogLine(`[desktop] profile action: ${action} (${stampText})`);
-    rt.applyProfileSeed(runtime.profileSeed, profileDir, action, stampText, { appVersion: app.getVersion() });
-  }
-  const cohort = rt.normalizeProfileCohort(profileDir, runtime.hostModules, { log: pushLogLine });
-  if (cohort.relinked.length > 0) pushLogLine(`[desktop] normalized ${cohort.relinked.length} core package link(s) to the bundled runtime`);
-  const proxyOverlay = await resolveProxyOverlay(profileDir);
-  setStatus('Starting the dsh host…');
-  const port = await rt.findFreePort();
-  pushLogLine('[desktop] spawning host on 127.0.0.1:' + port);
-  const child = hostChild = startHost(runtime, home, port, proxyOverlay);
-  const spawnedAt = Date.now();
-  let exited = false;
-  child.once('exit', (code, signal) => {
-    exited = true;
-    const diag = rt.formatHostExitDiagnostic(code, signal, process.platform);
-    pushLogLine(rt.formatHostExitLine({ code, signal, quitInitiated: quitting, elapsedMs: Date.now() - spawnedAt, message: diag.message }));
-    if (quitting) return;
-    const plan = rt.planHostRecovery({ exitTimes: unexpectedExitTimes, now: Date.now() });
-    unexpectedExitTimes = plan.exitTimes;
-    if (plan.recover) {
-      pushLogLine(`[desktop] the shell did not ask for this exit; restarting the host (attempt ${plan.attempt}/${rt.HOST_RECOVERY_MAX} within ${Math.round(rt.HOST_RECOVERY_WINDOW_MS / 60000)}min)`);
-      void recoverHost(plan);
-      return;
-    }
-    pushLogLine('[desktop] host restart budget spent; leaving the startup-problem page up (Retry resets it)');
-    void showError(diag.message, { isMissingVCRedist: diag.isMissingVCRedist });
+  const selected = overlay.selectActiveRuntime({
+    bundled,
+    home,
+    bundledAppVersion: app.getVersion(),
+    log: pushLogLine,
   });
-  await rt.waitForGui(port, { deadlineMs: READY_TIMEOUT_MS, isAlive: () => !exited });
-  const target = await rt.waitForTokenUrl({ readUrl: () => bootUrls.read(), isAlive: () => !exited, deadlineMs: READY_TIMEOUT_MS, pollMs: 100 });
-  await rt.pruneStaleAuthCookies(mainWindow.webContents.session, `http://127.0.0.1:${port}/`, pushLogLine);
-  pushLogLine('[desktop] GUI ready, loading the tokenized URL');
-  try { await mainWindow.loadURL(target); } catch (error) {
-    const msg = errMsg(error);
-    if (rt.isNavigationFailureFor(msg, target)) throw error;
-    pushLogLine('[desktop] ignored a navigation failure from a previous host: ' + msg);
+  const runtime = selected.runtime;
+  const isPendingOverlay = selected.source === 'overlay' && selected.overlay && selected.overlay.status === 'pending';
+  let trialReady = false;
+  try {
+    if (!fs.existsSync(runtime.nodeBin)) throw new Error('bundled Node runtime is missing: ' + runtime.nodeBin);
+    if (!fs.existsSync(runtime.hostBin)) throw new Error('bundled dsh host is missing: ' + runtime.hostBin);
+    const stampText = rt.runtimeSeedStamp(rt.readStampFile(runtime.stampFile));
+    const profileDir = path.join(home, 'profiles', 'trading-web');
+    const action = rt.profileAction(profileDir, stampText);
+    if (action !== 'leave') {
+      setStatus(action === 'seed' ? 'Installing the bundled web profile…' : 'Updating the bundled web profile…');
+      pushLogLine(`[desktop] profile action: ${action} (${stampText})`);
+      rt.applyProfileSeed(runtime.profileSeed, profileDir, action, stampText, { appVersion: app.getVersion() });
+    }
+    const cohort = rt.normalizeProfileCohort(profileDir, runtime.hostModules, { log: pushLogLine });
+    if (cohort.relinked.length > 0) pushLogLine(`[desktop] normalized ${cohort.relinked.length} core package link(s) to the bundled runtime`);
+    const proxyOverlay = await resolveProxyOverlay(profileDir);
+    setStatus('Starting the dsh host…');
+    const port = await rt.findFreePort();
+    pushLogLine('[desktop] spawning host on 127.0.0.1:' + port);
+    const child = hostChild = startHost(runtime, home, port, proxyOverlay);
+    const spawnedAt = Date.now();
+    let exited = false;
+    child.once('exit', (code, signal) => {
+      exited = true;
+      const diag = rt.formatHostExitDiagnostic(code, signal, process.platform);
+      pushLogLine(rt.formatHostExitLine({ code, signal, quitInitiated: quitting, elapsedMs: Date.now() - spawnedAt, message: diag.message }));
+      if (quitting) return;
+      if (isPendingOverlay && !trialReady) return;
+      const plan = rt.planHostRecovery({ exitTimes: unexpectedExitTimes, now: Date.now() });
+      unexpectedExitTimes = plan.exitTimes;
+      if (plan.recover) {
+        pushLogLine(`[desktop] the shell did not ask for this exit; restarting the host (attempt ${plan.attempt}/${rt.HOST_RECOVERY_MAX} within ${Math.round(rt.HOST_RECOVERY_WINDOW_MS / 60000)}min)`);
+        void recoverHost(plan);
+        return;
+      }
+      pushLogLine('[desktop] host restart budget spent; leaving the startup-problem page up (Retry resets it)');
+      void showError(diag.message, { isMissingVCRedist: diag.isMissingVCRedist });
+    });
+    await rt.waitForGui(port, { deadlineMs: READY_TIMEOUT_MS, isAlive: () => !exited });
+    const target = await rt.waitForTokenUrl({ readUrl: () => bootUrls.read(), isAlive: () => !exited, deadlineMs: READY_TIMEOUT_MS, pollMs: 100 });
+    await rt.pruneStaleAuthCookies(mainWindow.webContents.session, `http://127.0.0.1:${port}/`, pushLogLine);
+    pushLogLine('[desktop] GUI ready, loading the tokenized URL');
+    try { await mainWindow.loadURL(target); } catch (error) {
+      const msg = errMsg(error);
+      if (rt.isNavigationFailureFor(msg, target)) throw error;
+      pushLogLine('[desktop] ignored a navigation failure from a previous host: ' + msg);
+    }
+    trialReady = true;
+    if (selected.source === 'overlay' && selected.overlay) {
+      overlay.markOverlayVerified(home, selected.overlay.version, pushLogLine);
+    }
+  } catch (error) {
+    if (isPendingOverlay && allowOverlayFallback && selected.overlay) {
+      if (hostChild !== null) {
+        const failedChild = hostChild;
+        hostChild = null;
+        await stopHost(failedChild);
+      }
+      overlay.rollbackPendingOverlay(home, selected.overlay.version, errMsg(error), pushLogLine);
+      return await bootOnce(false);
+    }
+    throw error;
   }
 }
 

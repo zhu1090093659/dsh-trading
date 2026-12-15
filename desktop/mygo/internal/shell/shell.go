@@ -20,6 +20,7 @@ import (
 	"github.com/dshtrading/desktop-mygo/internal/hostwait"
 	"github.com/dshtrading/desktop-mygo/internal/instance"
 	"github.com/dshtrading/desktop-mygo/internal/launch"
+	"github.com/dshtrading/desktop-mygo/internal/overlay"
 	"github.com/dshtrading/desktop-mygo/internal/policy"
 	"github.com/dshtrading/desktop-mygo/internal/profile"
 	"github.com/dshtrading/desktop-mygo/internal/recovery"
@@ -65,21 +66,22 @@ type (
 		Error              string         `json:"error,omitempty"`
 	}
 	Shell struct {
-		opts         Options
-		mu           sync.Mutex
-		metrics      Metrics
-		logTail      []string
-		logFile      *os.File
-		logName      string
-		win          *mygo.Window
-		host         *hostProcess
-		booting      bool
-		port         int
-		origin       string
-		lock         *instance.Lock
-		tokens       *hostwait.URLWaiter
-		budget       *recovery.Budget
-		teardownOnce sync.Once
+		opts                Options
+		mu                  sync.Mutex
+		metrics             Metrics
+		logTail             []string
+		logFile             *os.File
+		logName             string
+		win                 *mygo.Window
+		host                *hostProcess
+		booting             bool
+		pendingOverlayTrial bool
+		port                int
+		origin              string
+		lock                *instance.Lock
+		tokens              *hostwait.URLWaiter
+		budget              *recovery.Budget
+		teardownOnce        sync.Once
 	}
 )
 
@@ -181,22 +183,19 @@ func (s *Shell) boot() {
 	s.booting = true
 	s.mu.Unlock()
 	defer func() { s.mu.Lock(); s.booting = false; s.mu.Unlock() }()
-	if err := s.bootOnce(); err != nil {
+	if err := s.bootOnce(true); err != nil {
 		s.logf("[desktop] boot failed: %v", err)
 		s.setMetrics(func(m *Metrics) { m.Error = err.Error() })
 		s.ShowError(err.Error(), false)
 	}
 }
 
-func (s *Shell) bootOnce() error {
+func (s *Shell) bootOnce(allowOverlayFallback bool) error {
 	resources, err := mygo.App.Path(mygo.PathResources)
 	if err != nil {
 		return err
 	}
-	paths := launch.ResolveRuntimePaths(resources)
-	if err := paths.Validate(); err != nil {
-		return err
-	}
+	bundled := launch.ResolveRuntimePaths(resources)
 	home, _ := os.UserHomeDir()
 	sel := launch.SelectDshHome(os.Getenv, home)
 	if sel.Ignored != "" {
@@ -210,11 +209,43 @@ func (s *Shell) bootOnce() error {
 		return errors.New("the shell has no loopback origin")
 	}
 	s.logf("[desktop] dsh home: %s", sel.Home)
+	appVersion := mygo.App.Version()
+	chosen := overlay.Select(bundled, sel.Home, appVersion, func(line string) { s.logf("%s", line) })
+	paths := chosen.Paths
+	isPendingOverlay := chosen.Source == overlay.SourceOverlay && chosen.Overlay != nil && chosen.Overlay.Status == overlay.StatusPending
+	s.mu.Lock()
+	s.pendingOverlayTrial = isPendingOverlay
+	s.mu.Unlock()
+
+	err = s.runBoot(paths, sel.Home, appVersion, port, origin)
+	s.mu.Lock()
+	s.pendingOverlayTrial = false
+	s.mu.Unlock()
+	if err != nil {
+		if isPendingOverlay && allowOverlayFallback && chosen.Overlay != nil {
+			if failed := s.takeHost(); failed != nil {
+				s.stopHost(failed)
+			}
+			overlay.RollbackPending(sel.Home, chosen.Overlay.Version, err.Error(), func(line string) { s.logf("%s", line) })
+			return s.bootOnce(false)
+		}
+		return err
+	}
+	if chosen.Source == overlay.SourceOverlay && chosen.Overlay != nil {
+		overlay.MarkVerified(sel.Home, chosen.Overlay.Version, func(line string) { s.logf("%s", line) })
+	}
+	return nil
+}
+
+func (s *Shell) runBoot(paths launch.RuntimePaths, home, appVersion string, port int, origin string) error {
+	if err := paths.Validate(); err != nil {
+		return err
+	}
 	win, err := s.ensureWindow(origin)
 	if err != nil {
 		return err
 	}
-	primary, err := s.prepareProfile(paths, sel.Home, mygo.App.Version())
+	primary, err := s.prepareProfile(paths, home, appVersion)
 	if err != nil {
 		return err
 	}
@@ -235,8 +266,9 @@ func (s *Shell) bootOnce() error {
 		return err
 	}
 	spec := launch.HostSpec{
-		Paths: paths, Hooks: hooks, Port: port, Home: sel.Home,
+		Paths: paths, Hooks: hooks, Port: port, Home: home,
 		ShellPID: os.Getpid(), ParentEnv: os.Environ(), PrimaryRuntime: primary.Path,
+		RuntimeOverlayDir: overlay.RootDir(home), ShellKind: "mygo", ShellVersion: appVersion,
 	}
 	s.tokens.Reset()
 	s.SetStatus("Starting the dsh host…")
@@ -420,6 +452,12 @@ func (s *Shell) onHostExit(code *int, signal string, expected bool) {
 	}
 	diag := launch.ExitDiagnosticFor(code, signal, platformName())
 	s.logf("%s", launch.FormatExitLine(code, signal, false, 0, diag.Message))
+	s.mu.Lock()
+	if s.pendingOverlayTrial {
+		s.mu.Unlock()
+		return
+	}
+	s.mu.Unlock()
 	plan := s.budget.Record(time.Now())
 	s.mu.Lock()
 	booting := s.booting

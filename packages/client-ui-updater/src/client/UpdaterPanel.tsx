@@ -24,6 +24,33 @@ const PHASE_KEYS: Record<UpdaterApplyStep, UpdaterLocaleKey> = {
   verify: 'phase.verify',
   install: 'phase.install',
 }
+const RUNTIME_PHASE_KEYS: Record<UpdaterApplyStep, UpdaterLocaleKey> = {
+  prepare: 'phase.prepare',
+  download: 'phase.downloadRuntime',
+  verify: 'phase.verifyRuntime',
+  install: 'phase.installRuntime',
+}
+
+function formatMegabytes(bytes: number): string {
+  const mb = bytes / (1024 * 1024)
+  return mb >= 10 ? `${Math.round(mb)} MB` : `${Math.max(0.1, Math.round(mb * 10) / 10).toFixed(1)} MB`
+}
+
+function manualNoticeText(
+  latest: UpdaterLatest,
+  t: (key: UpdaterLocaleKey, params?: Record<string, unknown>) => string,
+): string {
+  if (latest.hostUpgradeRequired && latest.requiredHostVersion) {
+    if (latest.manualReason === 'shell_unsupported') {
+      return t('hostUpgradeShellUnsupported', { host: latest.requiredHostVersion })
+    }
+    if (latest.manualReason === 'node_upgrade') {
+      return t('hostUpgradeNodeRequired', { host: latest.requiredHostVersion })
+    }
+    return t('hostUpgradeRequired', { host: latest.requiredHostVersion })
+  }
+  return t('payloadMissing')
+}
 
 function NotesSection({
   latest, changelogEntries, fromVersion, toVersion, t, showEmptyFallback,
@@ -195,8 +222,14 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
             <>
               <div className={css.progressWrap}>
                 <span className={css.progressLabel}>
-                  <span>{t(PHASE_KEYS[progress?.step ?? 'prepare'])}</span>
-                  {progress?.percent !== undefined && <span>{t('progress', { percent: progress.percent })}</span>}
+                  <span>{t((apply?.mode === 'runtime' ? RUNTIME_PHASE_KEYS : PHASE_KEYS)[progress?.step ?? 'prepare'])}</span>
+                  {progress?.percent !== undefined && (
+                    <span>
+                      {progress.total !== undefined && progress.total >= 1024 * 1024 && progress.bytes !== undefined
+                        ? t('progressBytes', { percent: progress.percent, loaded: formatMegabytes(progress.bytes), total: formatMegabytes(progress.total) })
+                        : t('progress', { percent: progress.percent })}
+                    </span>
+                  )}
                 </span>
                 <div className={css.progressTrack} role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress?.percent}>
                   <div
@@ -210,20 +243,38 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
           )}
 
           {hasUpdate && latest && !running && (
-            <div className={cx(css.card, css.availableCard, !latest.payloadAvailable && css.availableCardManual)}>
+            <div className={cx(
+              css.card,
+              css.availableCard,
+              !latest.payloadAvailable && css.availableCardManual,
+              latest.payloadAvailable && latest.updateMode === 'runtime' && css.availableCardRuntime,
+            )}>
               <div className={css.cardHeader}>
                 <p className={css.cardTitle}>{t('available', { version: latest.version })}</p>
                 {publishedDay !== '' && <span className={css.meta}>{t('publishedAt', { date: publishedDay })}</span>}
               </div>
+              {latest.payloadAvailable && latest.updateMode === 'runtime' && latest.requiredHostVersion && (
+                <p className={css.runtimeNotice} role="status">
+                  {t('runtimeUpgradeNotice', {
+                    host: latest.requiredHostVersion,
+                    size: formatMegabytes(latest.runtimePayloadBytes ?? 120 * 1024 * 1024),
+                  })}
+                </p>
+              )}
               {!latest.payloadAvailable && (
                 <p className={css.manualNotice} role="status">
-                  {latest.hostUpgradeRequired && latest.requiredHostVersion ? t('hostUpgradeRequired', { host: latest.requiredHostVersion }) : t('payloadMissing')}
+                  {manualNoticeText(latest, t)}
                 </p>
               )}
               <div className={css.actions}>
                 {latest.payloadAvailable ? (
                   <>
                     <button type="button" className={cx(p.btn, p.btnPrimary, css.primaryBtn)} onClick={() => { void handleApply() }}>{t('applyNow')}</button>
+                    <a className={css.link} href={releasesUrl} target="_blank" rel="noreferrer">{t('viewReleases')}</a>
+                  </>
+                ) : latest.installerUrl !== undefined ? (
+                  <>
+                    <a className={cx(p.btn, p.btnPrimary, css.primaryBtn, css.actionLink)} href={latest.installerUrl} target="_blank" rel="noreferrer">{t('downloadInstaller')}</a>
                     <a className={css.link} href={releasesUrl} target="_blank" rel="noreferrer">{t('viewReleases')}</a>
                   </>
                 ) : (
