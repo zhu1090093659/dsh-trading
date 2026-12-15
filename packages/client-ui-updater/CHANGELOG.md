@@ -1,5 +1,14 @@
 # @dshtrading/client-ui-updater
 
+## 0.12.5
+
+### Patch Changes
+
+- **应用内跨宿主运行时覆层自动升级（`@dshtrading/client-ui-updater`）**：支持在检测到跨宿主世代升级时自动下载并解压对应平台的 `runtime-update-<tag>-<platform>.tar.gz` 到用户可写目录 `~/.dsh-trading/runtime/`，遵循「自动下载安装」开关并在下次启动由桌面壳自动切换；同时兼容新旧安装包命名直链下载。
+- **全面切换原生 MyGo 桌面壳并统一命名为 `dsh-trading`**：移除旧 Electron 壳实现，macOS（arm64/amd64）与 Windows（amd64）安装包与应用名统一为 `dsh-trading`（去除 `Mygo` 后缀），并在 Go 壳内建 0ms 系统代理引导。
+- **MyGo 升级至 `v1.0.0-beta.13` 与原生特性优化**：采用原生单实例锁与 Windows 二次唤醒、系统代理 PAC/WPAD 兜底、原生 WebView2 预检、防休眠锁（`Power.KeepRunning`）、窗口尺寸位置记忆（`StateKey`）、中英双语安装向导，以及构建期 `-version` 注入。
+  - @dshtrading/dsh-home@0.12.5
+
 ## 0.12.4
 
 ### Patch Changes

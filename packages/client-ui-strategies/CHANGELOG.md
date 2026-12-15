@@ -1,5 +1,11 @@
 # @dshtrading/client-ui-strategies
 
+## 0.12.5
+
+### Patch Changes
+
+- @dshtrading/strategies@0.12.5
+
 ## 0.12.4
 
 ### Patch Changes
