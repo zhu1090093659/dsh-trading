@@ -1,5 +1,22 @@
 # @dshtrading/base
 
+## 0.12.8
+
+### Patch Changes
+
+- **修复 Windows NSIS 大包清单校验 `SIGPIPE` 误报**：`build-mygo-win.sh` 改为将 `7z l -slt` 路径清单与 `installer.nsi` 写入临时文件再供 `grep -qxF` 匹配，避免 35k+ 文件路径超出 64 KB 管道缓冲触发 `SIGPIPE`（141），完成全平台 `dsh-trading` 桌面安装包与 GitHub Release 发布。
+  - @dshtrading/api@0.12.8
+  - @dshtrading/connector-jin10@0.12.8
+  - @dshtrading/connector-polymarket@0.12.8
+  - @dshtrading/dsh-home@0.12.8
+  - @dshtrading/eventbus@0.12.8
+  - @dshtrading/holdings@0.12.8
+  - @dshtrading/indicators@0.12.8
+  - @dshtrading/knowledge@0.12.8
+  - @dshtrading/router@0.12.8
+  - @dshtrading/strategies@0.12.8
+  - @dshtrading/watchlist@0.12.8
+
 ## 0.12.7
 
 ### Patch Changes
