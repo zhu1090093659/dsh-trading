@@ -1,5 +1,11 @@
 # @dshtrading/authority
 
+## 0.12.7
+
+### Patch Changes
+
+- @dshtrading/dsh-home@0.12.7
+
 ## 0.12.6
 
 ### Patch Changes

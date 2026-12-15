@@ -1,5 +1,12 @@
 # @dshtrading/connector-finnhub
 
+## 0.12.7
+
+### Patch Changes
+
+- @dshtrading/api@0.12.7
+- @dshtrading/authority@0.12.7
+
 ## 0.12.6
 
 ### Patch Changes

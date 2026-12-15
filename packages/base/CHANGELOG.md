@@ -1,5 +1,22 @@
 # @dshtrading/base
 
+## 0.12.7
+
+### Patch Changes
+
+- **钉定 WebView2 不可变官方 CDN 并接入 Windows NSIS 端到端 CI 冒烟**：`fetch-webview2.mjs` 改为钉定微软内容寻址不可变下载地址与最新 SHA-256，防止微软刷新滚动链接导致构建中断；在 `ci.yml` 的 `mygo-windows` 接入 `build-mygo-win.sh` 全链路打包冒烟，完成全平台发版。
+  - @dshtrading/api@0.12.7
+  - @dshtrading/connector-jin10@0.12.7
+  - @dshtrading/connector-polymarket@0.12.7
+  - @dshtrading/dsh-home@0.12.7
+  - @dshtrading/eventbus@0.12.7
+  - @dshtrading/holdings@0.12.7
+  - @dshtrading/indicators@0.12.7
+  - @dshtrading/knowledge@0.12.7
+  - @dshtrading/router@0.12.7
+  - @dshtrading/strategies@0.12.7
+  - @dshtrading/watchlist@0.12.7
+
 ## 0.12.6
 
 ### Patch Changes
