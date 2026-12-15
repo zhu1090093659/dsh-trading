@@ -390,10 +390,12 @@ script="$work/installer.nsi"
 # Uninstall.exe at install time and puts the app in Settings > Apps. 7z cannot
 # confirm it for this installer (its NSIS parser stops at a command it does not
 # know and then lists no uninstaller entry), so the script is the evidence.
-tr -d '\r' < "$script" | grep -Fq 'WriteUninstaller "$INSTDIR\Uninstall.exe"' \
+script_lf="$work/installer-lf.nsi"
+tr -d '\r' < "$script" > "$script_lf"
+grep -Fq 'WriteUninstaller "$INSTDIR\Uninstall.exe"' "$script_lf" \
   || fail "the installer script has no WriteUninstaller \"\$INSTDIR\Uninstall.exe\", so Settings > Apps would list nothing to remove"
 say "the script mygo wrote: $script ($(byte_size "$script") bytes), and where the include's macros are inserted"
-grep -n -E '^!include |WriteUninstaller|!insertmacro custom' "$script" | sed 's/^/  /'
+grep -n -E '^!include |WriteUninstaller|!insertmacro custom' "$script_lf" | sed 's/^/  /'
 
 out="$project/build/$stage_platform"
 exe=$(find "$out" -maxdepth 1 -type f -name '*.exe' ! -name '*-setup-*' ! -name 'MicrosoftEdgeWebview2Setup.exe' -print -quit 2>/dev/null || true)
@@ -453,9 +455,14 @@ if [ "$installercheck" = 1 ]; then
   say "what the installer carries ($sevenzip l -slt, then $sevenzip x)"
   setup_arg="$setup"
   if [ "$is_windows" = 1 ]; then setup_arg=$(cygpath -w "$setup"); fi
-  listing=$("$sevenzip" l -slt "$setup_arg" 2>/dev/null || true)
-  [ -n "$listing" ] || fail "$sevenzip could not read $setup"
-  entries=$(echo "$listing" | tr -d '\r' | sed -n 's/^Path = //p' | tr '\\' '/')
+  # Write the listing and normalized paths to files instead of piping a shell variable
+  # into `grep -q`: a real payload has 35k+ files (~3 MB of paths > 64 KB pipe buffer),
+  # so `echo "$entries" | grep -qxF ...` triggers SIGPIPE (141) under `set -o pipefail`.
+  listing_file="$work/listing.txt"
+  entries_file="$work/entries.txt"
+  "$sevenzip" l -slt "$setup_arg" >"$listing_file" 2>/dev/null || true
+  [ -s "$listing_file" ] || fail "$sevenzip could not read $setup"
+  tr -d '\r' < "$listing_file" | sed -n 's/^Path = //p' | tr '\\' '/' > "$entries_file"
 
   for entry in \
     runtime/node/node.exe \
@@ -465,27 +472,27 @@ if [ "$installercheck" = 1 ]; then
     runtime/VERSION.json \
     MicrosoftEdgeWebview2Setup.exe \
     "$plugins/MicrosoftEdgeWebview2Setup.exe"; do
-    echo "$entries" | grep -qxF "$entry" || fail "the installer does not carry $entry"
+    grep -qxF "$entry" "$entries_file" || fail "the installer does not carry $entry"
   done
   for dotfile in \
     node/.node-version \
     host/node_modules/@earendil-works/pi-ai/dist/providers/data/.manifest.json; do
     if [ -f "$payload/$dotfile" ]; then
-      echo "$entries" | grep -qxF "runtime/$dotfile" \
+      grep -qxF "runtime/$dotfile" "$entries_file" \
         || fail "the installer does not carry native dotfile runtime/$dotfile"
     fi
   done
   say "  packed: runtime/node/node.exe, the host closure, the profile seed, and the bootstrapper twice"
   say "          once beside the app, which mygo ships from resources/windows-amd64, and once in $plugins where the install runs it"
   if [ "$redist_present" = 1 ]; then
-    echo "$entries" | grep -qxF "$plugins/vc_redist.x64.exe" \
+    grep -qxF "$plugins/vc_redist.x64.exe" "$entries_file" \
       || fail "the installer does not carry $plugins/vc_redist.x64.exe, so the Visual C++ step would have nothing to run"
     say "  packed: $plugins/vc_redist.x64.exe, which the install runs on a machine without the Visual C++ Runtime"
   else
     say "  not packed: no vc_redist.x64.exe was on this machine, so the install step reports that instead"
   fi
 
-  if echo "$listing" | tr -d '\r' | grep -qx 'Path = Uninstall.exe'; then
+  if grep -qxF 'Uninstall.exe' "$entries_file"; then
     say "  Uninstall.exe: 7z lists it (it is written at install time from the installer data)"
   else
     say "  Uninstall.exe: 7z lists no entry for it, because its parser stops at a command of the script above; the WriteUninstaller line of that script is what an install runs"
