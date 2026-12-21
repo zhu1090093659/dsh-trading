@@ -5,7 +5,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type Schema from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
-import type { EtfRescueHistory } from '@dshtrading/api'
+import type { ChipConcentrationHistory, EtfRescueHistory } from '@dshtrading/api'
 import { createApiKeyProvider } from '@dshtrading/api/connector-kit'
 import {
   createKitToolRegistrar,
@@ -19,15 +19,20 @@ import {
 } from '@dshtrading/base/kit-helpers'
 import { kitConfigSchema, registerSkillProvider, type KitConfig } from '@dshtrading/base/role-skills'
 import { createGetIndicatorsTool } from '@dshtrading/indicators/tool'
+import {
+  CHIP_CONC70_AUX_KEY, CHIP_CONC90_AUX_KEY, CHIP_CONCENTRATION_AUX_KEYS, type AuxSeriesKey, type AuxSeriesMap,
+} from '@dshtrading/indicators'
 import { aggregateNews, type AggregateNewsOptions } from './news.js'
 import { fetchCnFundamentals, renderCnFundamentals } from './fundamentals.js'
 import { fetchCnAuctionStrength, fetchCnLimitUpPool } from './sentiment.js'
 import { EtfRescueService } from './etf-rescue-service.js'
+import { fetchCnChipConcentration } from './chip-concentration.js'
 
 export * from './etf-rescue.js'
 export * from './etf-rescue-cache.js'
 export * from './etf-rescue-service.js'
 export * from './etf-rescue-source.js'
+export * from './chip-concentration.js'
 export * from './fundamentals.js'
 export * from './news.js'
 export * from './sentiment.js'
@@ -37,6 +42,26 @@ let sharedEtfRescueService: EtfRescueService | undefined
 export async function fetchCnEtfRescue(symbol: string): Promise<EtfRescueHistory> {
   sharedEtfRescueService ??= new EtfRescueService()
   return sharedEtfRescueService.getEtfRescue(symbol)
+}
+
+/**
+ * cn_get_indicators 的外部序列解析缝：只处理筹码集中度的两条冻结 aux 键。
+ * 一次调用 fetchCnChipConcentration 拆成 conc90 / conc70 两条 {date, value}；
+ * 仅 status==='ready' 且 points 非空给出序列，其它键 / backfilling / 空 points 返回 undefined。
+ */
+export function createCnChipResolveAux(
+  fetcher: (symbol: string) => Promise<ChipConcentrationHistory> = symbol => fetchCnChipConcentration(symbol),
+): (keys: readonly AuxSeriesKey[], market: string, symbol: string) => Promise<AuxSeriesMap | undefined> {
+  const chipKeys = new Set<string>([CHIP_CONC90_AUX_KEY, CHIP_CONC70_AUX_KEY])
+  return async (keys, _market, symbol) => {
+    if (keys.length === 0 || !keys.every(key => chipKeys.has(key))) return undefined
+    const history = await fetcher(symbol)
+    if (history.status !== 'ready' || history.points.length === 0) return undefined
+    return {
+      [CHIP_CONC90_AUX_KEY]: history.points.map(p => ({ date: p.date, value: p.conc90 })),
+      [CHIP_CONC70_AUX_KEY]: history.points.map(p => ({ date: p.date, value: p.conc70 })),
+    }
+  }
 }
 
 const kit = createMarketSkillKit({
@@ -64,7 +89,12 @@ export function apply(ctx: Context, config: Config): void {
   registerOnce(createGetLimitUpPoolTool({ apiKeyProvider: readHithinkApiKey }))
   registerOnce(createGetAuctionStrengthTool({ apiKeyProvider: readHithinkApiKey }))
   const marketData = resolveKitMarketData(ctx, 'cn', 'tradingCnMarketData')
-  if (marketData !== undefined) registerOnce(createGetIndicatorsTool({ marketData, market: 'cn' }))
+  if (marketData !== undefined) registerOnce(createGetIndicatorsTool({
+    marketData,
+    market: 'cn',
+    resolveAux: createCnChipResolveAux(),
+    resolveAuxKeys: CHIP_CONCENTRATION_AUX_KEYS,
+  }))
   registerKitNewsAggregator(ctx, 'cn', aggregateNews, 'kit-cn news registration')
 }
 

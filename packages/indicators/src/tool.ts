@@ -1,8 +1,9 @@
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import { presetDefinitions, type IndicatorDefinition } from './presets.ts'
-import type { IndicatorInstance, IndicatorParamSpec, Kline } from './types.ts'
+import type { IndicatorInstance, IndicatorOutput, IndicatorParamSpec, Kline } from './types.ts'
 import type { CustomIndicatorStore } from './custom.ts'
 import type { ChartActivationStore } from './chart-activations.ts'
+import type { AuxSeriesKey, AuxSeriesMap } from './aux-series.ts'
 import {
   carryInstanceExtras, clampActivationParams, defaultActivationInstance, isDefinitionAvailableOn,
 } from './chart-activations.ts'
@@ -33,14 +34,26 @@ export interface GetIndicatorsToolOptions {
    * 墙钟抖动会让合法指标被误判超时，需要时由此注入放宽。
    */
   trialTimeoutMs?: number | undefined
+  /**
+   * 可选：外部日频序列解析缝（由宿主按市场注入，如 kit-cn 注入筹码集中度序列）。
+   * 未传时声明 aux 的指标保持原 auxUnavailableNote 文案逐字不变；传入时按 1d/1w/1M 级别
+   * 解析序列并走 definition.computeAux 输出 latest/tail，未就绪或抛错只给一行如实说明。
+   */
+  resolveAux?: ((keys: readonly AuxSeriesKey[], market: string, symbol: string) => Promise<AuxSeriesMap | undefined>) | undefined
+  /**
+   * 可选：resolveAux 接管的 aux 键白名单（仅当指标声明的全部 aux 键都在此名单内才走 resolveAux）；
+   * 未在名单内的其它 aux 指标在任意 interval 下保持原 auxUnavailableNote 文案逐字不变。缺省不过滤。
+   */
+  resolveAuxKeys?: readonly AuxSeriesKey[] | undefined
 }
 
 const DEFAULT_POINTS = 30
 const MAX_POINTS = 100
+const AUX_TOOL_INTERVALS: readonly string[] = ['1d', '1w', '1M']
 
 /**
- * 声明了 aux 的指标由宿主走 computeAux 入口（契约 §3 二选一）。本工具面只有行情
- * 服务、没有外部序列数据源，故对它只能给一行说明，不能落成 "title ():" 空段落。
+ * 声明了 aux 的指标由宿主走 computeAux 入口（契约 §3 二选一）。未注入 resolveAux 时
+ * 工具面没有外部序列数据源，给一行说明，不能落成 "title ():" 空段落。
  */
 function needsHostAux(definition: IndicatorDefinition): boolean {
   return definition.aux !== undefined && definition.aux.length > 0
@@ -61,8 +74,22 @@ function tail(values: ReadonlyArray<number | undefined>, n: number): Array<numbe
   return values.slice(-n).map((v) => (v === undefined ? null : v))
 }
 
+function safeComputeAux(
+  definition: IndicatorDefinition,
+  bars: readonly Kline[],
+  params: Record<string, number>,
+  aux: AuxSeriesMap,
+): IndicatorOutput[] {
+  if (definition.computeAux === undefined) return []
+  try {
+    return definition.computeAux(bars, params, aux)
+  } catch {
+    return []
+  }
+}
+
 export function createGetIndicatorsTool(options: GetIndicatorsToolOptions) {
-  const { marketData, market = 'crypto', providerLabel, klineLimit = 300, customStore, trialTimeoutMs } = options
+  const { marketData, market = 'crypto', providerLabel, klineLimit = 300, customStore, trialTimeoutMs, resolveAux, resolveAuxKeys } = options
   // 空市场 slug 按「未指定市场」处理——与 isDefinitionAvailableOn 的兜底同款：不过滤。
   const marketFilter = market.trim() === '' ? undefined : market
   const definitions = presetDefinitions()
@@ -168,7 +195,38 @@ export function createGetIndicatorsTool(options: GetIndicatorsToolOptions) {
       for (const id of requestedIds) {
         const definition = definitions.find((d) => d.id === id) ?? customDefinitions.find((d) => d.id === id)!
         if (needsHostAux(definition)) {
-          lines.push(auxUnavailableNote(definition))
+          const auxKeys: readonly AuxSeriesKey[] = (definition.aux as readonly AuxSeriesKey[] | undefined) ?? []
+          const handled = resolveAux !== undefined
+            && (resolveAuxKeys === undefined || (auxKeys.length > 0 && auxKeys.every((k: AuxSeriesKey) => resolveAuxKeys.includes(k))))
+          if (!handled || resolveAux === undefined) {
+            lines.push(auxUnavailableNote(definition))
+            continue
+          }
+          if (!AUX_TOOL_INTERVALS.includes(interval)) {
+            lines.push(definition.title + ': 仅日线/周线/月线（1d/1w/1M）适用，当前级别 ' + interval)
+            continue
+          }
+          const params = defaultParams(definition)
+          let auxMap: AuxSeriesMap | undefined
+          try {
+            auxMap = await resolveAux(auxKeys, market, symbol)
+          } catch {
+            auxMap = undefined
+          }
+          const allPresent = auxMap !== undefined && auxKeys.length > 0
+            && auxKeys.every((key) => (auxMap?.[key]?.length ?? 0) > 0)
+          const outputs = allPresent && auxMap !== undefined ? safeComputeAux(definition, bars, params, auxMap) : []
+          if (outputs.length === 0) {
+            lines.push(definition.title + ': 外部序列未就绪（仍在回填或未取到数据），本工具面未产出数值')
+            continue
+          }
+          const paramText = definition.params.map((p) => (p.key + '=' + params[p.key])).join(' ')
+          lines.push(definition.title + ' (' + paramText + '):')
+          for (const output of outputs) {
+            const last = output.values[output.values.length - 1]
+            lines.push('  ' + output.key + ' latest=' + (last === undefined ? 'null' : String(last))
+              + ' tail=' + JSON.stringify(tail(output.values, points)))
+          }
           continue
         }
         const params = defaultParams(definition)

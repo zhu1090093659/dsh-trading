@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import {
   fetchKlines, fetchKlinesFrom, fetchTickers, fetchDerivatives, fetchDerivativesHistory, fetchOrderbook, fetchRecentTrades,
   fetchTradePositions, fetchTradeBalances, fetchTradeOpenOrders, fetchTradeFills, placeGuiOrder,
-  fetchSouthboundHoldings, fetchActiveBuy, fetchEtfRescue, fetchNews, type ClientNewsItem, type TradeRowsReason,
+  fetchSouthboundHoldings, fetchActiveBuy, fetchEtfRescue, fetchChipConcentration, fetchNews, type ClientNewsItem, type TradeRowsReason,
 } from './api.ts'
 import { setHoldingsPanelOpen } from './holdings-store.ts'
 import { tradeModeStore, writeTradeMode } from './trade-mode-store.ts'
@@ -325,7 +325,7 @@ export function QuoteStage({
   }, [market, symbol, chartInterval])
 
   const auxKeys = requiredAuxKeys(applicableInstances, market, id => indicators.get(id))
-  const auxState = useAuxSeries(market, symbol, auxKeys, fetchSouthboundHoldings, fetchActiveBuy, fetchEtfRescue)
+  const auxState = useAuxSeries(market, symbol, auxKeys, fetchSouthboundHoldings, fetchActiveBuy, fetchEtfRescue, fetchChipConcentration)
 
   const derivativesRequestRef = useRef('')
   usePoll(async () => {
@@ -511,11 +511,14 @@ export function QuoteStage({
 
   const subIndicators = useMemo(() => indicatorGroups
     .filter(g => g.pane === 'sub')
-    .map(g => ({
-      key: g.key, title: g.title, outputs: g.outputs,
-      ...(g.live !== undefined ? { live: g.live } : {}),
-      ...(g.auxEmptyKey !== undefined ? { emptyNotice: t(auxEmptyNoticeKey(g.auxEmptyKey)) } : {}),
-    })), [indicatorGroups, t])
+    .map((g) => {
+      const dynamicNoticeKey = g.auxEmptyKey !== undefined ? auxState.emptyNoticeKeys?.[g.auxEmptyKey] : undefined
+      return {
+        key: g.key, title: g.title, outputs: g.outputs,
+        ...(g.live !== undefined ? { live: g.live } : {}),
+        ...(g.auxEmptyKey !== undefined ? { emptyNotice: t(dynamicNoticeKey ?? auxEmptyNoticeKey(g.auxEmptyKey)) } : {}),
+      }
+    }), [indicatorGroups, t, auxState.emptyNoticeKeys])
 
   const bars = useMemo(() => seriesKlines?.map(toBar) ?? [], [seriesKlines])
   const readoutIndex = hoverIndex ?? (seriesKlines !== null && seriesKlines.length > 0 ? seriesKlines.length - 1 : null)

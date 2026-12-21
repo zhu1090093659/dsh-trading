@@ -2,7 +2,7 @@
  * Bridge client: same-origin wrappers over /dshtrading/api backed by shared createBridgeClient.
  */
 import type { AccountBalance, DerivativesData, DerivativesHistory, Kline, MarketId, MarketInfo, Order, Orderbook, Position, TickerOutcome, TradeFill, TradeTick } from './types.ts'
-import type { EtfRescueHistory, FundamentalsPackage, InstrumentAssetClass, InstrumentForm, SouthboundHoldingHistory } from '@dshtrading/api'
+import type { ChipConcentrationHistory, EtfRescueHistory, FundamentalsPackage, InstrumentAssetClass, InstrumentForm, SouthboundHoldingHistory } from '@dshtrading/api'
 import type { CustomIndicatorRecord, IndicatorApplyScope, IndicatorInstance } from '@dshtrading/indicators'
 import type { KnowledgeCard } from '@dshtrading/knowledge'
 import type { CustomStrategyRecord, CustomScreenerRecord } from '@dshtrading/strategies'
@@ -647,6 +647,9 @@ export const fetchActiveBuy = (market: MarketId, symbol: string, signal?: AbortS
 
 export const fetchEtfRescue = (market: MarketId, symbol: string, signal?: AbortSignal): Promise<EtfRescueHistory | undefined> =>
   getMarketAux('/etf-rescue', market, symbol, 'fetchEtfRescue', w => (w.ok ? (w.etfRescue as EtfRescueHistory | undefined) : undefined), signal)
+
+export const fetchChipConcentration = (market: MarketId, symbol: string, signal?: AbortSignal): Promise<ChipConcentrationHistory | undefined> =>
+  getMarketAux('/chip-concentration', market, symbol, 'fetchChipConcentration', w => (w.ok ? (w.chipConcentration as ChipConcentrationHistory | undefined) : undefined), signal)
 
 /* ── Unified holdings ledger & FX ─────────────────────────────────── */
 

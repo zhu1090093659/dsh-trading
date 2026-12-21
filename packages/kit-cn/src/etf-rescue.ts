@@ -88,7 +88,7 @@ export function tradingDateMs(date: string): number {
 export const isTradingDate = (date: string): boolean => !Number.isNaN(tradingDateMs(date))
 export const addDays = (date: string, days: number): string => new Date(tradingDateMs(date) + days * 86_400_000).toISOString().slice(0, 10)
 
-export function parseSseEtfShares(payload: unknown): Record<string, number> {
+export function parseSseEtfShares(payload: unknown, includeCode: (code: string) => boolean = isEtfRescueBasketCode): Record<string, number> {
   const result = (payload as { result?: unknown } | null | undefined)?.result
   if (!Array.isArray(result)) throw new Error('SSE ETF shares payload has no result[]')
   const shares: Record<string, number> = {}
@@ -96,7 +96,7 @@ export function parseSseEtfShares(payload: unknown): Record<string, number> {
     if (!isRecord(raw)) continue
     const code = typeof raw.SEC_CODE === 'string' ? raw.SEC_CODE.trim() : ''
     const volume = toFiniteNumber(raw.TOT_VOL)
-    if (/^\d{6}$/.test(code) && isEtfRescueBasketCode(code) && volume !== undefined && volume > 0) shares[code] = volume * 10_000
+    if (/^\d{6}$/.test(code) && includeCode(code) && volume !== undefined && volume > 0) shares[code] = volume * 10_000
   }
   return shares
 }
@@ -109,7 +109,7 @@ function cellText(body: string): string | undefined {
   return m === null ? undefined : decodeEntities(m[1] as string)
 }
 
-export function parseSzseSheetXml(xml: string): Record<string, Record<string, number>> {
+export function parseSzseSheetXml(xml: string, includeCode: (code: string) => boolean = isEtfRescueBasketCode): Record<string, Record<string, number>> {
   const byDate: Record<string, Record<string, number>> = {}
   for (const rowMatch of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
     const cells: Record<string, string> = {}
@@ -120,7 +120,7 @@ export function parseSzseSheetXml(xml: string): Record<string, Record<string, nu
     const date = (cells.A ?? '').trim()
     const code = (cells.B ?? '').trim()
     const shares = toFiniteNumber(cells.D)
-    if (!isTradingDate(date) || !/^\d{6}$/.test(code) || !isEtfRescueBasketCode(code) || shares === undefined || shares <= 0) continue
+    if (!isTradingDate(date) || !/^\d{6}$/.test(code) || !includeCode(code) || shares === undefined || shares <= 0) continue
     ;(byDate[date] ??= {})[code] = shares
   }
   return byDate
@@ -134,7 +134,8 @@ export function readXlsxSheet(xlsx: Uint8Array): string {
   return new TextDecoder().decode(sheet)
 }
 
-export const parseSzseEtfShares = (xlsx: Uint8Array): Record<string, Record<string, number>> => parseSzseSheetXml(readXlsxSheet(xlsx))
+export const parseSzseEtfShares = (xlsx: Uint8Array, includeCode: (code: string) => boolean = isEtfRescueBasketCode): Record<string, Record<string, number>> =>
+  parseSzseSheetXml(readXlsxSheet(xlsx), includeCode)
 
 export function parseFundNavPayload(payload: unknown): Record<string, number> {
   const data = (payload as { Data?: unknown } | null | undefined)?.Data

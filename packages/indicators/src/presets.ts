@@ -1,12 +1,15 @@
 /**
  * 预置指标（仿富途：主图 MA/EMA/BOLL/DV-ZScore，副图 MACD/RSI/KDJ；副图另有成交「量」、
- * 全级别通用的「量比分档量能」、仅港股的「港股通持股比例」、仅 A 股的「主动买盘」
- * 与「ETF托底」四条外部序列/逐根序列指标）。全部是 definition 数据 + math.ts 纯函数的组合，无
- * 渲染逻辑；由指标插件（client-ui-indicators）注册进 tradingIndicators 服务。
+ * 全级别通用的「量比分档量能」、仅港股的「港股通持股比例」、仅 A 股的「主动买盘」、
+ * 「ETF托底」与「筹码集中度」等外部序列/逐根序列指标）。全部是 definition 数据 + math.ts
+ * 纯函数的组合，无渲染逻辑；由指标插件（client-ui-indicators）注册进 tradingIndicators 服务。
  */
 import type { IndicatorDefinition, IndicatorThemeColor, Kline } from './types.ts'
-import { alignAuxToBars, FIVE_DAY_VOLUME_TIER_AUX_KEY, type AuxPoint } from './aux-series.ts'
+import { alignAuxToBarCoverage, alignAuxToBars, FIVE_DAY_VOLUME_TIER_AUX_KEY, type AuxPoint } from './aux-series.ts'
 import { dvZScoreIndicatorDefinition } from './dv-zscore.ts'
+import {
+  CHIP_CONC70_AUX_KEY, CHIP_CONC90_AUX_KEY, alignChipPointsToBars, smoothChipPoints,
+} from './chip-concentration.ts'
 import { bollinger, ema, kdj, macd, rsi, sma } from './math.ts'
 
 /** MA 线配色（富途系配色 + 扩展周期轮换调色板）。 */
@@ -74,59 +77,6 @@ function klineTradingDay(bar: Kline): number {
   const periodEnd = typeof closeTime === 'number' && Number.isFinite(closeTime) ? closeTime : bar.openTime
   const tradingDay = periodEnd - bar.openTime >= 2 * MS_PER_DAY ? periodEnd : bar.openTime
   return Math.floor(tradingDay / MS_PER_DAY) * MS_PER_DAY
-}
-
-/**
- * K 线覆盖的 UTC 日区间 [首日 00:00, 末日 00:00]（含首尾）。日线开收盘同日 ⇒ 单日
- * 区间（等价于精确当日匹配）；周 K/月 K 跨多日 ⇒ 多日区间。closeTime 非有限或早于
- * openTime（脏数据）时退化为 openTime 当日。
- */
-function klineCoverageRange(bar: Kline): readonly [number, number] {
-  const start = Math.floor(bar.openTime / MS_PER_DAY) * MS_PER_DAY
-  const closeTime = bar.closeTime
-  const closeDay = typeof closeTime === 'number' && Number.isFinite(closeTime)
-    ? Math.floor(closeTime / MS_PER_DAY) * MS_PER_DAY
-    : start
-  return closeDay > start ? [start, closeDay] : [start, start]
-}
-
-/**
- * 把日频外部序列对齐到 K 线：每根只取**落在该 K 线覆盖区间内**的最新一条值，区间内
- * 无点 ⇒ undefined，绝不沿用区间之前的点（无前向填充）。返回数组长度严格等于
- * bars.length。只依赖 points 升序（契约要求）且每根 K 线独立二分，不假设 bars 升序。
- */
-function alignAuxToBarCoverage(
-  bars: readonly Kline[],
-  points: readonly AuxPoint[],
-): Array<number | undefined> {
-  const aligned = new Array<number | undefined>(bars.length)
-  for (let index = 0; index < bars.length; index += 1) {
-    const bar = bars[index]
-    if (bar === undefined) { aligned[index] = undefined; continue }
-    const [start, end] = klineCoverageRange(bar)
-    aligned[index] = valueWithinRange(points, start, end)
-  }
-  return aligned
-}
-
-/** 升序序列里 date ∈ [start, end] 的最后一条值；区间内无点（或序列为空）返回 undefined。 */
-function valueWithinRange(points: readonly AuxPoint[], start: number, end: number): number | undefined {
-  let low = 0
-  let high = points.length - 1
-  let hit = -1
-  while (low <= high) {
-    const mid = (low + high) >> 1
-    const point = points[mid]
-    if (point === undefined) break
-    if (point.date <= end) {
-      hit = mid
-      low = mid + 1
-    } else {
-      high = mid - 1
-    }
-  }
-  const point = hit < 0 ? undefined : points[hit]
-  return point !== undefined && point.date >= start ? point.value : undefined
 }
 
 /** 量比分档的档位（输出序列 key = 图例名，也是着色分组）。 */
@@ -198,7 +148,48 @@ function volumeRatios(bars: readonly Kline[], period: number): Array<number | un
 const VOLUME_UP_COLOR = 'rgba(230, 69, 69, 0.55)'
 const VOLUME_DOWN_COLOR = 'rgba(43, 164, 113, 0.55)'
 
-/** 十二个预置 definition（纯数据，注册时机归消费方）。 */
+/**
+ * 筹码集中度（副图，仅 A 股）：消费宿主预计算的两条日频外部序列（90% / 70% 成本区间
+ * 集中度百分比），先按 smooth 参数做日频 SMA（前 smooth-1 天不产点）再按 K 线覆盖区间
+ * 对齐（无前向填充）。compute 恒返回 []，只走 computeAux。
+ */
+export const chipConcentrationDefinition: IndicatorDefinition = {
+  id: 'chip-concentration',
+  pane: 'sub',
+  title: '筹码集中度',
+  params: [{ key: 'smooth', label: '平滑周期', default: 1, min: 1, max: 60 }],
+  markets: ['cn'],
+  defaultApplyScope: { cn: { enabled: true, intervals: ['1d', '1w', '1M'] } },
+  description: '基于公开日 K 量价、换手率与交易所 ETF 份额/单位净值推演的成本分布宽度（非真实股东名册）：'
+    + 'C90 = (P95-P05)/(P95+P05)×100、C70 = (P85-P15)/(P85+P15)×100，数值越小表示筹码越集中。'
+    + '个股限 60/68/00/30 开头，ETF 限沪 51/56/58 与深 15 且被交易所 ETF 报表收录；排除指数、LOF、REITs 与非 A 股市场。'
+    + '腾讯回落路径复权口径为不复权日 K 结合现金分红送转与东财 F10 配股参数按交易所除权参考价构造连续复权序列（K 线与换手率仍单一源）。'
+    + '局限：等概率换手假设不能刻画大股东锁仓与对倒；ETF 净申购本身会造成净值附近成本集中，不等于主力控盘。'
+    + '本指标仅作分布宽度参考，不输出买卖点与未标定阈值。',
+  aux: [CHIP_CONC90_AUX_KEY, CHIP_CONC70_AUX_KEY],
+  compute() {
+    // 声明了 aux 的指标由宿主走 computeAux：误调 compute 返回空输出即「什么都不画」。
+    return []
+  },
+  computeAux(bars, params, aux) {
+    const conc90 = aux[CHIP_CONC90_AUX_KEY]
+    const conc70 = aux[CHIP_CONC70_AUX_KEY]
+    // 任一声明键缺失或为空 ⇒ 整块隐藏（空 ≠ 0），绝不画半块或补零线。
+    if (conc90 === undefined || conc90.length === 0) return []
+    if (conc70 === undefined || conc70.length === 0) return []
+    const rawSmooth = params.smooth
+    const smooth = typeof rawSmooth === 'number' && Number.isFinite(rawSmooth) ? Math.max(1, Math.round(rawSmooth)) : 1
+    const series = (points: Parameters<typeof smoothChipPoints>[0]) =>
+      alignChipPointsToBars(bars, smoothChipPoints(points, smooth))
+        .map(value => (typeof value === 'number' && Number.isFinite(value) ? value : undefined))
+    return [
+      { key: '90集中度%', kind: 'line', color: '#3b82f6', precision: 2, values: series(conc90) },
+      { key: '70集中度%', kind: 'line', color: '#e6a23c', precision: 2, values: series(conc70) },
+    ]
+  },
+}
+
+/** 预置 definition 列表（纯数据，注册时机归消费方）。 */
 export function presetDefinitions(): IndicatorDefinition[] {
   return [
     {
@@ -556,7 +547,7 @@ export function presetDefinitions(): IndicatorDefinition[] {
         ]
       },
     },
+    chipConcentrationDefinition,
     dvZScoreIndicatorDefinition,
   ]
 }
-

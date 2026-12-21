@@ -98,3 +98,61 @@ function valueAtOrBefore(points: readonly AuxPoint[], day: number): number | und
   }
   return hit < 0 ? undefined : points[hit]?.value
 }
+
+/** 一天的毫秒数（K 线交易日区间归一到 UTC 00:00 用）。 */
+const COVERAGE_DAY_MS = 86_400_000
+
+/**
+ * K 线覆盖的 UTC 日区间 [首日 00:00, 末日 00:00]（含首尾）。日线开收盘同日 ⇒ 单日
+ * 区间（等价于精确当日匹配）；周 K/月 K 跨多日 ⇒ 多日区间。closeTime 非有限或早于
+ * openTime（脏数据）时退化为 openTime 当日。
+ */
+function klineCoverageRange(bar: Kline): readonly [number, number] {
+  const start = Math.floor(bar.openTime / COVERAGE_DAY_MS) * COVERAGE_DAY_MS
+  const closeTime = bar.closeTime
+  const closeDay = typeof closeTime === 'number' && Number.isFinite(closeTime)
+    ? Math.floor(closeTime / COVERAGE_DAY_MS) * COVERAGE_DAY_MS
+    : start
+  return closeDay > start ? [start, closeDay] : [start, start]
+}
+
+/**
+ * 把日频外部序列对齐到 K 线：每根只取**落在该 K 线覆盖区间内**的最新一条值，区间内
+ * 无点 ⇒ undefined，绝不沿用区间之前的点（无前向填充）。返回数组长度严格等于
+ * bars.length。只依赖 points 升序（契约要求）且每根 K 线独立二分，不假设 bars 升序。
+ *
+ * 单一事实源在 aux-series.ts：主动买盘、ETF托底与筹码集中度共用本函数。
+ */
+export function alignAuxToBarCoverage(
+  bars: readonly Kline[],
+  points: readonly AuxPoint[],
+): Array<number | undefined> {
+  const aligned = new Array<number | undefined>(bars.length)
+  for (let index = 0; index < bars.length; index += 1) {
+    const bar = bars[index]
+    if (bar === undefined) { aligned[index] = undefined; continue }
+    const [start, end] = klineCoverageRange(bar)
+    aligned[index] = valueWithinRange(points, start, end)
+  }
+  return aligned
+}
+
+/** 升序序列里 date ∈ [start, end] 的最后一条值；区间内无点（或序列为空）返回 undefined。 */
+function valueWithinRange(points: readonly AuxPoint[], start: number, end: number): number | undefined {
+  let low = 0
+  let high = points.length - 1
+  let hit = -1
+  while (low <= high) {
+    const mid = (low + high) >> 1
+    const point = points[mid]
+    if (point === undefined) break
+    if (point.date <= end) {
+      hit = mid
+      low = mid + 1
+    } else {
+      high = mid - 1
+    }
+  }
+  const point = hit < 0 ? undefined : points[hit]
+  return point !== undefined && point.date >= start ? point.value : undefined
+}
