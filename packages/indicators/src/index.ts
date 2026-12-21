@@ -37,6 +37,7 @@ export {
 } from './dv-zscore.ts'
 export { alignAuxToBars, type AuxPoint, type AuxSeriesKey, type AuxSeriesMap } from './aux-series.ts'
 export {
+  DEFAULT_FLOAT_CHIP_SHORT_WINDOW,
   DEFAULT_FLOAT_CHIP_SMOOTH,
   DEFAULT_FLOAT_CHIP_WINDOW,
   FLOAT_CHIP_AUX_KEYS,
@@ -44,6 +45,7 @@ export {
   FLOAT_CHIP_R0_AUX_KEY,
   MAX_FLOAT_CHIP_SMOOTH,
   MAX_FLOAT_CHIP_WINDOW,
+  MIN_FLOAT_CHIP_SHORT_WINDOW,
   MIN_FLOAT_CHIP_WINDOW,
   alignDailyRatiosToBars,
   computeFloatChipDailyRatios,

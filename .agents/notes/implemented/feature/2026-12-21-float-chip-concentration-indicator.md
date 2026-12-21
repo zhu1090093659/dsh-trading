@@ -1,65 +1,68 @@
-# Agent Note: A股个股与场内ETF流通市值筹码集中度（日频双档净吸筹）
+# Agent Note: A股个股与场内ETF流通市值筹码集中度（日频双档净吸筹与短长差值）
 
 Status: implemented
 
 ## Problem
 
-交付一个公开、透明、以「流通市值」为尺度衡量筹码集中/分散的内置副图指标，满足以下硬性约束：
+交付一个公开、透明、以「流通市值」为尺度衡量筹码集中/分散与边际变化的内置副图指标，满足以下硬性约束：
 
 - 频率必须是**日 K 级别**：每个交易日随当日公开数据变化，不能是几次季报才跳一次的阶梯横线。
-- 口径以**流通市值**计（分子分母以市值/金额表达），避开同花顺等传统股票软件筹码分布指标的已知痛点：全流通盘等概率换手把大股东锁仓底仓当浮筹搬动、名义流通盘分母稀释浮筹真实换手、三角价格分布拍脑袋、把「价格区间窄」当作持有人集中、以及报告期末对齐带来的未来函数。
-- 数据源全部免费公开，无需高积分 token 或私有服务，默认不自动勾选。
+- 口径以**流通市值**计（分子分母以市值/金额表达），避开同花顺等传统筹码分布指标的已知痛点：全流通盘等概率换手搬动大股东锁仓底仓、名义流通盘分母稀释、三角价格分布假设、把价格区间宽度当作持有人集中，以及报告期末对齐带来的未来函数。
+- 同一副图默认直接给出**长窗口趋势（20）、短窗口边际（5）以及两者的差值 diff（5 − 20）**，让用户不用手动在两个实例间心算就能判断「长窗口余温尚在但近端资金是否已经开始转向」（东瑞股份这类长窗口仍正、短窗口已大幅翻负的转折场景是直接动因）。数据源全部免费公开，默认不自动勾选。
 
-同日演进过程中先后排除了两个方案：成本带宽 CYQ（V1 `chip-concentration`，价格宽度等于 C90 且继承等概率换手痛点）与纯股东名册 PIT 占比（V2 `holder-float-concentration`，季报披露间隔达数十个交易日，在日 K 上大部分时间为水平线，用户实测确认过于迟滞）。V3 彻底替换二者，代码树中不保留 V1/V2 残留模块。
+历史演进：同日先后排除了成本带宽 CYQ（V1，价格宽度痛点）与纯股东名册季报 PIT 占比（V2，季报间隔太长、日 K 为水平线）。随后落地的日频双档净吸筹（20 窗口双线）上线实测后，用户要求在同一副图保留默认 20 的两条线，再加默认 5 的两条线，并加两个「5 − 20」各自对应值的 diff。当前版本为六线版本，预置 id 始终为 `float-chip-concentration`，已挂载旧实例无需重加（缺失参数由 `clampParamsBySpecs` 自动补默认 `shortWindow=5`）。
 
 ## Decision
 
-内置公开预置 `float-chip-concentration`（title `流通市值筹码集中度`）采用**日频分档资金流净流入占流通市值比例的滚动窗口累计**作为筹码集中/分散度估计。
+内置公开预置 `float-chip-concentration`（title `流通市值筹码集中度`）采用**日频分档资金流净流入占流通市值比例的滚动窗口累计及其短长窗口差值**作为筹码集中与边际趋势估计。
 
-### 预置与计算契约（`packages/indicators/src/float-chip-concentration.ts`）
+### 预置参数与六输出契约（`packages/indicators/src/float-chip-concentration.ts`）
 
-- `pane: 'sub'`、`markets: ['cn']`、`defaultApplyScope: { cn: { enabled: true, intervals: ['1d', '1w', '1M'] } }`，不设 `defaultActive`。参数两个：`window`（label `窗口(K线根数)`，默认 `20`，范围 `5–120`）与 `smooth`（平滑周期，默认 `1`，范围 `1–20`）。参数标签明确写 K 线根数：在日 K 上单位是交易日，在周/月 K 上按对应级别 K 线根数滚动（对齐后先求当前 K 线序列上的滚动窗口）。
-- 数据层与桥返回日频基础比例点 `FloatChipConcentrationPoint { date, mainFloatPct, r0FloatPct }`：`date` 为交易日 UTC 00:00 epoch ms，两个字段分别为**当日**主力档净流入与超大单档净流入占当日流通市值的百分比（可正可负，真值 `0` 保留，空/缺点才是不出点）。
-- `aux` 声明两键 `float-chip-main-pct` 与 `float-chip-r0-pct`，一次桥响应同时供给。两键都非空时 `computeAux` 输出两条实线：
-  1. `主力净吸筹流通市值%`（蓝 `#3b82f6`，`precision: 2`）；
-  2. `超大单净吸筹流通市值%`（橙 `#e6a23c`，`precision: 2`）。
-- `computeAux` 流程：先把日频基础比例对齐到 `bars`，再分别做严格 `window` 根 K 线滚动求和（前 `window-1` 根预热为 `undefined`，窗口内含 `undefined` 缺口时不跨洞求和），最后按 `smooth` 根做因果 SMA（同样遇 `undefined` 断档不产均值）。因此用户拖动 `window` 或 `smooth` 滑块即时生效，无需重新请求后端数据。
-- 对齐规则（`alignDailyRatiosToBars`）：用 `floor((openTime + 8h)/86400000)` 还原上海交易日（兼容腾讯日 K `UTC 00:00` 与东财日 K 前一日 `16:00Z`；周/月 K 依赖本仓 cn 连接器「openTime = 周期末交易日」契约，`closeTime` 为合成时长值不用于还原交易日），以 `closeTime - openTime + 1 < 2 天` 判日级 K——日 K 严格按 `date === barDay` 匹配，缺数据日填 `undefined` 不填昨日值；周/月 K 二分取 `point.date <= barDay` 的最后一点（周期末已知最新交易日值，不吃下一周期未来点）。values 长度严格等于 `bars.length`。
+- `pane: 'sub'`、`markets: ['cn']`、`defaultApplyScope: { cn: { enabled: true, intervals: ['1d', '1w', '1M'] } }`，不设 `defaultActive`。三个参数：
+  - `window`（label `长窗口(K根)`）：默认 **20**，范围 `5–120`；
+  - `shortWindow`（label `短窗口(K根)`）：默认 **5**，范围 `1–120`（允许设为 1 看单日原始比例对长窗口的偏离）；
+  - `smooth`（label `平滑周期`）：默认 **1**（不平滑），范围 `1–20`。
+- `aux` 仍为两键 `float-chip-main-pct` 与 `float-chip-r0-pct`（一次桥响应同时供给日频基础比例点 `mainFloatPct`/`r0FloatPct`，单位 %，正负与真值 0 合法保留）。两键非空时 `computeAux` 固定按顺序返回 **6 个 `kind: 'line'`、`precision: 2` 的输出**（在 `outputs ≤ 8` 契约内，全部可见绘制，不设 `readoutOnly`）：
 
-### 曲线含义与和同花顺模型的差异
+  | 序号 | 计算 | `key`（动态跟随生效窗口参数） | 颜色与线型 |
+  |---|---|---|---|
+  | 0 | 长窗口滚动和 + smooth | `主力<window>`（如 `主力20`） | 蓝 `#3b82f6`、`lineWidth: 2`、solid 实线 |
+  | 1 | 长窗口超大单滚动和 + smooth | `超大<window>`（如 `超大20`） | 橙 `#e6a23c`、`lineWidth: 2`、solid 实线 |
+  | 2 | 短窗口主力滚动和 + smooth | `主短<shortWindow>`（如 `主短5`） | 蓝 `#3b82f6`、`lineWidth: 1`、dashed 虚线 |
+  | 3 | 短窗口超大单滚动和 + smooth | `超短<shortWindow>`（如 `超短5`） | 橙 `#e6a23c`、`lineWidth: 1`、dashed 虚线 |
+  | 4 | **短窗口线（2）减长窗口线（0）**（`subtractSeries`） | `主力diff` | 紫 `#8b5cf6`、`lineWidth: 1`、solid 细实线 |
+  | 5 | **短窗口线（3）减长窗口线（1）**（`subtractSeries`） | `超大diff` | 青 `#06b6d4`、`lineWidth: 1`、solid 细实线 |
 
-- **正负与大小**：数值为正且越大，表示近窗口主力净买入吸收的流通市值占比越高（筹码向主力集中）；数值为负表示主力净卖出派发、筹码分散；0 轴是净吸筹与净派发的自然分界，不设未标定买卖点阈值。窗口滚动累计使相邻两日只差「去掉第 t-N 日、加入第 t 日」两项，曲线呈连续迁移趋势而非单日资金柱脉冲。
-- **去掉了同花顺核心失真源**：没有全流通盘等概率换手衰减（大股东锁仓底仓不会被天天虚拟卖出）、没有三角价格分布假设、不用 `(P95-P05)/(P95+P05)` 价格宽度冒充持有人集中。
+- `key` 前缀长短分开，因此即使 `window === shortWindow` 六个键也互不重复；调参后图例文字直接反映实际窗口数字（如改 `window=30` 图例显示 `主力30`）。
+- **预热与断档纪律**：每条滚动线各自按自身窗口预热（短窗口线从第 `shortWindow` 根起出值，不必等长窗口预热完）；长窗口在 `window-1` 根内 `undefined`；窗口内含 `undefined` 缺口时不跨洞求和。平滑（因果 SMA）作用于四条窗口线，**两个 diff 由平滑后的短窗口线减去平滑后的长窗口线得到**，且任一根母线 `undefined` 则该根 diff 也是 `undefined`——因此图上十字线/图例任意非空点严格满足 `diff = 短窗口线 − 长窗口线`。改参数在 `computeAux` 内实时重算，无需重拉数据。
+- **判读语义**：窗口线为正且越大表示窗口内净买入吸收的流通市值占比越高（向主力集中），为负表示净派发分散，0 轴是集中与派发分界。diff 衡量短窗口相对长窗口的边际强弱：`diff > 0` 表示近端净吸筹强于近 20 根平均（边际向上/拐点回补），`diff < 0` 表示近端弱于长窗口（边际走弱/撤出），不设未标定买卖阈值。
 
-### 数据源、分母与缓存（`packages/kit-cn/src/float-chip-concentration.ts`）
+### 对齐、数据源与分母（`packages/kit-cn/src/float-chip-concentration.ts`）
 
-- **标的白名单**：沪 `60/68`、深 `00/30` 个股，以及沪 `51/56/58`、深 `15` 场内 ETF。自然排除上证指数 `000001.SH`（沪只放 `60/68`）、沪深 `000300.SH`/`399001.SZ` 指数、LOF（`50`/`16`）、B 股、北交所与非 `cn` 市场；非白名单零网络请求直接返回 `status: 'unavailable'`、`reason: 'unsupported-symbol'`、`points: []`。
-- **分子（分档资金流）**：新浪 `MoneyFlow.ssl_qsfx_zjlrqs`（`netamount` 主力档净额、`r0_net` 超大单档净额，单位元）。关键细节：**该接口不传 `sort`/`asc` 参数时才返回全历史**（实测茅台返回 4,076 条从 2010-03-01 至当天，传 `sort` 会被截到 1,500 条）；当天交易日收盘数据即包含。解析器按 `opendate` 排序去重升序，仅取有限数值字段，不使用口径不明的 `trade`/`turnover` 字段。无记录时新浪返回 `[]`，映射为 `unavailable`/`no-valid-history`。
-- **分母（当日真实流通市值）**：严格使用**当日不复权真实股价 × 当日流通股本**（不用前复权价，避免历史市值被除权压低失真）。
-  - 个股：收盘价取腾讯 `newfqkline` 不复权 `day`（每页 640、按游标向前翻页、任一页不足 640 根即停、最多 20 页、页间限速 ≥200ms、覆盖新浪全历史区间），精确 A 股流通股本取东财 F10 `RPT_F10_EH_EQUITY` 的 `LISTED_A_SHARES`（按变动生效日 `END_DATE <= 交易日` 二分匹配，不倒填未来股本；首页 9201 空表归一空数组，后续分页行数按 `count` 严格校验，残缺即抛 `TRADING_UPSTREAM_ERROR`）。
-  - ETF：基金无 `EQUITY` 股本表，直接用当日 `volumeShares / (turnoverPct/100)` 折算当日流通份额（换手率 ≤0 的停牌/异常日跳过）；ETF 份额折算的相对误差上界约为 `0.005 / turnoverPct`（如换手率 2.5% 时约 0.2%，清淡低换手日更大），已在 `description` 公开说明该折算口径，且 ETF 资金流包含一级申赎套利影响。
-- **新鲜度与 `live`**：资金流与 K 线磁盘/内存缓存 TTL 为 **3 分钟**（`FLOAT_CHIP_CACHE_TTL_MS`），股本表 TTL 24 小时，全部落 `$DSH_HOME/float-chip-concentration/` 原子写盘。写盘失败仅降级持久化不阻断本次返回与内存缓存，实例内 in-flight Promise 合并并发请求，拉取失败抛 `TRADING_UPSTREAM_ERROR` 不伪装空态。末点对应今天上海交易日且当前处于周一至五 `09:15–15:30` 时返回 `live: true`（与前端会话窗口完全一致），否则 `live: false`。缓存新鲜度判定同时要求 `fetchedAtMs <= now + 60s`（防时钟回拨或未来时间脏缓存永不过期）；资金流或 K 线任一为空即直接返回 `no-valid-history`（不再多拉股本表，也不把标的无数据当上游故障触发重试）；`normalizeCnSymbol` 抛错的非法/空 symbol 被 `try/catch` 归一为非白名单，零网络返回 `unsupported-symbol` 终态（不进入无限 30s 重试）。
+- **对齐**（`alignDailyRatiosToBars`）：以 `floor((openTime + 8h)/86400000)` 还原上海交易日（兼容腾讯 UTC 零点与东财前一日 16:00Z），按 `closeTime - openTime + 1 < 2 天` 判日级 K；日 K 严格 `date === barDay` 精确匹配（缺点 `undefined` 不填昨日），周/月 K 二分取 `point.date <= barDay` 最后一点（依赖 cn 连接器「openTime = 周期末交易日」契约，不吃下一周期未来点）。周/月 K 上窗口单位对应当前 K 线根数。
+- **白名单与终态**：沪 `60/68`、深 `00/30` 个股与沪 `51/56/58`、深 `15` 场内 ETF；指数、LOF、B 股、北交所、非 `cn` 及 `normalizeCnSymbol` 抛错的非法/空字符串全部零网络返回 `status: 'unavailable'`、`reason: 'unsupported-symbol'`、`points: []`。白名单内资金流为空或 K 线为空（含裸代码 `000300` 被前缀猜成深市 `sz000300` 后腾讯空 K 线）直接返回 `unavailable/no-valid-history` 终态，不再多拉股本表也不抛上游错误触发无限重试；上游协议异常或 HTTP 失败（含一次内置重试后仍失败）抛 `TRADING_UPSTREAM_ERROR`，股本分页按 `count` 严格校验残缺即抛错且不落残缺缓存。
+- **分子与分母**：新浪 `MoneyFlow.ssl_qsfx_zjlrqs`（`netamount` 与 `r0_net`；**不传 `sort`/`asc`** 才拿全历史，`[]` 映射无历史）。分母严格用**当日不复权收盘价 × 当日流通股本**：个股收盘价取腾讯 `newfqkline` 不复权 `day`（每页 640、游标向前翻页、任一页不足 640 即停、最多 20 页、页间限速 ≥200ms），精确股本取 F10 `RPT_F10_EH_EQUITY` 的 `LISTED_A_SHARES`（按生效日 `END_DATE <= 交易日` 匹配不倒填，首页 9201 空表归一空数组）；ETF 份额按 `volumeShares/(turnoverPct/100)` 折算（换手率 ≤0 跳过，份额分母相对误差上界约 `0.005/turnoverPct`，且 ETF 资金流含一级申赎套利影响）。
+- **缓存与 live**：资金流与 K 线缓存 TTL **3 分钟**、股本表 24h（落在独立 `$DSH_HOME/float-chip-concentration/` 原子写盘失败降级不阻断，in-flight 合并并发；新鲜度要求 `fetchedAtMs <= now + 60s` 防时钟回拨未来脏缓存永不过期）。末点对应今天上海交易日且处周一至五 `09:15–15:30` 时返回 `live: true`。
 
 ### 桥、工具与前端状态机
 
-- **桥**（`packages/bot-api/src/bridge.ts`）：`GET /dshtrading/api/float-chip-concentration?market=&symbol=`，返回 `{ ok: true, floatChipConcentration }`（含 `unavailable`），非 `cn` 内联 `TRADING_UNSUPPORTED_SYMBOL`；`host.fetchFloatChipConcentration` 注入缝、60s `TtlCache` + in-flight 合流。V2 的 `/holder-float-concentration` 与 V1 接口均已移除。
-- **Agent 工具**：`kit-cn` 在 `createGetIndicatorsTool` 注入 `createFloatChipResolveAux` 与两键 `resolveAuxKeys` 白名单。`cn_get_indicators` 对 `float-chip-concentration` 在 `1d/1w/1M` 输出预置两线 `latest` 与 `tail`（含参数标题 `流通市值筹码集中度 (window=20 smooth=1):`），15m 给级别提示，未命中白名单的存量指标（如 `cn-etf-rescue`）输出与未注入 `resolveAux` 基线逐字相等。
-- **前端**（`packages/client-ui-trading`）：`api.ts` 的 `fetchFloatChipConcentration` + `createFloatChipMemo` 保证两条键每批刷新只发一次 GET；`floatChipToAuxPoints` 保留负值和真值 0。动态空态键经 `emptyNoticeKeys` 传到 `QuoteStage` 的 `emptyNotice`（静态缺省 `auxEmptyNoticeKey` 对这两键回落到「正在读取…」加载文案 `cnFloatChipLoading`，切标的在途不闪通用无记录文案）。三类明确状态互斥：非支持标的（`cnFloatChipUnsupported`，终态不轮询）、无可用历史（`cnFloatChipNoData`，终态不轮询）、取数失败（`cnFloatChipFetchFailed`，`retryable: true` 每 30s 自动重试且不受交易时段限制，恢复后自动停）。盘中状态为**宽窗口定时器 + 本地派生收敛**：工作日 `09:00–15:35` 宽窗口内即挂 5 分钟轮询定时器（09:00 盘前打开也有定时器，09:15–15:30 会话窗口内触发复取），前端每 60s 或在标签页重新可见（visibilitychange）时本地刷新时钟，并仅当「末点日期等于今天上海交易日且当前在 09:15–15:30 内」保留「盘中」徽标——15:30 后一分钟内徽标自动消失、不会隔夜残留。空快照下清除这两键的旧 `series` 和 live 标记防止残线误导（非本指标存量键完全不变）。zh/en 各 4 键，全库合计 1170 个 zh 键，`client-ui-trading`、`dsh-i18n`、`client-ui-indicators` 均已重建。
+- **桥**：`GET /dshtrading/api/float-chip-concentration?market=&symbol=`，返回 `{ ok: true, floatChipConcentration }`，非 `cn` 内联 `TRADING_UNSUPPORTED_SYMBOL`；`host.fetchFloatChipConcentration` 注入缝、60s `TtlCache` + in-flight 合流。
+- **Agent 工具**：`kit-cn` 注入 `createFloatChipResolveAux` 与两键白名单。`cn_get_indicators` 对 `float-chip-concentration` 在 `1d/1w/1M` 输出 `流通市值筹码集中度 (window=20 shortWindow=5 smooth=1):` 以及六条 `key latest=... tail=...` 行（`主力20`、`超大20`、`主短5`、`超短5`、`主力diff`、`超大diff`），15m 给级别提示，未命中白名单的存量指标输出逐字不变。
+- **前端**：两键经请求级 memo 共发一次 GET；映射保留负值与真值 0。三类空态文案互斥（`cnFloatChipUnsupported`、`cnFloatChipNoData` 终态不轮询；`cnFloatChipFetchFailed` `retryable` 30s 自动重试不受交易窗限制，恢复即停），静态加载期显示专属 `cnFloatChipLoading` 文案，空快照清本指标旧曲线与 live（非本指标存量键不变）。盘中「盘中」徽标采用**宽窗定时器 + 本地派生收敛**：工作日 `09:00–15:35` 宽窗挂 5 分钟定时器（`09:15–15:30` 会话窗内发请求），前端每 60s 或标签页重新可见时刷新本地时钟，仅当「末点日期为今天上海交易日且在 09:15–15:30 内」保留徽标，15:30 后一分钟内自动收敛不过夜。zh/en 各 4 键，合计 1170 个 zh 键，客户端 bundle 均已重建。
 
 ## Alternatives considered
 
-- **纯股东名册 PIT 占比（V2）**：100% 真值零换手假设，但季报披露间隔太长，日 K 上绝大多数时间为平线，不满足用户「至少日 K 级别」硬要求，否决。
-- **分层自由浮筹换手衰减 + HHI 集中度（备选方案 B）**：虽然修好分母和死筹，但底层仍是「浮筹等概率换手 + 三角分布」价格推演，仍受对倒和换手假设影响；本次默认采用路线 A（零换手衰减、直接以流通市值金额表达净吸筹）。
-- **东财 `fflow/daykline` 资金流**：实测单次最多只返回最近 120 个交易日，且本机偶发 `RemoteDisconnected`，历史深度不足，否决作为主源（新浪同接口一次可给全历史，覆盖至当天）。
-- **直接把滚动净吸筹包装成「主力持仓占比 0–100%」**：无界累加需人为加上限或拍脑袋均值回复参数，容易给用户伪精确持仓感；保留透明的 0 轴净吸筹市值占比原值。
+- **纯股东名册 PIT 占比**：真名册口径但季报间隔长，日 K 为阶梯横线，不满足日频要求。
+- **让用户叠加两个独立实例（20 窗口实例 + 5 窗口实例）自行对比**：跨实例只能在读数上人工心算，不能在同一 y 轴上直接画出两个差值曲线，用户明确要求同一副图给出两个 diff。
+- **把两个 diff 画成重叠柱状图（双 histogram）**：两根 histogram 在同一 0 轴叠加会互相遮挡（后画的大柱盖住先画的小柱），两路分档 diff 叠在一起正负区混乱，故选用紫/青两条细实线；长实线、短虚线、紫青 diff 细线三层线型层级在真实 Chrome 截图中层次清晰。
+- **把图例 key 写死 `主力20`/`主短5` 不随参数变**：用户改参数后标签说谎；改为 `'主力' + window` 等动态字符串并用「主/超 长、短」前缀隔离保证恒不重名。
 
 ## Consequences
 
-- **改动面**：修改 `api`（纯 TS 类型）、`indicators`、`kit-cn`、`bot-api`、`client-ui-trading`，重建 `client-ui-indicators`、`dsh-i18n`；移除 V2 `holder-float-concentration` 及更早 V1 的所有源码、测试、harness、Note 与旧证据目录，新建本 Note 与 [日频真实验证证据](../../../../spikes/impl-float-chip-concentration/EVIDENCE.md)。零新增依赖、零 `package.json`/锁文件变更、零连接器接口变更。
-- **判读边界**（已写进 `description`）：分档资金流按单笔成交金额大小统计买卖净额，并非中登账户名册，主力对倒大单或拆单可干扰分档；它是资金筹码净集中/分散估计而非真实机构持股比例。ETF 资金流含申赎套利资金，数值量级（实测 20 日累计可达流通市值约 3%）大于低换手蓝筹股，跨类型比较需注意。周/月线是在周/月 K 根序列上对齐日值后做滚动（周 K 上 `window` 单位为周），与同参数在日 K 上的时间跨度不同。
-- **实测证据**：
-  - 单测与静态门禁：`indicators` 260 例（本指标 15 例）、`kit-cn` 109 例（本指标 15 例）、`bot-api` 428 例（本指标 6 例）、`client-ui-trading` 801 例（91 文件全绿、本指标 18 例）均通过；`pnpm test:audit` 无新增测试债、`pnpm i18n:check`（1170 zh keys）通过。
-  - 真实 Chrome harness（`float-chip-concentration.harness.tsx` 挂生产预置与 `TvChart`）：**9/9 步通过、exit 0、页面异常 0**；覆盖双线 0 轴正负穿越与前 4 根预热留空、ETF 支持与盘中 live 组徽标、指数不适用与历史不足两专属文案区分、失败文案独立截图与轮询恢复、东财 `16:00Z` 日 K 精确对齐、周线 `window=5` 滚动值与月线换标的无串图。Lead 逐张实读全部 9 张截图。
-  - 真实上游全历史实证（`spikes/impl-float-chip-concentration/summary.json` `pass: true`，总耗时约 20s）：茅台 4,070 个日频点（2010-03-01 至 2026-12-21）、比亚迪 3,743 点、宁德 2,066 点、平安银行 4,006 点、招行 4,056 点、中芯国际 1,553 点、ETF `510300` 与 `159915` 各 460 点（2025-01-27 起）；8 个标的末点日期**全部等于上海当日 2026-12-21**；20 日累计与独立 sum 交叉核对误差 <1e-9，前 19 根预热全 `undefined`；非支持标的零 HTTP 请求返回 `unsupported-symbol`。
-- **全仓门禁**：在最终代码内容上串行执行 `pnpm gates:all` **17 通过 / 0 失败、`GATES_EXIT=0`**（含 build、55 包 `-r test`、覆盖率棘轮、test:scripts、test:desktop、typecheck、i18n、docs-link 等 17 项）。独立验收提出的 2 条 medium（非法/无数据 symbol 进无限重试、盘前与 15:30 后 live 状态机边界）及低优先级的时钟回拨缓存、翻页短页终止、参数标签单位、ETF 份额折算精度说明、F10 股本与实时行情对数均已修复与实证（F10 `LISTED_A_SHARES` 与腾讯 `qt[72]` 在 3 只抽样股上个位股完全一致，ETF 460 点起点核对确为新浪资金流覆盖起点而非 K 线早停）。
-- **关联记录**：外部序列注入沿用 [港股通持股 `aux` 通道](./2026-10-12-hk-connect-holding-indicator.md) 与 [ETF 托底参考数据层](./2026-11-22-etf-rescue-indicator.md) 的既定通道模式，缓存落在独立交易 home（[独立 DSH Home](../process/2026-09-08-separate-dsh-home.md)）。
+- **改动与隔离**：只改 `indicators` 预置实现与其测试/harness、更新证据脚本与 Note；六线输出不需要新增 `aux` 请求（仍是一次桥响应的两条基础序列），**前端 `api.ts`、`useAuxSeries`、桥路由与 `kit-cn` 数据层零改动**，零新增依赖、零 `package.json`/锁文件变更。已挂载 `float-chip-concentration` 的图表实例 id 不变，仅自动多出 `shortWindow=5` 默认值与新增 4 条线。
+- **判读边界**（已写入 `description`）：分档资金流按单笔成交额分档，非账户名册，主力对倒大单可干扰；diff 只是短长窗口净吸筹速度差（单位同为百分点），正/负不代表立即买卖信号。ETF 数值量级受申赎套利影响偏大，跨类型比较需分开看。
+- **验证与真实证据**（详见 [真实上游验证证据](../../../../spikes/impl-float-chip-concentration/EVIDENCE.md) 与 `summary.json`，`pass: true`、`tempRemoved: true`）：
+  - 单测覆盖三段预热（0–3 全空、4–18 仅短窗口出值、19 起六条全齐）、默认 `20/5` 参数、窗口相等时 diff 恒为 0 且六键不重名、`smooth=3` 含洞时 `diff = 短 − 长` 逐点成立、工具六行读数与新标题 `流通市值筹码集中度 (window=20 shortWindow=5 smooth=1):`。
+  - 真实 Chrome harness（`float-chip-concentration.harness.tsx` 挂生产参数 `20/5/1` 共 540 根日 K）：**9/9 步通过、exit 0、页面异常 0**；各有效场景均核对六个动态键名、末根与中段值与独立参考误差 <1e-9、逐点 `diff = 短 − 长` 恒等、图例恰好 6 个；覆盖 ETF 盘中徽标、三类专属空态与失败轮询恢复、东财 16:00Z 日 K 对齐、周线/月线换标无串图。Lead 已读图确认六线层次与单行图例清晰。
+  - 真实上游实证：9 个标的（含东瑞股份 `001201.SZ` 与两只 ETF）全部以**空 params** 调 `computeAux` 核对六输出，并对全历史所有非空点逐点验证 `diff = 短 − 长`（每标的数千次断言全过）。东瑞股份真实读数为：`主力20 = 0.2465`、`超大20 = 3.4754`（与截图四舍五入 0.25 / 3.48 完全一致），`主短5 = -3.426`、`超短5 = -0.6426`，两个 diff 分别为 **`主力diff = -3.6725`、`超大diff = -4.1181`**，直观印证长窗口尚正时两个 diff 已双双深跌水下。F10 `LISTED_A_SHARES` 与腾讯实时行情 `qt[72]` 在 3 只抽样股上个位股完全一致。
+- **关联记录**：外部序列注入沿用 [港股通持股 `aux` 通道](./2026-10-12-hk-connect-holding-indicator.md) 与 [ETF 托底参考数据层](./2026-11-22-etf-rescue-indicator.md) 的通道模式，缓存落在独立交易 home（[独立 DSH Home](../process/2026-09-08-separate-dsh-home.md)）。
