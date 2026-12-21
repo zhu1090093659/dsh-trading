@@ -12,7 +12,11 @@ import {
   FLOAT_CHIP_R0_AUX_KEY,
   alignDailyRatiosToBars,
   computeFloatChipDailyRatios,
-  floatChipConcentrationIndicatorDefinition as def,
+  floatChipConcentrationIndicatorDefinition as concDef,
+  floatChipDiffIndicatorDefinition as diffDef,
+  DEFAULT_FLOAT_CHIP_SHORT_WINDOW,
+  rollingWindowMean,
+  presetDefinitions,
   rollingWindowSum,
   smoothAverage,
   type DailyFlowInput,
@@ -171,184 +175,208 @@ describe('rollingWindowSum 与 smoothAverage 窗口纪律', () => {
   })
 })
 
-describe('floatChipConcentrationIndicatorDefinition 预置契约与参数', () => {
-  it('用户读取预置元数据时 id 标题市场级别参数与双 aux 键符合契约', () => {
-    // Given 生产定义
-    // When 读取字段
-    // Then 全部冻结字面量正确且无 defaultActive
-    expect(def.id).toBe('float-chip-concentration')
-    expect(def.title).toBe('流通市值筹码集中度')
-    expect(def.pane).toBe('sub')
-    expect(def.markets).toEqual(['cn'])
-    expect(def.defaultActive).toBeUndefined()
-    expect(def.defaultApplyScope).toEqual({ cn: { enabled: true, intervals: ['1d', '1w', '1M'] } })
-    expect(def.aux).toEqual(FLOAT_CHIP_AUX_KEYS)
-    expect(def.params.map(p => [p.key, p.default, p.min, p.max])).toEqual([
-      ['window', 20, 5, 120],
-      ['shortWindow', 5, 1, 120],
-      ['smooth', 1, 1, 20],
-    ])
-    expect(def.compute({} as never, {})).toEqual([])
+
+describe('rollingWindowMean 与双预置契约（均值4线副图 + 独立2线 diff 副图）', () => {
+  it('用户计算窗口均值时结果尺度与窗口长短无关且遇洞严格留空', () => {
+    // Given 恒定值 0.1 的序列与含洞序列
+    const a = [0.1, 0.1, 0.1, 0.1]
+    const withHole: Array<number | undefined> = [1, undefined, 1, 1]
+    // When 分别算 w=2 与 w=4 的均值
+    const m2 = rollingWindowMean(a, 2)
+    const m4 = rollingWindowMean(a, 4)
+    const hole = rollingWindowMean(withHole, 2)
+    // Then 均值恒为 0.1（不会像求和那样 5 根给 0.5、20 根给 2.0 尺度不一）且含洞窗口为空
+    expect(m2[1]).toBeCloseTo(0.1, 12)
+    expect(m4[3]).toBeCloseTo(0.1, 12)
+    expect(m2[0]).toBeUndefined()
+    expect(hole).toEqual([undefined, undefined, undefined, 1])
   })
 
-  it('用户调整 window 参数时同一 aux 输入实时产出不同窗口累计值而不需要重拉数据', () => {
-    // Given 12 根连续日 K 和固定日频基础点（每天 main=0.1、r0=0.05）
-    const base = dayMs('2026-11-02')
-    const bars = Array.from({ length: 12 }, (_, i) => kline(base + i * DAY))
-    const mainPts = bars.map(b => ({ date: b.openTime, value: 0.1 }))
-    const r0Pts = bars.map(b => ({ date: b.openTime, value: 0.05 }))
-    const aux = { [FLOAT_CHIP_MAIN_AUX_KEY]: mainPts, [FLOAT_CHIP_R0_AUX_KEY]: r0Pts }
-    // When 分别用 window=5 与 window=10 计算
-    const out5 = def.computeAux(bars, { window: 5, smooth: 1 }, aux)
-    const out10 = def.computeAux(bars, { window: 10, smooth: 1 }, aux)
-    // Then 长窗口主力在下标 0 对应，长窗口=5 时第 5 根（下标 4）为 0.5；参数缺 shortWindow 时按默认 5 出短窗口虚线
-    expect(out5).toHaveLength(6)
-    expect(out5.map(o => o.key)).toEqual(['主力5', '超大5', '主短5', '超短5', '主力diff', '超大diff'])
-    expect(out5[0]?.lineStyle).toBe('solid')
-    expect(out5[2]?.lineStyle).toBe('dashed')
-    expect(out5[0]?.values[4]).toBeCloseTo(0.5, 12)
-    expect(out10[0]?.key).toBe('主力10')
-    expect(out10[0]?.values[4]).toBeUndefined()
-    expect(out10[0]?.values[9]).toBeCloseTo(1.0, 12)
-    // shortWindow 参数独立生效：shortWindow=3 时短窗口 3 根和为 0.3
-    const outSW3 = def.computeAux(bars, { window: 10, shortWindow: 3, smooth: 1 }, aux)
-    expect(outSW3[2]?.key).toBe('主短3')
-    expect(outSW3[2]?.values[2]).toBeCloseTo(0.3, 12)
-    expect(outSW3[4]?.values[9]).toBeCloseTo(0.3 - 1.0, 12)
-    expect(out5[0]?.values).toHaveLength(bars.length)
+  it('用户读取两个预置元数据时集中度保留原id且新diff预置已注册默认参数同为20和5', () => {
+    // Given 生产注册表 presetDefinitions
+    const all = presetDefinitions()
+    const conc = all.find(d => d.id === 'float-chip-concentration')
+    const diff = all.find(d => d.id === 'float-chip-diff')
+    // When / Then 两预置都存在、元数据一致风格、参数默认 20/5/1、aux 相同、无 defaultActive
+    expect(conc?.title).toBe('流通市值筹码集中度')
+    expect(diff?.title).toBe('净吸筹diff')
+    expect(diff?.id).toBe('float-chip-diff')
+    expect(diff?.pane).toBe('sub')
+    expect(diff?.markets).toEqual(['cn'])
+    expect(diff?.defaultActive).toBeUndefined()
+    expect(diff?.defaultApplyScope).toEqual({ cn: { enabled: true, intervals: ['1d', '1w', '1M'] } })
+    for (const d of [conc, diff]) {
+      expect(d?.params.map(p => [p.key, p.default, p.min, p.max])).toEqual([
+        ['window', 20, 5, 120],
+        ['shortWindow', 5, 1, 120],
+        ['smooth', 1, 1, 20],
+      ])
+      expect(d?.aux).toEqual(FLOAT_CHIP_AUX_KEYS)
+      expect(d?.compute({} as never, {})).toEqual([])
+    }
     expect(DEFAULT_FLOAT_CHIP_WINDOW).toBe(20)
+    expect(DEFAULT_FLOAT_CHIP_SHORT_WINDOW).toBe(5)
   })
 
-  it('用户缺任一声明 aux 键或键为空数组时 computeAux 返回空数组不画半块副图', () => {
-    // Given 只有 main 键
-    const onlyMain = { [FLOAT_CHIP_MAIN_AUX_KEY]: [{ date: dayMs('2026-12-01'), value: 1 }] }
-    // When computeAux
-    // Then 返回 []
-    expect(def.computeAux([kline(dayMs('2026-12-01'))], {}, onlyMain)).toEqual([])
-    expect(def.computeAux([kline(dayMs('2026-12-01'))], {}, {})).toEqual([])
+  it('用户调用集中度副图默认只返回四条均值线且短窗口线先行预热出值', () => {
+    // Given 30 根日 K 每天值 i*0.1
+    const base = dayMs('2026-11-01')
+    const bars = Array.from({ length: 30 }, (_, i) => kline(base + i * DAY))
+    const aux = { [FLOAT_CHIP_MAIN_AUX_KEY]: bars.map((b, i) => ({ date: b.openTime, value: i * 0.1 })), [FLOAT_CHIP_R0_AUX_KEY]: bars.map(b => ({ date: b.openTime, value: 0.2 })) }
+    // When 空参数调用 computeAux
+    const out = concDef.computeAux(bars, {}, aux)
+    // Then 只 4 条线：前 4 根全空、第 4..18 根只有两条短窗口虚线出值（w=5 均值）、第 19 起 4 条全有值
+    expect(out.map(o => o.key)).toEqual(['主力20', '超大20', '主短5', '超短5'])
+    expect(out.map(o => o.lineStyle)).toEqual(['solid', 'solid', 'dashed', 'dashed'])
+    expect(out.map(o => o.lineWidth)).toEqual([2, 2, 1, 1])
+    expect(out.every(o => o.precision === 3 && o.color === (o.key.startsWith('主') ? '#3b82f6' : '#e6a23c'))).toBe(true)
+    expect(out.every(o => o.values.length === 30)).toBe(true)
+    for (let i = 0; i < 4; i += 1) for (const o of out) expect(o.values[i]).toBeUndefined()
+    for (let i = 4; i < 19; i += 1) {
+      expect(out[0]?.values[i]).toBeUndefined()
+      expect(out[2]?.values[i]).toBeCloseTo(0.1 * (i - 2), 12)
+    }
+    for (let i = 19; i < 30; i += 1) {
+      expect(out[0]?.values[i]).toBeDefined()
+      expect(out[2]?.values[i]).toBeDefined()
+    }
   })
 
-  it('用户开 smooth=3 平滑后输出均值且值全为有限数或 undefined 无 NaN', () => {
-    // Given 10 根日 K 与交替正负点
-    const base = dayMs('2026-11-02')
-    const bars = Array.from({ length: 10 }, (_, i) => kline(base + i * DAY))
-    const mainPts = bars.map((b, i) => ({ date: b.openTime, value: i % 2 === 0 ? 1 : -1 }))
-    const r0Pts = bars.map((b, i) => ({ date: b.openTime, value: i % 2 === 0 ? 0.5 : -0.5 }))
-    const out = def.computeAux(bars, { window: 2, smooth: 3 }, { [FLOAT_CHIP_MAIN_AUX_KEY]: mainPts, [FLOAT_CHIP_R0_AUX_KEY]: r0Pts })
-    // Then 所有 6 条输出的 values 非 undefined 处均为有限数
-    expect(out).toHaveLength(6)
-    for (const o of out) {
-      expect(o.values).toHaveLength(bars.length)
-      for (const v of o.values) {
-        if (v !== undefined) expect(Number.isFinite(v)).toBe(true)
+  it('用户面对恒定每日净流入稳态时长短均值相等且独立diff副图严格归零不造假偏离', () => {
+    // Given 每日净流入恒为 0.1%/日（完全平稳吸筹），持续 40 天
+    const base = dayMs('2026-11-01')
+    const bars = Array.from({ length: 40 }, (_, i) => kline(base + i * DAY))
+    const aux = { [FLOAT_CHIP_MAIN_AUX_KEY]: bars.map(b => ({ date: b.openTime, value: 0.1 })), [FLOAT_CHIP_R0_AUX_KEY]: bars.map(b => ({ date: b.openTime, value: -0.05 })) }
+    // When 默认参数分别算两预置
+    const l = concDef.computeAux(bars, {}, aux)
+    const d = diffDef.computeAux(bars, {}, aux)
+    // Then 长短线均值分别稳定为 +0.1 与 -0.05，两个 diff 从可出点起全部精确等于 0（若用求和会误报 0.5-2=-1.5）
+    expect(l[0]?.values[19]).toBeCloseTo(0.1, 12)
+    expect(l[2]?.values[19]).toBeCloseTo(0.1, 12)
+    for (let i = 19; i < 40; i += 1) {
+      expect(d[0]?.values[i]).toBeCloseTo(0, 12)
+      expect(d[1]?.values[i]).toBeCloseTo(0, 12)
+    }
+    expect(d.map(o => o.key)).toEqual(['主力diff', '超大diff'])
+  })
+
+  it('用户给最后一天加资金冲击时diff立即按短窗口权重反映而不再被窗口求和抵消', () => {
+    // Given 40 根正弦波动日数据与 aux
+    const base = dayMs('2026-11-01')
+    const bars = Array.from({ length: 40 }, (_, i) => kline(base + i * DAY))
+    const vals = bars.map((_, i) => Math.sin(i) * 0.2)
+    const mkAux = (arr: number[]) => ({ [FLOAT_CHIP_MAIN_AUX_KEY]: arr.map((v, i) => ({ date: bars[i]?.openTime ?? 0, value: v })), [FLOAT_CHIP_R0_AUX_KEY]: bars.map(b => ({ date: b.openTime, value: 0.1 })) })
+    const before = diffDef.computeAux(bars, {}, mkAux(vals))
+    // When 只对最后一天（12-21 之类当日）加 +2.5 净流入冲击
+    const shocked = vals.slice()
+    shocked[shocked.length - 1] = (shocked[shocked.length - 1] ?? 0) + 2.5
+    const after = diffDef.computeAux(bars, {}, mkAux(shocked))
+    const bLast = before[0]?.values[39] ?? 0
+    const aLast = after[0]?.values[39] ?? 0
+    // Then 主力diff 变化精确等于 2.5*(1/5 - 1/20) = +0.375（上版求和相减口径变化为 0），超大diff 完全不受影响
+    expect(aLast - bLast).toBeCloseTo(2.5 * (1 / 5 - 1 / 20), 12)
+    expect(after[1]?.values[39]).toBe(before[1]?.values[39])
+  })
+
+  it('用户给两预置传相同参数时独立diff逐点严格等于集中度短窗口线减去长窗口线', () => {
+    // Given 50 根日 K 中间缺一天制造洞，分别测默认 20/5/1 与 30/10/3 参数组合
+    const base = dayMs('2026-10-01')
+    const bars = Array.from({ length: 50 }, (_, i) => kline(base + i * DAY))
+    const mainPts = bars.filter(b => b.openTime !== base + 25 * DAY).map((b, i) => ({ date: b.openTime, value: Math.sin(i * 0.7) * 0.4 }))
+    const r0Pts = bars.map((b, i) => ({ date: b.openTime, value: Math.cos(i * 0.5) * 0.25 }))
+    const aux = { [FLOAT_CHIP_MAIN_AUX_KEY]: mainPts, [FLOAT_CHIP_R0_AUX_KEY]: r0Pts }
+    for (const p of [{}, { window: 30, shortWindow: 10, smooth: 3 }]) {
+      const c = concDef.computeAux(bars, p, aux)
+      const d = diffDef.computeAux(bars, p, aux)
+      // Then 对应短窗口线（索引 2/3）减长窗口线（索引 0/1）与 d（索引 0/1）逐点一致（含 undefined 同步）
+      expect(c).toHaveLength(4)
+      expect(d).toHaveLength(2)
+      for (let i = 0; i < 50; i += 1) {
+        for (const [li, si, di] of [[0, 2, 0], [1, 3, 1]]) {
+          const lv = c[li]?.values[i], sv = c[si]?.values[i], dv = d[di]?.values[i]
+          if (lv === undefined || sv === undefined) expect(dv).toBeUndefined()
+          else { expect(dv).toBeDefined(); expect(Math.abs((dv ?? 0) - (sv - lv))).toBeLessThan(1e-12) }
+        }
       }
     }
   })
+
+  it('用户把长短窗口调相等时diff全为0且集中度四键不重复样式无readoutOnly', () => {
+    // Given 25 根日 K 与 window=10 shortWindow=10
+    const base = dayMs('2026-11-01')
+    const bars = Array.from({ length: 25 }, (_, i) => kline(base + i * DAY))
+    const aux = { [FLOAT_CHIP_MAIN_AUX_KEY]: bars.map((b, i) => ({ date: b.openTime, value: (i % 3) * 0.2 })), [FLOAT_CHIP_R0_AUX_KEY]: bars.map(b => ({ date: b.openTime, value: 0.05 })) }
+    // When 调用两预置
+    const c = concDef.computeAux(bars, { window: 10, shortWindow: 10 }, aux)
+    const d = diffDef.computeAux(bars, { window: 10, shortWindow: 10 }, aux)
+    // Then 集中度 4 键唯一、d 两线从第 9 根起全 0、所有输出非 readoutOnly 且颜色仅蓝/橙
+    expect(new Set(c.map(o => o.key)).size).toBe(4)
+    expect(d.every(o => o.readoutOnly === undefined || o.readoutOnly === false)).toBe(true)
+    expect(d.map(o => o.color)).toEqual(['#3b82f6', '#e6a23c'])
+    for (let i = 9; i < 25; i += 1) {
+      expect(d[0]?.values[i]).toBe(0)
+      expect(d[1]?.values[i]).toBe(0)
+    }
+  })
+
+  it('用户缺任一aux键或键为空数组时两个预置都返回空数组不出残缺图', () => {
+    // Given 只有一条 aux 键
+    const one = { [FLOAT_CHIP_MAIN_AUX_KEY]: [{ date: dayMs('2026-12-01'), value: 1 }] }
+    const b = [kline(dayMs('2026-12-01'))]
+    // When / Then 两预置均返回 []
+    expect(concDef.computeAux(b, {}, one)).toEqual([])
+    expect(diffDef.computeAux(b, {}, one)).toEqual([])
+    expect(concDef.computeAux(b, {}, {})).toEqual([])
+    expect(diffDef.computeAux(b, {}, {})).toEqual([])
+  })
 })
 
-describe('cn_get_indicators 工具面对本指标与存量指标的白名单隔离', () => {
-  it('用户传 resolveAux 与白名单时日线输出双档窗口数值且 15m 给级别提示', async () => {
-    // Given 300 根连续工作日夹具 bars 与 resolveAux 返回两条固定序列
+describe('cn_get_indicators 工具面对双预置与存量指标的白名单隔离', () => {
+  it('用户同时请求集中度与净吸筹diff时按预置分块输出六行读数且15m给级别提示', async () => {
+    // Given 300 根工作日 K 与固定 aux
     const bars: Kline[] = []
     for (let t = dayMs('2025-10-01'); bars.length < 300; t += DAY) {
       const dow = new Date(t).getUTCDay()
       if (dow !== 0 && dow !== 6) bars.push(kline(t))
     }
-    const lastDay = bars[bars.length - 1]?.openTime ?? 0
     const last30 = bars.slice(-30).map(b => ({ date: b.openTime, value: 0.2 }))
-    void lastDay
     const marketData = { getKlines: async () => bars }
-    const resolveAux = async () => ({
-      [FLOAT_CHIP_MAIN_AUX_KEY]: last30,
-      [FLOAT_CHIP_R0_AUX_KEY]: last30.map(p => ({ ...p, value: 0.1 })),
-    })
+    const resolveAux = async () => ({ [FLOAT_CHIP_MAIN_AUX_KEY]: last30, [FLOAT_CHIP_R0_AUX_KEY]: last30.map(p => ({ ...p, value: 0.1 })) })
     const tool = createGetIndicatorsTool({ market: 'cn', marketData, resolveAux, resolveAuxKeys: [...FLOAT_CHIP_AUX_KEYS] })
-    // When 请求 1d 与 15m
-    const t1d = String(await tool.execute({ symbol: '600519.SH', interval: '1d', indicators: 'float-chip-concentration', points: 3 }))
-    const t15m = String(await tool.execute({ symbol: '600519.SH', interval: '15m', indicators: 'float-chip-concentration', points: 3 }))
-    // Then 输出预置标题与三参数格式、六条 key 的 latest 与 tail
-    expect(t1d).toContain('流通市值筹码集中度 (window=20 shortWindow=5 smooth=1):')
-    for (const k of ['主力20', '超大20', '主短5', '超短5', '主力diff', '超大diff']) {
-      expect(t1d).toContain('  ' + k + ' latest=')
-      expect(t1d).toContain(' tail=')
+    // When 一次请求两个指标 id
+    const t1d = String(await tool.execute({ symbol: '600519.SH', interval: '1d', indicators: 'float-chip-concentration,float-chip-diff', points: 3 }))
+    const t15m = String(await tool.execute({ symbol: '600519.SH', interval: '15m', indicators: 'float-chip-concentration,float-chip-diff', points: 3 }))
+    // Then 第一块为集中度标题+4行，第二块为 diff 标题+2行，顺序严格递增；15m 出现两条级别提示
+    const marks = [
+      '流通市值筹码集中度 (window=20 shortWindow=5 smooth=1):',
+      '  主力20 latest=',
+      '  超大20 latest=',
+      '  主短5 latest=',
+      '  超短5 latest=',
+      '净吸筹diff (window=20 shortWindow=5 smooth=1):',
+      '  主力diff latest=',
+      '  超大diff latest=',
+    ]
+    let prev = -1
+    for (const m of marks) {
+      const pos = t1d.indexOf(m)
+      expect(pos).toBeGreaterThan(prev)
+      prev = pos
     }
-    expect(t15m).toContain('1d/1w/1M')
+    expect(t15m.split('1d/1w/1M').length - 1).toBe(2)
   })
 
   it('用户未命中白名单的存量 aux 指标在注入与未注入 resolveAux 时输出逐字相等', async () => {
-    // Given 两组工具实例，一组带 resolveAux 白名单
+    // Given 两组工具实例
     const bars = [kline(dayMs('2026-12-01'))]
     const marketData = { getKlines: async () => bars }
     const baseTool = createGetIndicatorsTool({ market: 'cn', marketData })
     const newTool = createGetIndicatorsTool({ market: 'cn', marketData, resolveAux: async () => ({}), resolveAuxKeys: [...FLOAT_CHIP_AUX_KEYS] })
-    // When 分别请求 1d 的 cn-etf-rescue
+    // When 请求 cn-etf-rescue
     const a = String(await baseTool.execute({ symbol: '600519.SH', interval: '1d', indicators: 'cn-etf-rescue', points: 5 }))
     const b = String(await newTool.execute({ symbol: '600519.SH', interval: '1d', indicators: 'cn-etf-rescue', points: 5 }))
     // Then 逐字相等
     expect(b).toBe(a)
     expect(seriesOf(3)).toHaveLength(3)
-  })
-})
-describe('5 减 20 双差值契约（六输出）', () => {
-  it('用户用默认 20 与 5 时六个输出顺序正确且差值在 20 根预热完成后等于短减长', () => {
-    // Given 30 根日 K，每天主力值线性递增（i*0.1）便于独立手算窗口和
-    const base = dayMs('2026-11-01')
-    const bars = Array.from({ length: 30 }, (_, i) => kline(base + i * DAY))
-    const mainPts = bars.map((b, i) => ({ date: b.openTime, value: i * 0.1 }))
-    const r0Pts = bars.map((b, i) => ({ date: b.openTime, value: -i * 0.05 }))
-    // When 默认参数（不传 window 与 shortWindow）计算
-    const out = def.computeAux(bars, {}, { [FLOAT_CHIP_MAIN_AUX_KEY]: mainPts, [FLOAT_CHIP_R0_AUX_KEY]: r0Pts })
-    // Then 0..3 六根全空；4..18 短窗口两条虚线先出值（5 根预热够）而长窗口与 diff 仍空；19 起六条全齐且 diff=短-长
-    expect(out).toHaveLength(6)
-    for (let i = 0; i < 4; i += 1) {
-      for (const o of out) expect(o.values[i]).toBeUndefined()
-    }
-    for (let i = 4; i < 19; i += 1) {
-      expect(out[0]?.values[i]).toBeUndefined()
-      expect(out[2]?.values[i]).toBeCloseTo([i - 4, i - 3, i - 2, i - 1, i].reduce((s, j) => s + j * 0.1, 0), 12)
-      expect(out[4]?.values[i]).toBeUndefined()
-      expect(out[5]?.values[i]).toBeUndefined()
-    }
-    for (let i = 19; i < 30; i += 1) {
-      expect(out[4]?.values[i]).toBeCloseTo((out[2]?.values[i] ?? 0) - (out[0]?.values[i] ?? 0), 12)
-      expect(out[5]?.values[i]).toBeCloseTo((out[3]?.values[i] ?? 0) - (out[1]?.values[i] ?? 0), 12)
-    }
-    expect(out[4]?.values[19]).toBeDefined()
-  })
-
-  it('用户把长窗口与短窗口调成相等时两个diff全为0且六个键名仍互不重复', () => {
-    // Given 25 根日 K 与随机形态点，参数 window=10、shortWindow=10
-    const base = dayMs('2026-11-01')
-    const bars = Array.from({ length: 25 }, (_, i) => kline(base + i * DAY))
-    const mainPts = bars.map((b, i) => ({ date: b.openTime, value: (i % 4) - 1.5 }))
-    const r0Pts = bars.map((b, i) => ({ date: b.openTime, value: (i % 3) - 1 }))
-    // When 计算
-    const out = def.computeAux(bars, { window: 10, shortWindow: 10, smooth: 1 }, { [FLOAT_CHIP_MAIN_AUX_KEY]: mainPts, [FLOAT_CHIP_R0_AUX_KEY]: r0Pts })
-    // Then 六个键名集合大小为 6，两个 diff 全部精确为 0
-    expect(out).toHaveLength(6)
-    expect(new Set(out.map(o => o.key)).size).toBe(6)
-    for (let i = 9; i < 25; i += 1) {
-      expect(out[4]?.values[i]).toBe(0)
-      expect(out[5]?.values[i]).toBe(0)
-    }
-  })
-
-  it('用户在开启平滑且有缺失日时所有差值严格跟随已平滑的图上短长线之差并在断档处留空', () => {
-    // Given 40 根日 K 下标 20 缺一天数据（制造洞）且 smooth=3
-    const base = dayMs('2026-11-01')
-    const bars = Array.from({ length: 40 }, (_, i) => kline(base + i * DAY))
-    const mainPts = bars.filter(b => b.openTime !== base + 20 * DAY).map((b, i) => ({ date: b.openTime, value: Math.sin(i) * 0.5 }))
-    const r0Pts = bars.map((b, i) => ({ date: b.openTime, value: Math.cos(i) * 0.3 }))
-    const out = def.computeAux(bars, { window: 20, shortWindow: 5, smooth: 3 }, { [FLOAT_CHIP_MAIN_AUX_KEY]: mainPts, [FLOAT_CHIP_R0_AUX_KEY]: r0Pts })
-    // Then 逐点检查：任一母线 undefined 则 diff 必 undefined，否则 diff 与短-长差 <1e-12
-    for (let i = 0; i < 40; i += 1) {
-      const ml = out[0]?.values[i], ms = out[2]?.values[i], md = out[4]?.values[i]
-      const rl = out[1]?.values[i], rs = out[3]?.values[i], rd = out[5]?.values[i]
-      if (ml === undefined || ms === undefined) expect(md).toBeUndefined()
-      else { expect(md).toBeDefined(); expect(md).toBeCloseTo(ms - ml, 12) }
-      if (rl === undefined || rs === undefined) expect(rd).toBeUndefined()
-      else { expect(rd).toBeDefined(); expect(rd).toBeCloseTo(rs - rl, 12) }
-    }
-    expect(out[4]?.values[20]).toBeUndefined()
   })
 })

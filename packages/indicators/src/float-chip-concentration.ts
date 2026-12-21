@@ -172,47 +172,111 @@ export function smoothAverage(values: readonly (number | undefined)[], smooth: n
   return out
 }
 
+/** 严格 N 根滚动均值（日均净吸筹强度）：消除滚动求和的尺度不一致与单日大单向跳崖。 */
+export function rollingWindowMean(values: readonly (number | undefined)[], window: number): Array<number | undefined> {
+  const w = Math.max(1, Number.isFinite(window) ? Math.round(window) : 1)
+  return rollingWindowSum(values, w).map(v => (v !== undefined ? v / w : undefined))
+}
+
+interface ResolvedFloatChipParams {
+  window: number
+  shortWindow: number
+  smooth: number
+}
+
+interface FloatChipFourMeans {
+  mainLong: Array<number | undefined>
+  r0Long: Array<number | undefined>
+  mainShort: Array<number | undefined>
+  r0Short: Array<number | undefined>
+}
+
+const FLOAT_CHIP_PARAM_SPECS = [
+  { key: 'window', label: '长窗口(K根)', default: DEFAULT_FLOAT_CHIP_WINDOW, min: MIN_FLOAT_CHIP_WINDOW, max: MAX_FLOAT_CHIP_WINDOW },
+  { key: 'shortWindow', label: '短窗口(K根)', default: DEFAULT_FLOAT_CHIP_SHORT_WINDOW, min: MIN_FLOAT_CHIP_SHORT_WINDOW, max: MAX_FLOAT_CHIP_WINDOW },
+  { key: 'smooth', label: '平滑周期', default: DEFAULT_FLOAT_CHIP_SMOOTH, min: 1, max: MAX_FLOAT_CHIP_SMOOTH },
+]
+
+function resolveFloatChipParams(params: Record<string, number>): ResolvedFloatChipParams {
+  return {
+    window: clampInt(params?.['window'], MIN_FLOAT_CHIP_WINDOW, MAX_FLOAT_CHIP_WINDOW, DEFAULT_FLOAT_CHIP_WINDOW),
+    shortWindow: clampInt(params?.['shortWindow'], MIN_FLOAT_CHIP_SHORT_WINDOW, MAX_FLOAT_CHIP_WINDOW, DEFAULT_FLOAT_CHIP_SHORT_WINDOW),
+    smooth: clampInt(params?.['smooth'], 1, MAX_FLOAT_CHIP_SMOOTH, DEFAULT_FLOAT_CHIP_SMOOTH),
+  }
+}
+
+/** 两预置共用：把两条日频 aux 对齐到 bars 并分别求长/短窗口日均均值（+ smooth 因果平滑）。 */
+function computeFourDailyMeans(bars: Parameters<NonNullable<IndicatorDefinition['computeAux']>>[0], params: Record<string, number>, aux: Parameters<NonNullable<IndicatorDefinition['computeAux']>>[2]): FloatChipFourMeans | null {
+  const main = aux[FLOAT_CHIP_MAIN_AUX_KEY]
+  const r0 = aux[FLOAT_CHIP_R0_AUX_KEY]
+  if (main === undefined || main.length === 0 || r0 === undefined || r0.length === 0) return null
+  const p = resolveFloatChipParams(params)
+  const mainAligned = alignDailyRatiosToBars(bars, main)
+  const r0Aligned = alignDailyRatiosToBars(bars, r0)
+  return {
+    mainLong: smoothAverage(rollingWindowMean(mainAligned, p.window), p.smooth),
+    r0Long: smoothAverage(rollingWindowMean(r0Aligned, p.window), p.smooth),
+    mainShort: smoothAverage(rollingWindowMean(mainAligned, p.shortWindow), p.smooth),
+    r0Short: smoothAverage(rollingWindowMean(r0Aligned, p.shortWindow), p.smooth),
+  }
+}
+
+/**
+ * 上方趋势副图：只画 4 条日均净吸筹滚动均值线（长窗口实线、短窗口同色虚线），不含 diff。
+ * 用均值而非求和：不同窗口尺度可比，且消除大单日进出窗口造成的方波跳崖。
+ */
 export const floatChipConcentrationIndicatorDefinition: IndicatorDefinition = {
   id: 'float-chip-concentration',
   pane: 'sub',
   title: '流通市值筹码集中度',
-  params: [
-    { key: 'window', label: '长窗口(K根)', default: DEFAULT_FLOAT_CHIP_WINDOW, min: MIN_FLOAT_CHIP_WINDOW, max: MAX_FLOAT_CHIP_WINDOW },
-    { key: 'shortWindow', label: '短窗口(K根)', default: DEFAULT_FLOAT_CHIP_SHORT_WINDOW, min: MIN_FLOAT_CHIP_SHORT_WINDOW, max: MAX_FLOAT_CHIP_WINDOW },
-    { key: 'smooth', label: '平滑周期', default: DEFAULT_FLOAT_CHIP_SMOOTH, min: 1, max: MAX_FLOAT_CHIP_SMOOTH },
-  ],
+  params: FLOAT_CHIP_PARAM_SPECS,
   markets: ['cn'],
   defaultApplyScope: { cn: { enabled: true, intervals: ['1d', '1w', '1M'] } },
-  description: '日频流通市值口径的筹码集中与边际趋势（每个交易日随当日数据更新）：先算每日净买入占当日流通市值的百分比，再分别做长窗口与短窗口滚动累加（默认长窗口 20、短窗口 5，单位对应当前级别 K 线根数：日 K 为交易日、周/月 K 为周或月根数；平滑周期默认 1 即不平滑）。共六条输出：长窗口主力与超大单两条粗实线（图例键如 主力20 / 超大20，数字随参数变），短窗口主力与超大单两条同色虚线（主短5 / 超短5），以及两个差值实线——主力diff（短窗口主力减长窗口主力）与超大diff（短窗口超大单减长窗口超大单，紫/青色细实线），diff 在任意非空点精确等于图上短窗口线减去长窗口线。'
-    + '判读：窗口净吸筹为正且越大表示该窗口净买入吸收的流通市值占比越高（集中），为负表示净卖出派发（分散），0 轴为集中与派发分界；diff 围绕 0 轴衡量边际变化——diff 由负转正且向上表示近期边际吸筹强于近 20 日趋势水平（加速集中或拐点回补），diff 跌破 0 轴表示近期边际撤出弱于长窗口（趋势余温尚在但边际转弱）。不设买卖点阈值，参数修改即时生效无需重拉数据。'
-    + '与股票软件传统筹码分布模型的区别：不做全流通盘等概率换手衰减、不把大股东锁仓底仓当浮筹搬动、不用最高最低价格区间宽度冒充集中度。'
-    + '数据口径与边界：主力/超大单净额来自公开分档资金流（按单笔成交金额分档统计，不是账户名册持仓，主力对倒大单可能干扰）；流通市值分母对个股取当日不复权收盘价乘当期 F10 精确 A 股流通股本，对场内 ETF 用当日成交量按换手率折算的当日份额（ETF 资金流含一级申赎套利影响）。'
-    + '支持沪深 A 股个股与场内 ETF；窗口预热不足日与缺数据日留空；日 K 精确按交易日对齐，周/月 K 取该周期末已知最新交易日值；末点对应今天且处于交易时段时标盘中动态点。',
+  description: '日频流通市值口径的筹码净吸筹趋势均线（每个交易日随当日数据更新）：把每日主力档与超大单档净流入金额除以当日流通市值（%）得到日频比例，再分别计算长窗口（默认20）与短窗口（默认5）的滚动日均值（单位：%/日，即平均每天净流入占流通市值百分比），可选按平滑周期再做移动平均。本副图只画四条平滑趋势均线：主力20与超大20（蓝/橙粗实线）及主短5与超短5（蓝/橙同色虚线），数值保留3位小数。用法类似均线：看 5 日虚线上穿（金叉）或下穿（死叉）20 日实线、实线是否稳在 0 轴上方（长期净吸筹）或下方（长期净派发）。配套的「5日均值 − 20日均值」差值曲线在独立预置「净吸筹diff」副图中展示，避免多线交叉干扰（两个预置共用同一批数据请求，可同时挂载）。周/月 K 上窗口单位为当前级别 K 线根数。'
+    + '口径边界：主力资金来自公开分档资金流（按单笔成交额分档，非账户名册，对倒大单有干扰），分母为当日真实流通市值（个股不复权收盘价乘当期 F10 A股流通股本；ETF 按成交量与换手率折算份额且含申赎套利影响）。不做全流通盘等概率换手衰减或价格区间宽度假设；支持沪深 A 股个股与场内 ETF，指数/LOF/非法标的给终态不适用提示。'
+    + '缺失与预热：各条线按自身窗口预热，含缺口窗口留空不硬凑；参数修改在本地即时重算，无需重拉数据；盘中末点属于今天时按交易时段标盘中动态点。',
   aux: [...FLOAT_CHIP_AUX_KEYS],
   compute() {
     return []
   },
   computeAux(bars, params, aux) {
-    const main = aux[FLOAT_CHIP_MAIN_AUX_KEY]
-    const r0 = aux[FLOAT_CHIP_R0_AUX_KEY]
-    if (main === undefined || main.length === 0) return []
-    if (r0 === undefined || r0.length === 0) return []
-    const window = clampInt(params?.['window'], MIN_FLOAT_CHIP_WINDOW, MAX_FLOAT_CHIP_WINDOW, DEFAULT_FLOAT_CHIP_WINDOW)
-    const shortWindow = clampInt(params?.['shortWindow'], MIN_FLOAT_CHIP_SHORT_WINDOW, MAX_FLOAT_CHIP_WINDOW, DEFAULT_FLOAT_CHIP_SHORT_WINDOW)
-    const smooth = clampInt(params?.['smooth'], 1, MAX_FLOAT_CHIP_SMOOTH, DEFAULT_FLOAT_CHIP_SMOOTH)
-    const mainAligned = alignDailyRatiosToBars(bars, main)
-    const r0Aligned = alignDailyRatiosToBars(bars, r0)
-    const mainLong = smoothAverage(rollingWindowSum(mainAligned, window), smooth)
-    const r0Long = smoothAverage(rollingWindowSum(r0Aligned, window), smooth)
-    const mainShort = smoothAverage(rollingWindowSum(mainAligned, shortWindow), smooth)
-    const r0Short = smoothAverage(rollingWindowSum(r0Aligned, shortWindow), smooth)
+    const m = computeFourDailyMeans(bars, params, aux)
+    if (m === null) return []
+    const w = resolveFloatChipParams(params).window
+    const sw = resolveFloatChipParams(params).shortWindow
     return [
-      { key: '主力' + String(window), kind: 'line', color: '#3b82f6', lineWidth: 2, lineStyle: 'solid', precision: 2, values: mainLong },
-      { key: '超大' + String(window), kind: 'line', color: '#e6a23c', lineWidth: 2, lineStyle: 'solid', precision: 2, values: r0Long },
-      { key: '主短' + String(shortWindow), kind: 'line', color: '#3b82f6', lineWidth: 1, lineStyle: 'dashed', precision: 2, values: mainShort },
-      { key: '超短' + String(shortWindow), kind: 'line', color: '#e6a23c', lineWidth: 1, lineStyle: 'dashed', precision: 2, values: r0Short },
-      { key: '主力diff', kind: 'line', color: '#8b5cf6', lineWidth: 1, lineStyle: 'solid', precision: 2, values: subtractSeries(mainShort, mainLong) },
-      { key: '超大diff', kind: 'line', color: '#06b6d4', lineWidth: 1, lineStyle: 'solid', precision: 2, values: subtractSeries(r0Short, r0Long) },
+      { key: '主力' + String(w), kind: 'line', color: '#3b82f6', lineWidth: 2, lineStyle: 'solid', precision: 3, values: m.mainLong },
+      { key: '超大' + String(w), kind: 'line', color: '#e6a23c', lineWidth: 2, lineStyle: 'solid', precision: 3, values: m.r0Long },
+      { key: '主短' + String(sw), kind: 'line', color: '#3b82f6', lineWidth: 1, lineStyle: 'dashed', precision: 3, values: m.mainShort },
+      { key: '超短' + String(sw), kind: 'line', color: '#e6a23c', lineWidth: 1, lineStyle: 'dashed', precision: 3, values: m.r0Short },
     ]
   },
 }
+
+/**
+ * 独立边际差值副图：只画 主力diff 与 超大diff 两条线（短窗口日均值 − 长窗口日均值）。
+ * 与集中度副图同色语义（蓝=主力档、橙=超大单档），共用 aux 键，前端自动去重只发一次请求。
+ */
+export const floatChipDiffIndicatorDefinition: IndicatorDefinition = {
+  id: 'float-chip-diff',
+  pane: 'sub',
+  title: '净吸筹diff',
+  params: FLOAT_CHIP_PARAM_SPECS,
+  markets: ['cn'],
+  defaultApplyScope: { cn: { enabled: true, intervals: ['1d', '1w', '1M'] } },
+  description: '「流通市值筹码集中度」的配套边际差值副图（独立副图展示，只画两条线避免与趋势均线交叉）：主力diff = 短窗口主力日均净吸筹强度 − 长窗口主力日均净吸筹强度（蓝线，默认 5 日均值 − 20 日均值）；超大diff = 短窗口超大单日均强度 − 长窗口超大单日均强度（橙线）。单位 %/日（两个同量纲日均值相减），图上任意非空点严格等于上方集中度副图短窗口线减去长窗口线。颜色与上方副图统一：蓝=主力档、橙=超大单档；参数 window（默认20）、shortWindow（默认5）、smooth（默认1）与上方同名同默认。判读：diff 在 0 轴上方表示近期每日平均吸筹强度高于长期均值（边际加速/拐点回补），在 0 轴下方表示近期强度弱于长期均值（边际衰竭/派发），两线同在 0 上为大小资金共振、一上一下为分歧。注意 diff 是边际强弱差而非净买卖方向本身（长期均值高而短期略低时 diff 为负但长期线仍可在 0 上），结合上方窗口均线位置一起读。'
+    + '数据口径与集中度副图完全一致（共享一次桥接口数据与请求级 memo）；窗口含洞不产点；未取到数据或标的非白名单时按对应空态文案展示；支持 1d/1w/1M。',
+  aux: [...FLOAT_CHIP_AUX_KEYS],
+  compute() {
+    return []
+  },
+  computeAux(bars, params, aux) {
+    const m = computeFourDailyMeans(bars, params, aux)
+    if (m === null) return []
+    return [
+      { key: '主力diff', kind: 'line', color: '#3b82f6', lineWidth: 2, lineStyle: 'solid', precision: 3, values: subtractSeries(m.mainShort, m.mainLong) },
+      { key: '超大diff', kind: 'line', color: '#e6a23c', lineWidth: 2, lineStyle: 'solid', precision: 3, values: subtractSeries(m.r0Short, m.r0Long) },
+    ]
+  },
+}
+

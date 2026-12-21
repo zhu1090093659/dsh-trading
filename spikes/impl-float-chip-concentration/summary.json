@@ -1,166 +1,140 @@
 {
- "runAt": "2026-12-21T11:35:26.185Z",
+ "runAt": "2026-12-21T13:08:33.321Z",
  "shanghaiToday": "2026-12-21",
  "checks": {
-  "dailyHistorySixOutputsDiffIdentityExact": true,
+  "bothPresetsRegistered": true,
+  "movingAverageFourLinesAndDiffCrossPresetExactIdentity": true,
+  "todayFlowShockReflectedInDiffNonZero": true,
   "f10SharesMatchTencentFloatSharesExactInteger": true,
-  "intradayClockLiveFlagVerifiedOnRealData": true,
   "nonWhitelistZeroNetworkAndBareSymbolTerminal": true,
-  "toolSixLinesEndToEndAndLegacyUnchanged": true
+  "toolTwoPresetsFourPlusTwoLinesAndLegacyUnchanged": true
  },
  "panel": [
   {
    "symbol": "600519.SH",
    "kind": "stock",
    "points": 4070,
-   "firstDate": "2010-03-01",
    "lastDate": "2026-12-21",
    "lastIsShanghaiToday": true,
-   "main20": 0.3085,
-   "r0_20": 0.3164,
-   "main5": 0.0288,
-   "r0_5": 0.0358,
-   "diffMain": -0.2796,
-   "diffR0": -0.2806,
-   "main60": 1.3422,
-   "crossingsInLast120": 9,
-   "diffPointChecks": 8102
+   "ma20Main": 0.0154,
+   "ma5Main": 0.0058,
+   "diffMain": -0.0097,
+   "ma20R0": 0.0158,
+   "ma5R0": 0.0072,
+   "diffR0": -0.0087,
+   "crossChecksPerSymbol": 8102
   },
   {
    "symbol": "001201.SZ",
    "kind": "stock",
    "points": 1368,
-   "firstDate": "2021-04-28",
    "lastDate": "2026-12-21",
    "lastIsShanghaiToday": true,
-   "main20": 0.2465,
-   "r0_20": 3.4754,
-   "main5": -3.426,
-   "r0_5": -0.6426,
-   "diffMain": -3.6725,
-   "diffR0": -4.1181,
-   "main60": 5.7983,
-   "crossingsInLast120": 9,
-   "diffPointChecks": 2698
+   "ma20Main": 0.0123,
+   "ma5Main": -0.6852,
+   "diffMain": -0.6975,
+   "ma20R0": 0.1738,
+   "ma5R0": -0.1285,
+   "diffR0": -0.3023,
+   "crossChecksPerSymbol": 2698
   },
   {
    "symbol": "002594.SZ",
    "kind": "stock",
    "points": 3743,
-   "firstDate": "2011-06-30",
    "lastDate": "2026-12-21",
    "lastIsShanghaiToday": true,
-   "main20": 0.1438,
-   "r0_20": 0.0202,
-   "main5": -0.1738,
-   "r0_5": -0.1708,
-   "diffMain": -0.3176,
-   "diffR0": -0.191,
-   "main60": 0.8399,
-   "crossingsInLast120": 9,
-   "diffPointChecks": 7448
+   "ma20Main": 0.0072,
+   "ma5Main": -0.0348,
+   "diffMain": -0.0419,
+   "ma20R0": 0.001,
+   "ma5R0": -0.0342,
+   "diffR0": -0.0352,
+   "crossChecksPerSymbol": 7448
   },
   {
    "symbol": "300750.SZ",
    "kind": "stock",
    "points": 2066,
-   "firstDate": "2018-06-11",
    "lastDate": "2026-12-21",
    "lastIsShanghaiToday": true,
-   "main20": -0.1593,
-   "r0_20": -0.0549,
-   "main5": 0.029,
-   "r0_5": 0.0767,
-   "diffMain": 0.1882,
-   "diffR0": 0.1316,
-   "main60": 0.3696,
-   "crossingsInLast120": 12,
-   "diffPointChecks": 4094
+   "ma20Main": -0.008,
+   "ma5Main": 0.0058,
+   "diffMain": 0.0138,
+   "ma20R0": -0.0027,
+   "ma5R0": 0.0153,
+   "diffR0": 0.0181,
+   "crossChecksPerSymbol": 4094
   },
   {
    "symbol": "000001.SZ",
    "kind": "stock",
    "points": 4006,
-   "firstDate": "2010-03-08",
    "lastDate": "2026-12-21",
    "lastIsShanghaiToday": true,
-   "main20": 0.3073,
-   "r0_20": 0.2553,
-   "main5": 0.2168,
-   "r0_5": 0.137,
-   "diffMain": -0.0905,
-   "diffR0": -0.1183,
-   "main60": 1.2212,
-   "crossingsInLast120": 14,
-   "diffPointChecks": 7974
+   "ma20Main": 0.0154,
+   "ma5Main": 0.0434,
+   "diffMain": 0.028,
+   "ma20R0": 0.0128,
+   "ma5R0": 0.0274,
+   "diffR0": 0.0146,
+   "crossChecksPerSymbol": 7974
   },
   {
    "symbol": "600036.SH",
    "kind": "stock",
    "points": 4056,
-   "firstDate": "2010-03-01",
    "lastDate": "2026-12-21",
    "lastIsShanghaiToday": true,
-   "main20": 0.0145,
-   "r0_20": -0.1858,
-   "main5": 0.0878,
-   "r0_5": 0.0274,
-   "diffMain": 0.0733,
-   "diffR0": 0.2132,
-   "main60": 0.1427,
-   "crossingsInLast120": 5,
-   "diffPointChecks": 8074
+   "ma20Main": 0.0007,
+   "ma5Main": 0.0176,
+   "diffMain": 0.0168,
+   "ma20R0": -0.0093,
+   "ma5R0": 0.0055,
+   "diffR0": 0.0148,
+   "crossChecksPerSymbol": 8074
   },
   {
    "symbol": "688981.SH",
    "kind": "stock",
    "points": 1553,
-   "firstDate": "2020-07-16",
    "lastDate": "2026-12-21",
    "lastIsShanghaiToday": true,
-   "main20": 0.1809,
-   "r0_20": 0.6039,
-   "main5": 0.0421,
-   "r0_5": 0.0991,
-   "diffMain": -0.1388,
-   "diffR0": -0.5048,
-   "main60": 1.8076,
-   "crossingsInLast120": 7,
-   "diffPointChecks": 3068
+   "ma20Main": 0.009,
+   "ma5Main": 0.0084,
+   "diffMain": -0.0006,
+   "ma20R0": 0.0302,
+   "ma5R0": 0.0198,
+   "diffR0": -0.0104,
+   "crossChecksPerSymbol": 3068
   },
   {
    "symbol": "510300.SH",
    "kind": "etf",
    "points": 460,
-   "firstDate": "2025-01-27",
    "lastDate": "2026-12-21",
    "lastIsShanghaiToday": true,
-   "main20": 3.1606,
-   "r0_20": 2.9333,
-   "main5": 2.1068,
-   "r0_5": 2.0344,
-   "diffMain": -1.0537,
-   "diffR0": -0.8989,
-   "main60": 18.1533,
-   "crossingsInLast120": 3,
-   "diffPointChecks": 882
+   "ma20Main": 0.158,
+   "ma5Main": 0.4214,
+   "diffMain": 0.2633,
+   "ma20R0": 0.1467,
+   "ma5R0": 0.4069,
+   "diffR0": 0.2602,
+   "crossChecksPerSymbol": 882
   },
   {
    "symbol": "159915.SZ",
    "kind": "etf",
    "points": 460,
-   "firstDate": "2025-01-27",
    "lastDate": "2026-12-21",
    "lastIsShanghaiToday": true,
-   "main20": 3.6683,
-   "r0_20": 2.198,
-   "main5": 0.492,
-   "r0_5": 0.2228,
-   "diffMain": -3.1763,
-   "diffR0": -1.9752,
-   "main60": 24.4545,
-   "crossingsInLast120": 3,
-   "diffPointChecks": 882
+   "ma20Main": 0.1834,
+   "ma5Main": 0.0984,
+   "diffMain": -0.085,
+   "ma20R0": 0.1099,
+   "ma5R0": 0.0446,
+   "diffR0": -0.0653,
+   "crossChecksPerSymbol": 882
   }
  ],
  "shareCrossChecks": [
@@ -188,7 +162,6 @@
    "symbol": "510300.SH",
    "rawSinaRows": 460,
    "rawSinaOldestDate": "2025-01-27",
-   "latestTencentPageKRows": 640,
    "alignedPoints": 460,
    "coverageStartLimitedBySinaFlow": true
   },
@@ -196,64 +169,22 @@
    "symbol": "159915.SZ",
    "rawSinaRows": 460,
    "rawSinaOldestDate": "2025-01-27",
-   "latestTencentPageKRows": 640,
    "alignedPoints": 460,
    "coverageStartLimitedBySinaFlow": true
   }
  ],
- "liveClockCheck": {
-  "note": "同一批真实缓存数据注入上海时钟 2026-12-21 10:30 验证 live 分支",
-  "lastDate": "2026-12-21",
-  "live": true
+ "sensitivityProof": {
+  "symbol": "001201.SZ",
+  "todayShockPct": 10,
+  "expectedDelta": 1.5,
+  "measuredDelta": 1.5000000000000002,
+  "legacySumDiffDelta": 0
  },
- "unsupportedChecks": [
-  {
-   "symbol": "000300.SH",
-   "status": "unavailable",
-   "reason": "unsupported-symbol"
-  },
-  {
-   "symbol": "000001.SH",
-   "status": "unavailable",
-   "reason": "unsupported-symbol"
-  },
-  {
-   "symbol": "399001.SZ",
-   "status": "unavailable",
-   "reason": "unsupported-symbol"
-  },
-  {
-   "symbol": "501018.SH",
-   "status": "unavailable",
-   "reason": "unsupported-symbol"
-  },
-  {
-   "symbol": "160119.SZ",
-   "status": "unavailable",
-   "reason": "unsupported-symbol"
-  },
-  {
-   "symbol": "AAPL",
-   "status": "unavailable",
-   "reason": "unsupported-symbol"
-  },
-  {
-   "symbol": "(empty)",
-   "status": "unavailable",
-   "reason": "unsupported-symbol"
-  }
- ],
  "toolEvidence": {
   "symbol": "001201.SZ",
-  "t1d": "cn_get_indicators 001201.SZ @ 1d — 1 indicator(s), tail 3 point(s) of 400 bar(s)\n流通市值筹码集中度 (window=20 shortWindow=5 smooth=1):\n  主力20 latest=0.2465321853171918 tail=[2.9939258366769064,1.7902552359474728,0.2465321853171918]\n  超大20 latest=3.475440781063596 tail=[4.515168056911605,4.513423493976646,3.475440781063596]\n  主短5 latest=-3.425982867447739 tail=[1.4828903796510566,0.9982411348403101,-3.425982867447739]\n  超短5 latest=-0.6426322392601829 tail=[1.9349899207979067,2.2084388869108347,-0.6426322392601829]\n  主力diff latest=-3.672515052764931 tail=[-1.5110354570258497,-0.7920141011071627,-3.672515052764931]\n  超大diff latest=-4.118073020323779 tail=[-2.5801781361136986,-2.304984607065811,-4.118073020323779]",
-  "t15m": "cn_get_indicators 001201.SZ @ 15m — 1 indicator(s), tail 3 point(s) of 400 bar(s)\n流通市值筹码集中度: 仅日线/周线/月线（1d/1w/1M）适用，当前级别 15m"
+  "t1d": "cn_get_indicators 001201.SZ @ 1d — 2 indicator(s), tail 3 point(s) of 400 bar(s)\n流通市值筹码集中度 (window=20 shortWindow=5 smooth=1):\n  主力20 latest=0.01232660926585959 tail=[0.1496962918338453,0.08951276179737364,0.01232660926585959]\n  超大20 latest=0.17377203905317978 tail=[0.22575840284558027,0.2256711746988323,0.17377203905317978]\n  主短5 latest=-0.6851965734895478 tail=[0.29657807593021135,0.199648226968062,-0.6851965734895478]\n  超短5 latest=-0.12852644785203657 tail=[0.3869979841595813,0.4416877773821669,-0.12852644785203657]\n净吸筹diff (window=20 shortWindow=5 smooth=1):\n  主力diff latest=-0.6975231827554074 tail=[0.14688178409636604,0.11013546517068837,-0.6975231827554074]\n  超大diff latest=-0.3022984869052163 tail=[0.16123958131400104,0.2160166026833346,-0.3022984869052163]"
  },
  "tempRemoved": true,
- "durationSec": 23.3,
- "bareIndexCheck": {
-  "symbol": "000300",
-  "status": "unavailable",
-  "reason": "no-valid-history"
- },
+ "durationSec": 20.6,
  "pass": true
 }
