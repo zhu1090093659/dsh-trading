@@ -10,7 +10,7 @@ describe('内置预置使用说明覆盖', () => {
     const all = presetDefinitions()
     // When 逐一读取 description
     const missing = all.filter(d => d.description === undefined || d.description.trim().length < 40).map(d => d.id)
-    // Then 没有任何预置缺使用说明（13 个预置均覆盖）
+    // Then 没有任何预置缺使用说明（14 个预置均覆盖）
     expect(all.length).toBeGreaterThanOrEqual(13)
     expect(missing).toEqual([])
     expect(all.every(d => typeof d.description === 'string' && d.description.trim().length >= 40)).toBe(true)

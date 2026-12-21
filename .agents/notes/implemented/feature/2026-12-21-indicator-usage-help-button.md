@@ -4,7 +4,7 @@ Status: implemented
 
 ## Problem
 
-图表上的指标读数行（副图图例行如「流通市值筹码集中度 主力20: …」、主图指标文字行如「MA / KDAS」）只展示指标名、分量名与当前数值。用户看到陌生的复合指标或参数调完后想确认用法时，必须离开行情视图去问 Agent 或翻文档；内置 13 个预置里有 7 个（`MA`、`EMA`、`BOLL`、`MACD`、`RSI`、`KDJ`、`港股通持股比例`）此前连 `description` 都没填，即便读指标清单也没有中文使用说明可看。
+图表上的指标读数行（副图图例行如「流通市值筹码集中度 主力20: …」、主图指标文字行如「MA / KDAS」）只展示指标名、分量名与当前数值。用户看到陌生的复合指标或参数调完后想确认用法时，必须离开行情视图去问 Agent 或翻文档；内置 14 个预置里有 7 个（`MA`、`EMA`、`BOLL`、`MACD`、`RSI`、`KDJ`、`港股通持股比例`）此前连 `description` 都没填，即便读指标清单也没有中文使用说明可看。
 
 用户要求：给每个指标文字最右边加一个小问号按钮，鼠标悬浮或点击后出现该指标的使用方法。
 
@@ -30,7 +30,7 @@ Status: implemented
 
 - **唯一文案来源**：直接读取 `IndicatorDefinition.description`（与 Agent 工具 `indicator_list` 看到的 `description` 同一个字段），不在前端另维护一套帮助映射表。自定义指标同样读取其 `description`，若为空则显示词典兜底文案 `indicator.helpNoDescription` 提示去编辑器补充。
 - **当前参数展示**：按实例 `group.key` 找到对应 `applicableInstances` 项，用 `effectiveInstanceParams(inst, market, symbol)` 取生效参数（含按标的单独设置的 `symbolParams` 覆盖）再经 `indicators.clampParams(def, ...)` 补齐缺失默认值与收敛上下限，因此浮层里的「当前」数值就是图上正在用的真实参数。
-- **内置 7 个缺失说明的预置原地补全**：在 `packages/indicators/src/presets.ts` 给 `ma`、`ema`、`boll`、`macd`、`rsi`、`kdj`、`hk-connect-holding` 补上准确的中文 `description`（计算公式、参数含义如 MA/EMA 周期设 0 隐藏该线、金叉死叉/多空/超买超卖/中轨带宽用法与单边钝化等局限；`MACD` 柱体按实测 `math.macd` 比例核实为 `2×(DIF−DEA)`，KDJ 初值 50、1/3 平滑、J=3K−2D 均已对照 `math.ts` 核实）。至此全部 13 个内置预置都有不少于 40 字的使用说明。
+- **内置 7 个缺失说明的预置原地补全**：在 `packages/indicators/src/presets.ts` 给 `ma`、`ema`、`boll`、`macd`、`rsi`、`kdj`、`hk-connect-holding` 补上准确的中文 `description`（计算公式、参数含义如 MA/EMA 周期设 0 隐藏该线、金叉死叉/多空/超买超卖/中轨带宽用法与单边钝化等局限；`MACD` 柱体按实测 `math.macd` 比例核实为 `2×(DIF−DEA)`，KDJ 初值 50、1/3 平滑、J=3K−2D 均已对照 `math.ts` 核实）。至此全部 14 个内置预置都有不少于 40 字的使用说明。
 
 ### 国际化
 
@@ -47,7 +47,7 @@ Status: implemented
 ## Consequences
 
 - **改动文件**：新增 `packages/client-ui-trading/src/client/IndicatorHelpButton.tsx`、`packages/client-ui-trading/test/indicator-help-button.test.ts`、`packages/indicators/test/preset-descriptions.test.ts`、`packages/client-ui-trading/harness/indicator-help.harness.tsx`；修改 `TvChart.tsx`（`TvIndicatorGroup.help` 与副图渲染）、`QuoteStage.tsx`（`groupHelpMap` 与主/副图行接入）、`locales.ts`、`packages/indicators/src/presets.ts`（7 条 description）；`quote-stage-render-scope.test.tsx` 两处副图 props 键集合期望同步加入 `'help'` 并断言 `emptyNotice` 仍然只出现在占位组；本篇新 Note 与行高抖动既有 Note 更新。零 `package.json` / 锁文件变更。
-- **测试与门禁**：`indicators` 266 例全过（新增预置说明完整性 2 例，覆盖全部 13 个预置 `description` 非空且 ≥40 字及关键用法词汇）；`client-ui-trading` 808 例全过（新增 `IndicatorHelpButton` 单测 7 例：构建器兜底、悬浮展开与移出收起、140ms 宽限内移入浮层保持展开、点击固定与关闭按钮、Esc 与外部点击关闭、事件不冒泡对照验证、无参数不显示空参数区）；`test:audit` 无新增测试债，`i18n:check` 通过（1176 个 zh 键、26 条豁免不变）。
+- **测试与门禁**：`indicators` 266 例全过（新增预置说明完整性 2 例，覆盖全部 14 个预置 `description` 非空且 ≥40 字及关键用法词汇）；`client-ui-trading` 808 例全过（新增 `IndicatorHelpButton` 单测 7 例：构建器兜底、悬浮展开与移出收起、140ms 宽限内移入浮层保持展开、点击固定与关闭按钮、Esc 与外部点击关闭、事件不冒泡对照验证、无参数不显示空参数区）；`test:audit` 无新增测试债，`i18n:check` 通过（1176 个 zh 键、26 条豁免不变）。
 - **真实 Chrome 验收**：`indicator-help.harness.tsx` 挂真实 `TvChart` 与生产预置 `description`、生产 `zh` 词典标签，**5/5 步通过、exit 0**：确认 3 个 `?` 按钮高度 ≤15px、包装层 `pointer-events: auto` 且紧跟图例文字末尾；悬浮出浮层含用法与参数（5–120 范围）且在视口内；未固定移开鼠标收起；点击固定后移开鼠标仍展开 `净吸筹diff` 专属内容；按 Esc 成功关闭后点开主图 `MA` 的 `?` 显示新补的 MA 金叉/周期 0 隐藏说明。Lead 已实读调整前与调整后的截图，确认参数表前置后版面干净、参数与正文均清晰可读。
 - **Agent 端附带收益**：由于补齐的是 `IndicatorDefinition.description`，`indicator_list` 等读指标清单的 Agent 工具同步获得了这 7 个经典预置的中文用法与边界说明，无需额外接线。
 - **关联记录**：[主图读数行高度稳定契约](../bug-fix/2026-09-15-quote-readout-row-height-jitter.md)、[集中式 i18n](./2026-09-03-centralized-i18n-zh-cn.md)、[流通市值筹码集中度与净吸筹diff 预置说明](./2026-12-21-float-chip-concentration-indicator.md)。
