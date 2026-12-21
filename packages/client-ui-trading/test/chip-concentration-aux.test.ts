@@ -131,12 +131,12 @@ describe('筹码集中度外部序列接线', () => {
     expect(CN_CHIP_CONC90_KEY).toBe('cn-chip-conc90')
     expect(CN_CHIP_CONC70_KEY).toBe('cn-chip-conc70')
     expect(zhValues).toEqual([
-      '正在补齐交易所历史份额并计算筹码分布（首次使用 ETF 约需 1–2 分钟），就绪后自动显示',
+      '正在补齐交易所历史份额并计算筹码分布（首次使用 ETF 约需 2–5 分钟），就绪后自动显示',
       '该标的暂无筹码集中度数据（仅支持沪深 A 股个股与场内 ETF）',
       '筹码集中度数据获取失败（行情或份额上游暂不可用），请稍后重试',
     ])
     expect(enValues).toEqual([
-      'Backfilling exchange ETF share history and computing chip concentration (1–2 min on first ETF use); the chart appears automatically when ready',
+      'Backfilling exchange ETF share history and computing chip concentration (2–5 min on first ETF use); the chart appears automatically when ready',
       'Chip concentration is not available for this symbol (only Shanghai/Shenzhen A-share stocks and listed ETFs are supported)',
       'Failed to fetch chip concentration data (quote or share upstream temporarily unavailable); please retry later',
     ])
