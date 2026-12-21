@@ -2,8 +2,8 @@
  * 行情 HTTP 桥的纯逻辑层：请求解析 → 市场服务分发 → 统一 JSON 形状。
  */
 import { instrumentFormOf } from '@dshtrading/api'
-import type { ActiveBuySnapshot, AccountBalance, ChipConcentrationHistory, DerivativesData, DerivativesHistory, EtfRescueHistory, FundamentalsPackage, InstrumentAssetClass, InstrumentForm, InstrumentRef, Interval, Kline, KlineCapability, MacroCalendarEntry, MacroRateEntry, MarketDataService, NewsAggregator, NewsItem, Order, Orderbook, OrderRequest, Position, PredictionFeed, PredictionMeeting, PredictionPriceHistory, PredictionPriceHistoryRequest, SouthboundHoldingHistory, StockFundamentals, Ticker, TradeFill, TradeService, TradeTick } from '@dshtrading/api'
-import { aggregateNews as aggregateCnNews, fetchCnChipConcentration, fetchCnEtfRescue, fetchCnFundamentalsPackage } from '@dshtrading/kit-cn'
+import type { ActiveBuySnapshot, AccountBalance, DerivativesData, DerivativesHistory, EtfRescueHistory, FundamentalsPackage, HolderFloatConcentrationHistory, InstrumentAssetClass, InstrumentForm, InstrumentRef, Interval, Kline, KlineCapability, MacroCalendarEntry, MacroRateEntry, MarketDataService, NewsAggregator, NewsItem, Order, Orderbook, OrderRequest, Position, PredictionFeed, PredictionMeeting, PredictionPriceHistory, PredictionPriceHistoryRequest, SouthboundHoldingHistory, StockFundamentals, Ticker, TradeFill, TradeService, TradeTick } from '@dshtrading/api'
+import { aggregateNews as aggregateCnNews, fetchCnEtfRescue, fetchCnFundamentalsPackage, fetchHolderFloatConcentration } from '@dshtrading/kit-cn'
 import { aggregateNews as aggregateHkNews, fetchHkFundamentalsPackage } from '@dshtrading/kit-hk'
 import { aggregateNews as aggregateUsNews, fetchUsFundamentalsPackage } from '@dshtrading/kit-us'
 import { aggregateNews as aggregateCryptoNews, fetchCryptoFundamentalsPackage } from '@dshtrading/kit-crypto'
@@ -69,8 +69,8 @@ export const SOUTHBOUND_CACHE_TTL_MS = 5 * 60 * 1000
 export const SOUTHBOUND_CACHE_MAX = 64
 export const ETF_RESCUE_CACHE_TTL_MS = 5 * 60 * 1000
 export const ETF_RESCUE_CACHE_MAX = 64
-export const CHIP_CONCENTRATION_CACHE_TTL_MS = 60_000
-export const CHIP_CONCENTRATION_CACHE_MAX = 64
+export const HOLDER_FLOAT_CACHE_TTL_MS = 5 * 60 * 1000
+export const HOLDER_FLOAT_CACHE_MAX = 64
 
 const FLASH_HEAT_LEVELS = ['火', '热', '沸', '爆'] as const
 const HOLDING_CURRENCIES: readonly string[] = ['USD', 'CNY', 'HKD', 'USDT']
@@ -91,7 +91,7 @@ export interface BridgeHost {
   watchlistStore?: WatchlistStore; groupsStore?: WatchlistGroupsStore; selectionStore?: SelectionStore
   multiQuoteStore?: MultiQuoteStore; holdingsStore?: HoldingsStoreLike
   fetchFxRates?: FxRatesFetcher | undefined; fetchEtfRescue?: EtfRescueFetcher | undefined
-  fetchChipConcentration?: ChipConcentrationFetcher | undefined
+  fetchHolderFloatConcentration?: HolderFloatConcentrationFetcher | undefined
   getTradeService?(market: MarketId): TradeService | undefined
   newsRegistry?: TradingNewsRegistryLike | undefined; newsKey?: (() => string | undefined) | undefined
   newsSources?: ((market: string) => readonly string[] | undefined) | undefined
@@ -110,8 +110,7 @@ export interface FundamentalsWire { ok: true; fundamentals: StockFundamentals }
 export interface SouthboundHoldingsWire { ok: true; southboundHoldings: SouthboundHoldingHistory }
 export interface EtfRescueWire { ok: true; etfRescue: EtfRescueHistory }
 export interface EtfRescueRejectedWire { ok: false; code: string; message: string }
-export interface ChipConcentrationWire { ok: true; chipConcentration: ChipConcentrationHistory }
-export type ChipConcentrationRejectedWire = EtfRescueRejectedWire
+export interface HolderFloatConcentrationWire { ok: true; holderFloatConcentration: HolderFloatConcentrationHistory }
 export interface DerivativesWire { ok: true; derivatives: DerivativesData }
 export interface DerivativesHistoryWire { ok: true; history: DerivativesHistory }
 export interface OrderbookWire { ok: true; orderbook: Orderbook }
@@ -152,7 +151,7 @@ export interface HoldingsStoreLike {
 export interface FxRatesSnapshot { base: string; rates: Record<string, number>; asOf: number; stale: boolean }
 export type FxRatesFetcher = (base: string) => Promise<FxRatesSnapshot>
 export type EtfRescueFetcher = (symbol: string) => Promise<EtfRescueHistory>
-export type ChipConcentrationFetcher = (symbol: string) => Promise<ChipConcentrationHistory>
+export type HolderFloatConcentrationFetcher = (symbol: string) => Promise<HolderFloatConcentrationHistory>
 export interface FlashWire { ok: true; items: readonly NewsItem[]; nextCursor?: string; hasMore: boolean }
 export interface NewsWire { ok: true; items: readonly NewsItem[]; unavailable: readonly string[] }
 export interface MacroCalendarWire { ok: true; items: readonly MacroCalendarEntry[] }
@@ -266,7 +265,7 @@ export function createBridgeHost(services: {
     multiQuoteStore: services.multiQuoteStore ?? createMemoryMultiQuoteStore(),
     holdingsStore: services.holdingsStore ?? createFallbackHoldingsStore(),
     fetchFxRates: services.fetchFxRates, fetchEtfRescue: services.fetchEtfRescue,
-    fetchChipConcentration: services.fetchChipConcentration,
+    fetchHolderFloatConcentration: services.fetchHolderFloatConcentration,
     newsRegistry: services.newsRegistry, newsKey: services.newsKey, newsSources: services.newsSources,
     flashFeed: services.flashFeed, macroFeed: services.macroFeed, predictionFeed: services.predictionFeed,
     guiApproval: services.guiApproval,
@@ -367,8 +366,8 @@ export class TradingBridge {
   private readonly southboundInflight = new Map<string, Promise<SouthboundHoldingHistory>>()
   private readonly etfRescueCache = new TtlCache<EtfRescueHistory>(ETF_RESCUE_CACHE_TTL_MS, ETF_RESCUE_CACHE_MAX)
   private readonly etfRescueInflight = new Map<string, Promise<EtfRescueHistory>>()
-  private readonly chipConcentrationCache = new TtlCache<ChipConcentrationHistory>(CHIP_CONCENTRATION_CACHE_TTL_MS, CHIP_CONCENTRATION_CACHE_MAX)
-  private readonly chipConcentrationInflight = new Map<string, Promise<ChipConcentrationHistory>>()
+  private readonly holderFloatCache = new TtlCache<HolderFloatConcentrationHistory>(HOLDER_FLOAT_CACHE_TTL_MS, HOLDER_FLOAT_CACHE_MAX)
+  private readonly holderFloatInflight = new Map<string, Promise<HolderFloatConcentrationHistory>>()
   readonly #fallbackFxFetcher: FxRatesFetcher = createFallbackFxFetcher()
 
   constructor(private readonly host: BridgeHost) {}
@@ -914,30 +913,11 @@ export class TradingBridge {
     return { ok: true, etfRescue: await this.#cachedFetch(this.etfRescueCache, this.etfRescueInflight, `${id}:${trimmed}`, () => fetcher(trimmed)) }
   }
 
-  /**
-   * 筹码集中度专用缓存读取：与 #cachedFetch 的差别是只缓存 status==='ready' 的结果。
-   * backfilling 只是进度快照，写进 60s TTL 会把前端 3s 轮询冻在旧进度上；但 in-flight 始终合流，
-   * 并发同时到达的请求仍共享同一个 Promise，不会同时打多个上游回填查询。
-   */
-  async #chipConcentrationFetch(key: string, load: () => Promise<ChipConcentrationHistory>): Promise<ChipConcentrationHistory> {
-    const cached = this.chipConcentrationCache.getFresh(key, Date.now())
-    if (cached !== undefined) return cached
-    const pending = this.chipConcentrationInflight.get(key)
-    if (pending !== undefined) return await pending
-    const job = (async (): Promise<ChipConcentrationHistory> => {
-      const value = await load()
-      if (value.status === 'ready' && value.pendingTail !== true) this.chipConcentrationCache.set(key, value, Date.now())
-      return value
-    })()
-    this.chipConcentrationInflight.set(key, job)
-    try { return await job } finally { this.chipConcentrationInflight.delete(key) }
-  }
-
-  async chipConcentration(market: string, symbol: string): Promise<ChipConcentrationWire | EtfRescueRejectedWire> {
-    const { id, symbol: trimmed } = this.#requireMarketSymbol(market, symbol, 'chipConcentration')
-    if (id !== 'cn') return { ok: false, code: 'TRADING_UNSUPPORTED_SYMBOL', message: `chipConcentration: only cn publishes chip concentration (got market ${market})` }
-    const fetcher = this.host.fetchChipConcentration ?? fetchCnChipConcentration
-    return { ok: true, chipConcentration: await this.#chipConcentrationFetch(`${id}:${trimmed}`, () => fetcher(trimmed)) }
+  async holderFloatConcentration(market: string, symbol: string): Promise<HolderFloatConcentrationWire | { ok: false; code: string; message: string }> {
+    const { id, symbol: trimmed } = this.#requireMarketSymbol(market, symbol, 'holderFloatConcentration')
+    if (id !== 'cn') return { ok: false, code: 'TRADING_UNSUPPORTED_SYMBOL', message: `holderFloatConcentration: only cn publishes a holder float concentration series (got market ${market})` }
+    const fetcher = this.host.fetchHolderFloatConcentration ?? fetchHolderFloatConcentration
+    return { ok: true, holderFloatConcentration: await this.#cachedFetch(this.holderFloatCache, this.holderFloatInflight, `${id}:${trimmed}`, () => fetcher(trimmed)) }
   }
 
   async activeBuy(market: string, symbol: string): Promise<ActiveBuyWire> {
@@ -1405,7 +1385,7 @@ const GET_ROUTES: Record<string, GetHandler> = {
   '/active-buy': (b, s) => b.activeBuy(s.get('market') ?? '', s.get('symbol') ?? ''),
   '/southbound-holdings': (b, s) => b.southboundHoldings(s.get('market') ?? '', s.get('symbol') ?? ''),
   '/etf-rescue': (b, s) => b.etfRescue(s.get('market') ?? '', s.get('symbol') ?? ''),
-  '/chip-concentration': (b, s) => b.chipConcentration(s.get('market') ?? '', s.get('symbol') ?? ''),
+  '/holder-float-concentration': (b, s) => b.holderFloatConcentration(s.get('market') ?? '', s.get('symbol') ?? ''),
   '/derivatives': (b, s) => b.derivatives(s.get('market') ?? '', s.get('symbol') ?? ''),
   '/derivatives/history': (b, s) => b.derivativesHistory(s.get('market') ?? '', s.get('symbol') ?? ''),
   '/orderbook': (b, s) => b.orderbook(s.get('market') ?? '', s.get('symbol') ?? ''),

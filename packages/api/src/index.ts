@@ -703,43 +703,42 @@ export interface EtfRescueHistory {
   readonly points: readonly EtfRescuePoint[]
 }
 
-/** 筹码集中度副图单点（A 股个股与场内 ETF；数值为百分比，越小越集中）。 */
-export interface ChipConcentrationPoint {
-  /** 交易日（UTC 当日 00:00 的 epoch ms；与日 K openTime 对齐）。 */
+/**
+ * 「流通市值筹码集中度」PIT 阶梯单点（仅 A 股个股，基于真实股东名册披露，非换手推演）。
+ * 所有数值均为百分比：同一时点持股市值占流通市值比例等于持股股数占流通股比例，
+ * 使用股数计算使比例不随两次公告之间的股价涨跌而漂移。
+ */
+export interface HolderFloatConcentrationPoint {
+  /** 生效交易日（UTC 当日 00:00 epoch ms；严格晚于来源公告日 NOTICE_DATE）。 */
   readonly date: number
-  /** 90% 成本区间相对宽度（%）：(P95-P05)/(P95+P05)×100，越小越集中。 */
-  readonly conc90: number
-  /** 70% 成本区间相对宽度（%）：(P85-P15)/(P85+P15)×100，越小越集中。 */
-  readonly conc70: number
+  /** 前十主动机构持有 A 股流通市值占比（%，越高越集中；已剔除北向托管与被动指数/ETF 盘）。 */
+  readonly instFloatPct: number
+  /** 前十股东与产业底仓持有 A 股流通市值占比（%，越高产业锁仓底仓越厚）。 */
+  readonly baseFloatPct: number
+  /** 主动机构持股占自由浮筹（A 股流通股 − 前十底仓股）市值比例（%，剔除底仓后的浮筹集中程度）。 */
+  readonly freeInstPct: number
+  /** 北向陆股通综合托管户（香港中央结算有限公司）A 股持仓占 A 股流通市值比例（%，单列参考，不混入主动机构）。 */
+  readonly northFloatPct: number
 }
 
-/**
- * 「筹码集中度」历史序列（模型推演的成本分布宽度，非真实股东名册）。
- * 个股按流通换手率对全历史前复权日 K 做质量守恒衰减递推；ETF 额外将一级申赎
- * 份额变动按当日单位净值入账、净赎回按比例注销，总质量恒等于当日交易所份额。
- */
-export interface ChipConcentrationHistory {
+export type HolderFloatUnavailableReason = 'not-a-share-stock' | 'no-disclosed-holders'
+
+/** 「流通市值筹码集中度」历史（PIT 生效阶梯序列；仅产出比例变化时的生效交易日点）。 */
+export interface HolderFloatConcentrationHistory {
   /** 市场规范词汇 symbol。 */
   readonly symbol: string
-  /** 计算模式：个股 stock / 场内 ETF etf；标的不在支持白名单时缺席。 */
-  readonly mode?: 'stock' | 'etf'
-  /** 算法口径版本（公式或核心假设变更时递增，当前为 1）。 */
-  readonly algorithmVersion: number
-  /** 实际供数来源标识（如 eastmoney / tencent，整段同源不混拼）。 */
+  /** ready = 有有效 PIT 阶梯点；unavailable = 不适用或尚无有效披露（points 为空）。 */
+  readonly status: 'ready' | 'unavailable'
+  /** status === 'unavailable' 时给出原因码供前端区分文案，不统一伪装成一种空态。 */
+  readonly reason?: HolderFloatUnavailableReason
+  /** 数据源标识（如 eastmoney-f10-registry）。 */
   readonly source: string
-  /** ready = 正式序列已就绪；backfilling = ETF 历史份额仍在补齐（points 恒为空，不交半成品）。 */
-  readonly status: 'ready' | 'backfilling'
-  /** backfilling 时给出份额交易日回填进度（已落盘天数 / 目标天数）。 */
-  readonly progress?: { readonly done: number; readonly total: number }
-  /** 末点是否为当日盘中未结算临时估计点（客户端据此显示 live 徽标）。 */
-  readonly live?: boolean
-  /**
-   * 右端份额/净值尚在披露窗口内的尾宽限态（仅 ETF status==='ready' 且带连续正式前缀点时可能为 true）：
-   * 前缀正式点照常绘制，但尾部仍在补齐，客户端需继续慢速轮询直至该标志消失。
-   */
-  readonly pendingTail?: boolean
-  /** 按交易日严格升序去重；backfilling 或不支持标的为空数组（空 ≠ 0）。 */
-  readonly points: readonly ChipConcentrationPoint[]
+  /** 当前最新生效比例对应的股东名册报告期 YYYY-MM-DD（可选，供诊断）。 */
+  readonly latestReportDate?: string
+  /** 最新生效比例来源的公告日期 YYYY-MM-DD（PIT 依据）。 */
+  readonly latestNoticeDate?: string
+  /** 按生效交易日严格升序去重；status === 'unavailable' 时为空数组（空 ≠ 0）。 */
+  readonly points: readonly HolderFloatConcentrationPoint[]
 }
 
 /**

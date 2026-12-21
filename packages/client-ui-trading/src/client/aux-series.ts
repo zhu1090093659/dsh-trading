@@ -8,7 +8,7 @@
  */
 import type { AuxBarSeriesMap, AuxPoint, AuxSeriesKey, AuxSeriesMap, IndicatorDefinition, IndicatorInstance } from '@dshtrading/indicators'
 import { isDefinitionAvailableOn } from '@dshtrading/indicators'
-import type { ChipConcentrationHistory, EtfRescueHistory, SouthboundHoldingHistory } from '@dshtrading/api'
+import type { EtfRescueHistory, HolderFloatConcentrationHistory, HolderFloatUnavailableReason, SouthboundHoldingHistory } from '@dshtrading/api'
 import type { ActiveBuyHistory } from './api.ts'
 import type { MarketLocaleKey } from './contract.ts'
 import type { MarketId } from './types.ts'
@@ -24,24 +24,24 @@ export const CN_ACTIVE_BUY_KEY: AuxSeriesKey = 'cn-active-buy'
 export const CN_ETF_RESCUE_DEPTH_KEY: AuxSeriesKey = 'cn-etf-rescue-depth'
 export const CN_ETF_RESCUE_BREADTH_KEY: AuxSeriesKey = 'cn-etf-rescue-breadth'
 /**
- * 「筹码集中度」副图的两条冻结外部序列键（与预置 chip-concentration 的 definition.aux
- * 同名）：90% 成本区间相对宽度与 70% 成本区间相对宽度，单位均为百分比数值。
- * 两条键由**同一次** GET /dshtrading/api/chip-concentration 应答供给（见 createChipConcentrationMemo）。
+ * 「流通市值筹码集中度」副图的四条外部序列键（冻结字面量，与预置 definition.aux 同名）：
+ * 前三键在副图画实线，第四键（北向托管）由 definition 标 readoutOnly——只供 computeAux
+ * 与工具读数，不画线也不进图例。四条键的数据来自**同一次** GET /dshtrading/api/holder-float-concentration
+ * 应答（见 createHolderFloatMemo）。
  */
-export const CN_CHIP_CONC90_KEY: AuxSeriesKey = 'cn-chip-conc90'
-export const CN_CHIP_CONC70_KEY: AuxSeriesKey = 'cn-chip-conc70'
-
-/** 回填期快轮询间隔（3s）与连续快轮询次数上限（120 次 ≈ 6 分钟；超过后降为 5 分钟慢轮询，不永久停拉）。 */
-export const CHIP_BACKFILL_POLL_INTERVAL_MS = 3_000
-export const CHIP_BACKFILL_MAX_POLLS = 120
-/** 尾宽限前缀补齐与取数失败自动重试的慢轮询间隔（30s，轻量且能覆盖后端 TTL 自愈与晚间披露）。 */
-export const CHIP_TAIL_POLL_INTERVAL_MS = 30_000
-/** 盘中 live 序列的常规轮询间隔（5 分钟，与主动买盘一致）。 */
-export const AUX_LIVE_POLL_INTERVAL_MS = 300_000
-
+export const HOLDER_MV_INST_KEY: AuxSeriesKey = 'holder-mv-inst-pct'
+export const HOLDER_MV_BASE_KEY: AuxSeriesKey = 'holder-mv-base-pct'
+export const HOLDER_MV_FREE_INST_KEY: AuxSeriesKey = 'holder-mv-free-inst-pct'
+export const HOLDER_MV_NORTH_KEY: AuxSeriesKey = 'holder-mv-north-pct'
+export const HOLDER_FLOAT_AUX_KEYS: readonly AuxSeriesKey[] = [HOLDER_MV_INST_KEY, HOLDER_MV_BASE_KEY, HOLDER_MV_FREE_INST_KEY, HOLDER_MV_NORTH_KEY]
 export type ActiveBuyFetcher = (market: MarketId, symbol: string) => Promise<ActiveBuyHistory | undefined>
 export type EtfRescueFetcher = (market: MarketId, symbol: string) => Promise<EtfRescueHistory | undefined>
-export type ChipConcentrationFetcher = (market: MarketId, symbol: string) => Promise<ChipConcentrationHistory | undefined>
+export type HolderFloatFetcher = (market: MarketId, symbol: string, signal?: AbortSignal) => Promise<HolderFloatConcentrationHistory | undefined>
+
+/** 是否为流通市值筹码集中度的四条外部序列键之一（前端本地判据，不依赖后端常量）。 */
+export function isHolderFloatAuxKey(key: AuxSeriesKey): boolean {
+  return key === HOLDER_MV_INST_KEY || key === HOLDER_MV_BASE_KEY || key === HOLDER_MV_FREE_INST_KEY || key === HOLDER_MV_NORTH_KEY
+}
 
 /**
  * 外部序列取数缝：键之外的取数实现由调用方注入（生产传 api.ts 的
@@ -95,29 +95,41 @@ export function createEtfRescueMemo(fetcher: EtfRescueFetcher | undefined): EtfR
 }
 
 /**
- * 「筹码集中度」历史 → 外部序列：同一份应答按 key 取 conc90 或 conc70。仅 status==='ready'
- * 且存在有限数值点时产出；undefined（取数失败）、backfilling、空 points、键名不在本指标
- * 范围或该口径全非有限值时一律返回 undefined（空 ≠ 0，不画零线）。
+ * 「流通市值筹码集中度」PIT 阶梯历史 → 外部序列：仅当 history 非空、status === 'ready' 且
+ * points 非空时，按冻结键取对应字段映射为 { date, value }；非有限 date/value 的点过滤
+ * 掉，过滤后为空返回 undefined（空 ≠ 0）。非四条 holder 键返回 undefined。
  */
-export function chipConcentrationToAuxPoints(history: ChipConcentrationHistory | undefined, key: AuxSeriesKey): readonly AuxPoint[] | undefined {
+export function holderFloatToAuxPoints(history: HolderFloatConcentrationHistory | undefined, key: AuxSeriesKey): readonly AuxPoint[] | undefined {
   if (history === undefined || history.status !== 'ready' || history.points.length === 0) return undefined
-  if (key !== CN_CHIP_CONC90_KEY && key !== CN_CHIP_CONC70_KEY) return undefined
-  const pick = (point: { conc90: number; conc70: number }): number => (key === CN_CHIP_CONC90_KEY ? point.conc90 : point.conc70)
-  const points = history.points
-    .filter(point => Number.isFinite(point.date) && Number.isFinite(pick(point)))
-    .map(point => ({ date: point.date, value: pick(point) }))
+  if (!isHolderFloatAuxKey(key)) return undefined
+  const field: 'instFloatPct' | 'baseFloatPct' | 'freeInstPct' | 'northFloatPct' =
+    key === HOLDER_MV_INST_KEY ? 'instFloatPct'
+      : key === HOLDER_MV_BASE_KEY ? 'baseFloatPct'
+        : key === HOLDER_MV_FREE_INST_KEY ? 'freeInstPct'
+          : 'northFloatPct'
+  const points: AuxPoint[] = []
+  for (const point of history.points) {
+    const value = point[field]
+    if (!Number.isFinite(point.date) || !Number.isFinite(value)) continue
+    points.push({ date: point.date, value })
+  }
   return points.length === 0 ? undefined : points
 }
 
-/** 与 createEtfRescueMemo 同理的请求级 memo：一次刷新里两条筹码键只发一次 GET。 */
-export function createChipConcentrationMemo(fetcher: ChipConcentrationFetcher | undefined): ChipConcentrationFetcher {
-  const inFlight = new Map<string, Promise<ChipConcentrationHistory | undefined>>()
-  return (market, symbol) => {
+/**
+ * 请求级 memo（同键 in-flight 去重）：四条 holder 键读的是同一个端点，把 memo 之后的
+ * 取数函数交给一次 chart 刷新里的四次 loadAuxSeriesSnapshot，对四条键只发一次请求。
+ * 生命周期归调用方：useAuxSeries 每次刷新建一个 memo（换标的/换指标组合自然换缓存）。
+ * fetcher 缺席 → 恒 undefined，等于该能力未接线。
+ */
+export function createHolderFloatMemo(fetcher: HolderFloatFetcher | undefined): HolderFloatFetcher {
+  const inFlight = new Map<string, Promise<HolderFloatConcentrationHistory | undefined>>()
+  return (market, symbol, signal) => {
     if (fetcher === undefined) return Promise.resolve(undefined)
     const key = `${market}:${symbol}`
     const hit = inFlight.get(key)
     if (hit !== undefined) return hit
-    const pending = fetcher(market, symbol)
+    const pending = fetcher(market, symbol, signal)
     inFlight.set(key, pending)
     return pending
   }
@@ -141,69 +153,27 @@ export function isCnPollingWindow(nowMs: number): boolean {
   return day >= 1 && day <= 5 && ((minute >= 9 * 60 + 25 && minute <= 11 * 60 + 32) || (minute >= 12 * 60 + 58 && minute <= 15 * 60 + 12))
 }
 
-export function isChipConcentrationKey(key: AuxSeriesKey): boolean {
-  return key === CN_CHIP_CONC90_KEY || key === CN_CHIP_CONC70_KEY
-}
-
-/** aux 轮询纯判断的输入（时钟以 nowMs 注入，纯函数本身不读 Date.now()）。 */
-export interface AuxPollInput {
-  readonly market: MarketId | undefined
-  readonly keys: readonly AuxSeriesKey[]
-  /** 当前批次是否有筹码键处于 backfilling（auxState.backfillingKeys 非空）。 */
-  readonly backfilling: boolean
-  /** 是否有筹码键已 ready 且带盘中临时点（auxState.liveKeys 命中筹码键）。 */
-  readonly chipLive: boolean
-  /** 已连续执行的回填轮询次数（不含首次加载）。 */
-  readonly backfillPollCount: number
-  readonly nowMs: number
-  readonly maxBackfillPolls?: number
-  /** 右端份额/净值披露窗口内的尾宽限前缀已出图但仍在补齐（30s 慢轮询直至完成）。 */
-  readonly pendingTail?: boolean
-  /** 取数失败但可自动重试恢复（30s 慢轮询直至后端 TTL 自愈后重新回填）。 */
-  readonly retryableError?: boolean
-}
-
-/**
- * aux 轮询定时器间隔：回填期前 maxPolls 次为 3s 快轮询、超过后降为 5 分钟慢轮询；
- * 筹码 live 且在 A 股轮询窗口内 5 分钟；其余情形与既有 CN_ACTIVE_BUY_KEY 规则完全一致。
- */
-export function nextAuxPollIntervalMs(input: AuxPollInput): number | null {
-  const maxPolls = input.maxBackfillPolls ?? CHIP_BACKFILL_MAX_POLLS
-  const hasChipKey = input.keys.some(key => isChipConcentrationKey(key))
-  if (input.market === 'cn' && hasChipKey) {
-    if (input.backfilling) {
-      return input.backfillPollCount < maxPolls ? CHIP_BACKFILL_POLL_INTERVAL_MS : AUX_LIVE_POLL_INTERVAL_MS
-    }
-    if (input.pendingTail || input.retryableError) return CHIP_TAIL_POLL_INTERVAL_MS
-    if (input.chipLive && isCnPollingWindow(input.nowMs)) return AUX_LIVE_POLL_INTERVAL_MS
-  }
-  return input.market === 'cn' && input.keys.includes(CN_ACTIVE_BUY_KEY) ? AUX_LIVE_POLL_INTERVAL_MS : null
-}
-
-/**
- * usePoll 触发（initial=false）时是否允许真正刷新：回填期放行（快阶段由 3s 定时器限频、
- * 慢阶段由 5 分钟定时器限频，标签页隐藏时 usePoll 不 tick；后端转 ready/非回填后自动退出
- * 分支，既不高频空转也不会在到顶后卡死）；live 筹码键在交易窗口内放行；其余保持原主动买盘判断。
- */
-export function shouldRefreshAuxOnPoll(input: AuxPollInput & { readonly covered: boolean }): boolean {
-  if (!input.covered || input.market !== 'cn') return false
-  const hasChipKey = input.keys.some(key => isChipConcentrationKey(key))
-  if (hasChipKey && (input.backfilling || input.pendingTail || input.retryableError)) return true
-  if (hasChipKey && input.chipLive && isCnPollingWindow(input.nowMs)) return true
-  return input.keys.includes(CN_ACTIVE_BUY_KEY) && isCnPollingWindow(input.nowMs)
-}
-
 export interface AuxSeriesSnapshot {
   readonly points: readonly AuxPoint[] | undefined
   readonly live: boolean
-  /** 空态占位时优先使用的文案键（缺省回落 auxEmptyNoticeKey 的静态归属）。 */
-  readonly emptyNoticeKey?: MarketLocaleKey
-  /** 该键对应数据仍在回填（宿主据此出占位组并启用 3s 有界轮询）。 */
-  readonly backfilling?: boolean
-  /** 尾宽限前缀状态：有点时照画前缀但继续慢轮询，无点时出回填占位继续轮询。 */
-  readonly pendingTail?: boolean
-  /** 取数失败可自动重试：客户端据此继续 30s 慢轮询直至恢复。 */
+  /** 取数失败可重试（仅 holder 键失败时给出：前端据此 30s 自动重试）。 */
   readonly retryable?: boolean
+  /** 该键专属空态文案（动态区分不适用/无披露历史/取数失败）。 */
+  readonly emptyNoticeKey?: MarketLocaleKey
+}
+
+/** holder 键取数失败空态：可重试 30s 自动重拉。 */
+function holderRetrySnapshot(): AuxSeriesSnapshot {
+  return { points: undefined, live: false, retryable: true, emptyNoticeKey: 'indicator.auxEmpty.holdMvFetchFailed' }
+}
+
+/** holder 键不可用终态：按 reason 区分「不适用」与「暂无披露历史」，不自动轮询。 */
+function holderUnavailableSnapshot(reason: HolderFloatUnavailableReason | undefined): AuxSeriesSnapshot {
+  return {
+    points: undefined,
+    live: false,
+    emptyNoticeKey: reason === 'no-disclosed-holders' ? 'indicator.auxEmpty.holdMvNoData' : 'indicator.auxEmpty.holdMvNotStock',
+  }
 }
 
 export async function loadAuxSeriesSnapshot(
@@ -213,25 +183,18 @@ export async function loadAuxSeriesSnapshot(
   fetchHoldings: HoldingsFetcher,
   fetchActiveBuy?: ActiveBuyFetcher,
   fetchEtfRescue?: EtfRescueFetcher,
-  fetchChip?: ChipConcentrationFetcher,
+  fetchHolder?: HolderFloatFetcher,
 ): Promise<AuxSeriesSnapshot> {
-  // 「筹码集中度」两条键：同一份应答按口径拆分；三种空态成因（回填中 / ready 空序列 /
-  // 取数失败或桥拒绝 undefined）分别透传对应的动态空态文案键。
-  if (isChipConcentrationKey(key)) {
-    if (fetchChip === undefined) return { points: undefined, live: false, retryable: true, emptyNoticeKey: 'indicator.auxEmpty.cnChipFetchFailed' }
-    const history = await fetchChip(market, symbol).catch(() => undefined)
-    if (history === undefined) return { points: undefined, live: false, retryable: true, emptyNoticeKey: 'indicator.auxEmpty.cnChipFetchFailed' }
-    if (history.status === 'backfilling') {
-      return { points: undefined, live: false, backfilling: true, emptyNoticeKey: 'indicator.auxEmpty.cnChipBackfilling' }
-    }
-    const points = chipConcentrationToAuxPoints(history, key)
-    if (points === undefined) {
-      if (history.pendingTail === true) return { points: undefined, live: false, pendingTail: true, emptyNoticeKey: 'indicator.auxEmpty.cnChipBackfilling' }
-      if (history.mode === 'stock' || history.mode === 'etf') return { points: undefined, live: false, emptyNoticeKey: 'indicator.auxEmpty.cnChipWarmup' }
-      return { points: undefined, live: false, emptyNoticeKey: 'indicator.auxEmpty.cnChipUnsupported' }
-    }
-    if (history.pendingTail === true) return { points, live: history.live === true, pendingTail: true }
-    return { points, live: history.live === true }
+  // 「流通市值筹码集中度」四条键：同一次应答按口径拆分；PIT 披露阶梯线永远不标盘中 live。
+  if (isHolderFloatAuxKey(key)) {
+    if (fetchHolder === undefined) return holderRetrySnapshot()
+    const history = await fetchHolder(market, symbol).catch(() => undefined)
+    if (history === undefined) return holderRetrySnapshot()
+    if (history.status === 'unavailable') return holderUnavailableSnapshot(history.reason)
+    const points = holderFloatToAuxPoints(history, key)
+    // ready 但无有效点（空/全脏数据）按 reason 走不可用空态兜底，绝不画零线。
+    if (points !== undefined) return { points, live: false }
+    return holderUnavailableSnapshot(history.reason)
   }
   // 「ETF 托底」两条键：同一次应答按口径拆分，日频存量占比不是盘中量，live 恒 false。
   if (key === CN_ETF_RESCUE_DEPTH_KEY || key === CN_ETF_RESCUE_BREADTH_KEY) {
@@ -255,9 +218,42 @@ export async function loadAuxSeries(
   fetchHoldings: HoldingsFetcher,
   fetchActiveBuy?: ActiveBuyFetcher,
   fetchEtfRescue?: EtfRescueFetcher,
-  fetchChip?: ChipConcentrationFetcher,
+  fetchHolder?: HolderFloatFetcher,
 ): Promise<readonly AuxPoint[] | undefined> {
-  return (await loadAuxSeriesSnapshot(key, market, symbol, fetchHoldings, fetchActiveBuy, fetchEtfRescue, fetchChip)).points
+  return (await loadAuxSeriesSnapshot(key, market, symbol, fetchHoldings, fetchActiveBuy, fetchEtfRescue, fetchHolder)).points
+}
+
+/** holder 取数失败后的自动重试间隔（30 秒）。 */
+export const HOLDER_RETRY_POLL_INTERVAL_MS = 30_000
+
+/**
+ * 轮询间隔：holder 键取数失败重试中返回 30s（不受交易时段窗口限制）；否则保持原规则——
+ * A 股的主动买盘 5 分钟，其余 null。
+ */
+export function nextHolderAwarePollIntervalMs(input: {
+  market: MarketId | undefined
+  keys: readonly AuxSeriesKey[]
+  holderRetrying: boolean
+  nowMs: number
+}): number | null {
+  if (input.market === 'cn' && input.keys.some(isHolderFloatAuxKey) && input.holderRetrying) return HOLDER_RETRY_POLL_INTERVAL_MS
+  return input.market === 'cn' && input.keys.includes(CN_ACTIVE_BUY_KEY) ? 300_000 : null
+}
+
+/**
+ * 每次轮询 tick 是否执行复取：holder 重试中不受交易时段窗口限制（晚间/周末也能恢复），
+ * 其余保持原主动买盘逻辑（A 股 + 交易时段窗口内）。
+ */
+export function shouldRefreshHolderAwareOnPoll(input: {
+  market: MarketId | undefined
+  keys: readonly AuxSeriesKey[]
+  holderRetrying: boolean
+  covered: boolean
+  nowMs: number
+}): boolean {
+  if (!input.covered) return false
+  if (input.market === 'cn' && input.keys.some(isHolderFloatAuxKey) && input.holderRetrying) return true
+  return input.market === 'cn' && input.keys.includes(CN_ACTIVE_BUY_KEY) && isCnPollingWindow(input.nowMs)
 }
 
 /**
@@ -303,6 +299,7 @@ export function auxEmptyNoticeKey(key: AuxSeriesKey): MarketLocaleKey {
   // 广度缺 = 六指数篮子整体取不到——两句话的排查方向不同，不能共用一条。
   if (key === CN_ETF_RESCUE_DEPTH_KEY) return 'indicator.auxEmpty.cnEtfRescueDepth'
   if (key === CN_ETF_RESCUE_BREADTH_KEY) return 'indicator.auxEmpty.cnEtfRescueBreadth'
+  if (isHolderFloatAuxKey(key)) return 'indicator.auxEmpty.holdMvLoading'
   return 'indicator.auxEmpty.generic'
 }
 

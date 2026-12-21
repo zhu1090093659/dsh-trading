@@ -1,0 +1,549 @@
+{
+ "runAt": "2026-12-21T09:50:13.016Z",
+ "head": "acc1afb11bca5cf319d71d757b82b5fac97c05da",
+ "node": "v26.13.1",
+ "checks": {
+  "panelAllReadyAndBounded": true,
+  "pitStrictAfterNoticeAndDualSourceIdentical": true,
+  "nonStockZeroNetworkVerified": true,
+  "realEmptyRegistryReturnsNoDisclosedHolders": true,
+  "toolReadoutAndLegacyUnchanged": true
+ },
+ "panel": [
+  {
+   "symbol": "600519.SH",
+   "pointsCount": 64,
+   "latestReportDate": "2026-09-30",
+   "latestNoticeDate": "2026-10-31",
+   "instFloatPct": 1.3567,
+   "baseFloatPct": 61.5653,
+   "freeInstPct": 3.5298,
+   "northFloatPct": 4.4208,
+   "softwareCr10Pct": 67.737,
+   "unfilteredByAShareFloatPct": 67.737,
+   "typeOnlyInstNoPassiveFilterPct": 1.7509
+  },
+  {
+   "symbol": "002594.SZ",
+   "pointsCount": 59,
+   "latestReportDate": "2026-09-30",
+   "latestNoticeDate": "2026-10-30",
+   "instFloatPct": 1.5688,
+   "baseFloatPct": 35.5344,
+   "freeInstPct": 2.4335,
+   "northFloatPct": 5.1952,
+   "softwareCr10Pct": 71.9127,
+   "unfilteredByAShareFloatPct": 147.8744,
+   "typeOnlyInstNoPassiveFilterPct": 1.5688
+  },
+  {
+   "symbol": "300750.SZ",
+   "pointsCount": 32,
+   "latestReportDate": "2026-09-30",
+   "latestNoticeDate": "2026-10-21",
+   "instFloatPct": 0.6197,
+   "baseFloatPct": 41.5029,
+   "freeInstPct": 1.0593,
+   "northFloatPct": 18.7927,
+   "softwareCr10Pct": 63.511,
+   "unfilteredByAShareFloatPct": 66.7651,
+   "typeOnlyInstNoPassiveFilterPct": 1.3462
+  },
+  {
+   "symbol": "000001.SZ",
+   "pointsCount": 64,
+   "latestReportDate": "2026-09-30",
+   "latestNoticeDate": "2026-10-24",
+   "instFloatPct": 58.7549,
+   "baseFloatPct": 1.2957,
+   "freeInstPct": 59.5262,
+   "northFloatPct": 6.2308,
+   "softwareCr10Pct": 66.6692,
+   "unfilteredByAShareFloatPct": 66.6692,
+   "typeOnlyInstNoPassiveFilterPct": 59.1426
+  },
+  {
+   "symbol": "600036.SH",
+   "pointsCount": 42,
+   "latestReportDate": "2026-09-30",
+   "latestNoticeDate": "2026-10-31",
+   "instFloatPct": 5.4825,
+   "baseFloatPct": 44.6979,
+   "freeInstPct": 9.9138,
+   "northFloatPct": 6.3692,
+   "softwareCr10Pct": 64.3238,
+   "unfilteredByAShareFloatPct": 78.6388,
+   "typeOnlyInstNoPassiveFilterPct": 5.4825
+  },
+  {
+   "symbol": "000002.SZ",
+   "pointsCount": 64,
+   "latestReportDate": "2026-09-30",
+   "latestNoticeDate": "2026-10-30",
+   "instFloatPct": 0,
+   "baseFloatPct": 35.5245,
+   "freeInstPct": 0,
+   "northFloatPct": 1.3514,
+   "softwareCr10Pct": 50.2962,
+   "unfilteredByAShareFloatPct": 61.7195,
+   "typeOnlyInstNoPassiveFilterPct": 2.1361
+  },
+  {
+   "symbol": "600030.SH",
+   "pointsCount": 63,
+   "latestReportDate": "2026-09-30",
+   "latestNoticeDate": "2026-10-27",
+   "instFloatPct": 0,
+   "baseFloatPct": 9.3453,
+   "freeInstPct": 0,
+   "northFloatPct": 4.3006,
+   "softwareCr10Pct": 50.6669,
+   "unfilteredByAShareFloatPct": 64.9134,
+   "typeOnlyInstNoPassiveFilterPct": 4.2692
+  },
+  {
+   "symbol": "000651.SZ",
+   "pointsCount": 56,
+   "latestReportDate": "2026-09-30",
+   "latestNoticeDate": "2026-10-27",
+   "instFloatPct": 3.931,
+   "baseFloatPct": 29.3093,
+   "freeInstPct": 5.5609,
+   "northFloatPct": 3.3041,
+   "softwareCr10Pct": 36.5444,
+   "unfilteredByAShareFloatPct": 36.5444,
+   "typeOnlyInstNoPassiveFilterPct": 3.931
+  }
+ ],
+ "deepDives": [
+  {
+   "symbol": "002594.SZ",
+   "reportDate": "2026-09-30",
+   "sFloatAShares": 3487068722,
+   "hShareRowsInTop10": 1,
+   "hShareRatioSumIfDividedByAFloatPct": 105.5759,
+   "passiveRowsMisclassifiedIfOnlyType": 0,
+   "passiveRatioSumIfMisclassifiedPct": 0,
+   "rows": [
+    {
+     "rank": 1,
+     "name": "HKSCC NOMINEES LIMITED",
+     "sharesType": "H股",
+     "holderType": "其它",
+     "bucket": "H股剔除",
+     "ratioOfAShareFloatPct": 105.5759,
+     "rawFreeHoldNumRatio": 51.342604127184,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 2,
+     "name": "融捷投资控股集团有限公司",
+     "sharesType": "A股",
+     "holderType": "投资公司",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 13.3479,
+     "rawFreeHoldNumRatio": 6.491190800009,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 3,
+     "name": "王传福",
+     "sharesType": "A股",
+     "holderType": "个人",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 11.047,
+     "rawFreeHoldNumRatio": 5.372283220734,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 4,
+     "name": "香港中央结算有限公司",
+     "sharesType": "A股",
+     "holderType": "其它",
+     "bucket": "north",
+     "ratioOfAShareFloatPct": 5.1952,
+     "rawFreeHoldNumRatio": 2.526489481004,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 5,
+     "name": "吕向阳",
+     "sharesType": "A股",
+     "holderType": "个人",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 5.1453,
+     "rawFreeHoldNumRatio": 2.502227845294,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 6,
+     "name": "夏佐全",
+     "sharesType": "A股",
+     "holderType": "个人",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 1.7773,
+     "rawFreeHoldNumRatio": 0.864332687344,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 7,
+     "name": "张炜",
+     "sharesType": "A股",
+     "holderType": "个人",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 1.7207,
+     "rawFreeHoldNumRatio": 0.836773847376,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 8,
+     "name": "王念强",
+     "sharesType": "A股",
+     "holderType": "个人",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 1.5744,
+     "rawFreeHoldNumRatio": 0.765629446671,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 9,
+     "name": "全国社保基金一一四组合",
+     "sharesType": "A股",
+     "holderType": "全国社保基金",
+     "bucket": "inst",
+     "ratioOfAShareFloatPct": 1.5688,
+     "rawFreeHoldNumRatio": 0.762909680258,
+     "wouldBeInstIfOnlyHolderType": true
+    },
+    {
+     "rank": 10,
+     "name": "比亚迪股份有限公司-2025年员工持股计划",
+     "sharesType": "A股",
+     "holderType": "员工持股计划",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 0.9218,
+     "rawFreeHoldNumRatio": 0.448296635077,
+     "wouldBeInstIfOnlyHolderType": false
+    }
+   ]
+  },
+  {
+   "symbol": "600519.SH",
+   "reportDate": "2026-09-30",
+   "sFloatAShares": 1250081601,
+   "hShareRowsInTop10": 0,
+   "hShareRatioSumIfDividedByAFloatPct": 0,
+   "passiveRowsMisclassifiedIfOnlyType": 1,
+   "passiveRatioSumIfMisclassifiedPct": 0.3942,
+   "rows": [
+    {
+     "rank": 1,
+     "name": "中国贵州茅台酒厂(集团)有限责任公司",
+     "sharesType": "A股",
+     "holderType": "其它",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 54.4991,
+     "rawFreeHoldNumRatio": 54.499077056651,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 2,
+     "name": "贵州省国有资本运营有限责任公司",
+     "sharesType": "A股",
+     "holderType": "投资公司",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 4.5594,
+     "rawFreeHoldNumRatio": 4.559444515814,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 3,
+     "name": "香港中央结算有限公司",
+     "sharesType": "A股",
+     "holderType": "其它",
+     "bucket": "north",
+     "ratioOfAShareFloatPct": 4.4208,
+     "rawFreeHoldNumRatio": 4.42080596625,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 4,
+     "name": "贵州茅台酒厂(集团)技术开发有限公司",
+     "sharesType": "A股",
+     "holderType": "其它",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 2.2278,
+     "rawFreeHoldNumRatio": 2.227829605501,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 5,
+     "name": "中国人寿保险股份有限公司-传统-普通保险产品-005L-",
+     "sharesType": "A股",
+     "holderType": "保险产品",
+     "bucket": "inst",
+     "ratioOfAShareFloatPct": 0.4103,
+     "rawFreeHoldNumRatio": 0.410268497344,
+     "wouldBeInstIfOnlyHolderType": true
+    },
+    {
+     "rank": 6,
+     "name": "中国银行股份有限公司-招商中证白酒指数分级证券投资基金",
+     "sharesType": "A股",
+     "holderType": "证券投资基金",
+     "bucket": "passive",
+     "ratioOfAShareFloatPct": 0.3942,
+     "rawFreeHoldNumRatio": 0.394244423409,
+     "wouldBeInstIfOnlyHolderType": true
+    },
+    {
+     "rank": 7,
+     "name": "国丰兴华(北京)私募基金管理有限公司-鸿鹄志远(上海)私",
+     "sharesType": "A股",
+     "holderType": "私募基金",
+     "bucket": "inst",
+     "ratioOfAShareFloatPct": 0.3259,
+     "rawFreeHoldNumRatio": 0.325889285687,
+     "wouldBeInstIfOnlyHolderType": true
+    },
+    {
+     "rank": 8,
+     "name": "华泰证券资管-华泰新启元FOF单一资产管理计划-华泰价值",
+     "sharesType": "A股",
+     "holderType": "集合理财计划",
+     "bucket": "inst",
+     "ratioOfAShareFloatPct": 0.3223,
+     "rawFreeHoldNumRatio": 0.322287120839,
+     "wouldBeInstIfOnlyHolderType": true
+    },
+    {
+     "rank": 9,
+     "name": "大成基金-大成基金启盛FOF单一资产管理计划-大成基金恒",
+     "sharesType": "A股",
+     "holderType": "基金资产管理计划",
+     "bucket": "inst",
+     "ratioOfAShareFloatPct": 0.2982,
+     "rawFreeHoldNumRatio": 0.298220291941,
+     "wouldBeInstIfOnlyHolderType": true
+    },
+    {
+     "rank": 10,
+     "name": "贵州金融控股集团有限责任公司(贵州贵民投资集团有限责任公",
+     "sharesType": "A股",
+     "holderType": "投资公司",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 0.279,
+     "rawFreeHoldNumRatio": 0.278959389308,
+     "wouldBeInstIfOnlyHolderType": false
+    }
+   ]
+  },
+  {
+   "symbol": "000001.SZ",
+   "reportDate": "2026-09-30",
+   "sFloatAShares": 19405684991,
+   "hShareRowsInTop10": 0,
+   "hShareRatioSumIfDividedByAFloatPct": 0,
+   "passiveRowsMisclassifiedIfOnlyType": 1,
+   "passiveRatioSumIfMisclassifiedPct": 0.3877,
+   "rows": [
+    {
+     "rank": 1,
+     "name": "中国平安保险(集团)股份有限公司-集团本级-自有资金",
+     "sharesType": "A股",
+     "holderType": "保险公司",
+     "bucket": "inst",
+     "ratioOfAShareFloatPct": 49.5656,
+     "rawFreeHoldNumRatio": 49.565579573516,
+     "wouldBeInstIfOnlyHolderType": true
+    },
+    {
+     "rank": 2,
+     "name": "香港中央结算有限公司",
+     "sharesType": "A股",
+     "holderType": "其它",
+     "bucket": "north",
+     "ratioOfAShareFloatPct": 6.2308,
+     "rawFreeHoldNumRatio": 6.230804553206,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 3,
+     "name": "中国平安人寿保险股份有限公司-自有资金",
+     "sharesType": "A股",
+     "holderType": "保险公司",
+     "bucket": "inst",
+     "ratioOfAShareFloatPct": 6.1121,
+     "rawFreeHoldNumRatio": 6.112128938247,
+     "wouldBeInstIfOnlyHolderType": true
+    },
+    {
+     "rank": 4,
+     "name": "中国平安人寿保险股份有限公司-传统-普通保险产品",
+     "sharesType": "A股",
+     "holderType": "保险产品",
+     "bucket": "inst",
+     "ratioOfAShareFloatPct": 2.2698,
+     "rawFreeHoldNumRatio": 2.269843678305,
+     "wouldBeInstIfOnlyHolderType": true
+    },
+    {
+     "rank": 5,
+     "name": "深圳市恩情投资发展有限公司",
+     "sharesType": "A股",
+     "holderType": "投资公司",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 0.5967,
+     "rawFreeHoldNumRatio": 0.596732349586,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 6,
+     "name": "瑞众人寿保险有限责任公司-自有资金",
+     "sharesType": "A股",
+     "holderType": "保险产品",
+     "bucket": "inst",
+     "ratioOfAShareFloatPct": 0.4477,
+     "rawFreeHoldNumRatio": 0.447717501548,
+     "wouldBeInstIfOnlyHolderType": true
+    },
+    {
+     "rank": 7,
+     "name": "中国建设银行股份有限公司-华泰柏瑞中证红利低波动交易型开",
+     "sharesType": "A股",
+     "holderType": "证券投资基金",
+     "bucket": "passive",
+     "ratioOfAShareFloatPct": 0.3877,
+     "rawFreeHoldNumRatio": 0.387695116327,
+     "wouldBeInstIfOnlyHolderType": true
+    },
+    {
+     "rank": 8,
+     "name": "深圳市博睿财智控股有限公司",
+     "sharesType": "A股",
+     "holderType": "其它",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 0.3768,
+     "rawFreeHoldNumRatio": 0.376796799669,
+     "wouldBeInstIfOnlyHolderType": false
+    },
+    {
+     "rank": 9,
+     "name": "瑞众人寿保险有限责任公司-万能产品",
+     "sharesType": "A股",
+     "holderType": "保险产品",
+     "bucket": "inst",
+     "ratioOfAShareFloatPct": 0.3597,
+     "rawFreeHoldNumRatio": 0.359678156336,
+     "wouldBeInstIfOnlyHolderType": true
+    },
+    {
+     "rank": 10,
+     "name": "深圳中电投资有限公司",
+     "sharesType": "A股",
+     "holderType": "投资公司",
+     "bucket": "base",
+     "ratioOfAShareFloatPct": 0.3222,
+     "rawFreeHoldNumRatio": 0.32219097666,
+     "wouldBeInstIfOnlyHolderType": false
+    }
+   ]
+  }
+ ],
+ "pitChecks": [
+  {
+   "symbol": "600519.SH",
+   "reportDate": "2026-09-30",
+   "noticeDate": "2026-10-31",
+   "effectiveDate": "2026-11-02",
+   "lookaheadTradingDaysAvoidedVsEndDateAlign": 18,
+   "priorInstFloatPctBeforeEffective": 0.7726,
+   "newInstFloatPctFromEffective": 1.3567,
+   "txAndEmTimestampsIdentical": true
+  },
+  {
+   "symbol": "002594.SZ",
+   "reportDate": "2026-09-30",
+   "noticeDate": "2026-10-30",
+   "effectiveDate": "2026-11-02",
+   "lookaheadTradingDaysAvoidedVsEndDateAlign": 18,
+   "priorInstFloatPctBeforeEffective": 1.4838,
+   "newInstFloatPctFromEffective": 1.5688,
+   "txAndEmTimestampsIdentical": true
+  },
+  {
+   "symbol": "300750.SZ",
+   "reportDate": "2026-09-30",
+   "noticeDate": "2026-10-21",
+   "effectiveDate": "2026-10-22",
+   "lookaheadTradingDaysAvoidedVsEndDateAlign": 11,
+   "priorInstFloatPctBeforeEffective": 0.6424,
+   "newInstFloatPctFromEffective": 0.6197,
+   "txAndEmTimestampsIdentical": true
+  }
+ ],
+ "unavailableChecks": [
+  {
+   "symbol": "510300.SH",
+   "status": "unavailable",
+   "reason": "not-a-share-stock",
+   "pointsLength": 0
+  },
+  {
+   "symbol": "159915.SZ",
+   "status": "unavailable",
+   "reason": "not-a-share-stock",
+   "pointsLength": 0
+  },
+  {
+   "symbol": "000300.SH",
+   "status": "unavailable",
+   "reason": "not-a-share-stock",
+   "pointsLength": 0
+  },
+  {
+   "symbol": "399001.SZ",
+   "status": "unavailable",
+   "reason": "not-a-share-stock",
+   "pointsLength": 0
+  },
+  {
+   "symbol": "501018.SH",
+   "status": "unavailable",
+   "reason": "not-a-share-stock",
+   "pointsLength": 0
+  },
+  {
+   "symbol": "000001.SH",
+   "status": "unavailable",
+   "reason": "not-a-share-stock",
+   "pointsLength": 0
+  },
+  {
+   "symbol": "600275.SH",
+   "status": "unavailable",
+   "reason": "no-disclosed-holders",
+   "pointsLength": 0
+  },
+  {
+   "symbol": "002087.SZ",
+   "status": "unavailable",
+   "reason": "no-disclosed-holders",
+   "pointsLength": 0
+  }
+ ],
+ "toolEvidence": {
+  "allChecksPass": true,
+  "t1d": "cn_get_indicators 600519.SH @ 1d — 1 indicator(s), tail 6 point(s) of 300 bar(s)\n流通市值筹码集中度:\n  前十机构流通市值% latest=1.3566651958106852 tail=[1.3566651958106852,1.3566651958106852,1.3566651958106852,1.3566651958106852,1.3566651958106852,1.3566651958106852]\n  前十底仓流通市值% latest=61.565310567273926 tail=[61.565310567273926,61.565310567273926,61.565310567273926,61.565310567273926,61.565310567273926,61.565310567273926]\n  浮筹前十机构占比% latest=3.5297935688678215 tail=[3.5297935688678215,3.5297935688678215,3.5297935688678215,3.5297935688678215,3.5297935688678215,3.5297935688678215]\n  北向托管流通市值% latest=4.420805966249879 tail=[4.420805966249879,4.420805966249879,4.420805966249879,4.420805966249879,4.420805966249879,4.420805966249879]",
+  "t1w": "cn_get_indicators 600519.SH @ 1w — 1 indicator(s), tail 6 point(s) of 129 bar(s)\n流通市值筹码集中度:\n  前十机构流通市值% latest=1.3566651958106852 tail=[1.3566651958106852,1.3566651958106852,1.3566651958106852,1.3566651958106852,1.3566651958106852,1.3566651958106852]\n  前十底仓流通市值% latest=61.565310567273926 tail=[61.565310567273926,61.565310567273926,61.565310567273926,61.565310567273926,61.565310567273926,61.565310567273926]\n  浮筹前十机构占比% latest=3.5297935688678215 tail=[3.5297935688678215,3.5297935688678215,3.5297935688678215,3.5297935688678215,3.5297935688678215,3.5297935688678215]\n  北向托管流通市值% latest=4.420805966249879 tail=[4.420805966249879,4.420805966249879,4.420805966249879,4.420805966249879,4.420805966249879,4.420805966249879]",
+  "t15m": "cn_get_indicators 600519.SH @ 15m — 1 indicator(s), tail 6 point(s) of 20 bar(s)\n流通市值筹码集中度: 仅日线/周线/月线（1d/1w/1M）适用，当前级别 15m",
+  "tEtf": "cn_get_indicators 510300.SH @ 1d — 1 indicator(s), tail 6 point(s) of 300 bar(s)\n流通市值筹码集中度: 外部序列未就绪（仍在回填或未取到数据），本工具面未产出数值",
+  "tLegacy": "cn_get_indicators 600519.SH @ 1d — 1 indicator(s), tail 6 point(s) of 300 bar(s)\nETF托底: 需要宿主行情副图数据（本工具面不可用）",
+  "latestInstExpected": 1.3566651958106852,
+  "parsedInstLatest": 1.3566651958106852,
+  "parsedNorthReadoutLatest": 4.420805966249879
+ },
+ "tempRemoved": true,
+ "durationSec": 12.7,
+ "pass": true
+}

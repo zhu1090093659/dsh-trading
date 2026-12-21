@@ -37,28 +37,23 @@ export {
 } from './dv-zscore.ts'
 export { alignAuxToBars, type AuxPoint, type AuxSeriesKey, type AuxSeriesMap } from './aux-series.ts'
 export {
-  CHIP_CONC70_AUX_KEY,
-  CHIP_CONC90_AUX_KEY,
-  CHIP_CONCENTRATION_ALGO_VERSION,
-  CHIP_CONCENTRATION_AUX_KEYS,
-  CHIP_CONCENTRATION_INTERVALS,
-  CHIP_PRICE_GRID_DELTA,
-  CHIP_PRICE_GRID_P0,
-  ETF_CHIP_WARMUP_DAYS,
-  STOCK_CHIP_WARMUP_DAYS,
-  chipBinLowerPrice,
-  chipBinMidPrice,
-  chipPriceToBin,
-  alignChipPointsToBars,
-  computeEtfChipConcentration,
-  computeStockChipConcentration,
-  smoothChipPoints,
-  type ChipConcentrationPoint,
-  type ChipEngineOptions,
-  type ChipEtfDayInput,
-  type ChipMassSample,
-  type ChipStockDayInput,
-} from './chip-concentration.ts'
+  HOLDER_FLOAT_AUX_KEYS,
+  HOLDER_MV_INST_AUX_KEY,
+  HOLDER_MV_BASE_AUX_KEY,
+  HOLDER_MV_FREE_INST_AUX_KEY,
+  HOLDER_MV_NORTH_AUX_KEY,
+  alignStepValuesToBars,
+  buildHolderFloatPitSeries,
+  classifyAHolderBucket,
+  holderFloatConcentrationIndicatorDefinition,
+  type FreeHolderRowInput,
+  type HolderBucket,
+  type HolderBucketRow,
+  type HolderFloatAuxKey,
+  type HolderFloatPitInput,
+  type HolderFloatPitSeries,
+  type HolderNumRowInput,
+} from './holder-float-concentration.ts'
 export {
   FIVE_DAY_VOLUME_TIER_AUX_KEY,
   FIVE_DAY_VOLUME_TIER_CODES,
@@ -67,7 +62,7 @@ export {
   type FiveDayVolumeTierCode,
 } from './aux-series.ts'
 export { createIndicatorRegistry, type IndicatorRegistry } from './registry.ts'
-export { presetDefinitions, chipConcentrationDefinition, MA_COLORS, EMA_COLORS } from './presets.ts'
+export { presetDefinitions, MA_COLORS, EMA_COLORS } from './presets.ts'
 export {
   bollinger, ema, kdj, macd, rsi, sma, stdev,
   type Series,

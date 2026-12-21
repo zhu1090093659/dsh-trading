@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import {
   fetchKlines, fetchKlinesFrom, fetchTickers, fetchDerivatives, fetchDerivativesHistory, fetchOrderbook, fetchRecentTrades,
   fetchTradePositions, fetchTradeBalances, fetchTradeOpenOrders, fetchTradeFills, placeGuiOrder,
-  fetchSouthboundHoldings, fetchActiveBuy, fetchEtfRescue, fetchChipConcentration, fetchNews, type ClientNewsItem, type TradeRowsReason,
+  fetchSouthboundHoldings, fetchActiveBuy, fetchEtfRescue, fetchHolderFloatConcentration, fetchNews, type ClientNewsItem, type TradeRowsReason,
 } from './api.ts'
 import { setHoldingsPanelOpen } from './holdings-store.ts'
 import { tradeModeStore, writeTradeMode } from './trade-mode-store.ts'
@@ -325,7 +325,7 @@ export function QuoteStage({
   }, [market, symbol, chartInterval])
 
   const auxKeys = requiredAuxKeys(applicableInstances, market, id => indicators.get(id))
-  const auxState = useAuxSeries(market, symbol, auxKeys, fetchSouthboundHoldings, fetchActiveBuy, fetchEtfRescue, fetchChipConcentration)
+  const auxState = useAuxSeries(market, symbol, auxKeys, fetchSouthboundHoldings, fetchActiveBuy, fetchEtfRescue, fetchHolderFloatConcentration)
 
   const derivativesRequestRef = useRef('')
   usePoll(async () => {
@@ -511,12 +511,16 @@ export function QuoteStage({
 
   const subIndicators = useMemo(() => indicatorGroups
     .filter(g => g.pane === 'sub')
-    .map((g) => {
-      const dynamicNoticeKey = g.auxEmptyKey !== undefined ? auxState.emptyNoticeKeys?.[g.auxEmptyKey] : undefined
+    .map(g => {
+      const emptyNoticeKey = g.auxEmptyKey !== undefined
+        ? (auxState.emptyNoticeKeys?.[g.auxEmptyKey] ?? auxEmptyNoticeKey(g.auxEmptyKey))
+        : undefined
       return {
-        key: g.key, title: g.title, outputs: g.outputs,
+        key: g.key, title: g.title,
+        // readoutOnly 输出（如「北向托管流通市值%」）只供 computeAux 与工具读数，不进图例也不建图序列。
+        outputs: g.outputs.filter(o => o.readoutOnly !== true),
         ...(g.live !== undefined ? { live: g.live } : {}),
-        ...(g.auxEmptyKey !== undefined ? { emptyNotice: t(dynamicNoticeKey ?? auxEmptyNoticeKey(g.auxEmptyKey)) } : {}),
+        ...(emptyNoticeKey !== undefined ? { emptyNotice: t(emptyNoticeKey) } : {}),
       }
     }), [indicatorGroups, t, auxState.emptyNoticeKeys])
 

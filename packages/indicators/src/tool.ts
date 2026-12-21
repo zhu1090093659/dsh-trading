@@ -69,6 +69,12 @@ function defaultParams(definition: IndicatorDefinition): Record<string, number> 
   return Object.fromEntries(definition.params.map((p) => [p.key, p.default]))
 }
 
+/** 指标标题行：无参数时省略空括号，保持 `title:` 形态。 */
+function indicatorTitleLine(definition: IndicatorDefinition, params: Readonly<Record<string, number>>): string {
+  const paramText = definition.params.map((p: IndicatorParamSpec) => (p.key + '=' + params[p.key])).join(' ')
+  return paramText === '' ? definition.title + ':' : definition.title + ' (' + paramText + '):'
+}
+
 /** Series 取尾 n 点；JSON 化时 undefined → null（JSON.stringify 已处理）。 */
 function tail(values: ReadonlyArray<number | undefined>, n: number): Array<number | null> {
   return values.slice(-n).map((v) => (v === undefined ? null : v))
@@ -220,8 +226,7 @@ export function createGetIndicatorsTool(options: GetIndicatorsToolOptions) {
             lines.push(definition.title + ': 外部序列未就绪（仍在回填或未取到数据），本工具面未产出数值')
             continue
           }
-          const paramText = definition.params.map((p) => (p.key + '=' + params[p.key])).join(' ')
-          lines.push(definition.title + ' (' + paramText + '):')
+          lines.push(indicatorTitleLine(definition, params))
           for (const output of outputs) {
             const last = output.values[output.values.length - 1]
             lines.push('  ' + output.key + ' latest=' + (last === undefined ? 'null' : String(last))
@@ -230,8 +235,7 @@ export function createGetIndicatorsTool(options: GetIndicatorsToolOptions) {
           continue
         }
         const params = defaultParams(definition)
-        const paramText = definition.params.map((p) => (p.key + '=' + params[p.key])).join(' ')
-        lines.push(definition.title + ' (' + paramText + '):')
+        lines.push(indicatorTitleLine(definition, params))
         for (const output of definition.compute(bars, params)) {
           const last = output.values[output.values.length - 1]
           lines.push('  ' + output.key + ' latest=' + (last === undefined ? 'null' : String(last))
