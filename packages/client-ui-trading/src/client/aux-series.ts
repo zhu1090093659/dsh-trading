@@ -8,7 +8,7 @@
  */
 import type { AuxBarSeriesMap, AuxPoint, AuxSeriesKey, AuxSeriesMap, IndicatorDefinition, IndicatorInstance } from '@dshtrading/indicators'
 import { isDefinitionAvailableOn } from '@dshtrading/indicators'
-import type { EtfRescueHistory, HolderFloatConcentrationHistory, HolderFloatUnavailableReason, SouthboundHoldingHistory } from '@dshtrading/api'
+import type { EtfRescueHistory, FloatChipConcentrationHistory, FloatChipUnavailableReason, SouthboundHoldingHistory } from '@dshtrading/api'
 import type { ActiveBuyHistory } from './api.ts'
 import type { MarketLocaleKey } from './contract.ts'
 import type { MarketId } from './types.ts'
@@ -24,30 +24,21 @@ export const CN_ACTIVE_BUY_KEY: AuxSeriesKey = 'cn-active-buy'
 export const CN_ETF_RESCUE_DEPTH_KEY: AuxSeriesKey = 'cn-etf-rescue-depth'
 export const CN_ETF_RESCUE_BREADTH_KEY: AuxSeriesKey = 'cn-etf-rescue-breadth'
 /**
- * 「流通市值筹码集中度」副图的四条外部序列键（冻结字面量，与预置 definition.aux 同名）：
- * 前三键在副图画实线，第四键（北向托管）由 definition 标 readoutOnly——只供 computeAux
- * 与工具读数，不画线也不进图例。四条键的数据来自**同一次** GET /dshtrading/api/holder-float-concentration
- * 应答（见 createHolderFloatMemo）。
+ * 「流通市值筹码集中度」副图的两条外部序列键（冻结字面量，与预置 definition.aux 同名）：
+ * 主力档与超大单档日净流入占流通市值基础比例序列，数据来自同一次桥接口应答。
  */
-export const HOLDER_MV_INST_KEY: AuxSeriesKey = 'holder-mv-inst-pct'
-export const HOLDER_MV_BASE_KEY: AuxSeriesKey = 'holder-mv-base-pct'
-export const HOLDER_MV_FREE_INST_KEY: AuxSeriesKey = 'holder-mv-free-inst-pct'
-export const HOLDER_MV_NORTH_KEY: AuxSeriesKey = 'holder-mv-north-pct'
-export const HOLDER_FLOAT_AUX_KEYS: readonly AuxSeriesKey[] = [HOLDER_MV_INST_KEY, HOLDER_MV_BASE_KEY, HOLDER_MV_FREE_INST_KEY, HOLDER_MV_NORTH_KEY]
+export const FLOAT_CHIP_MAIN_KEY: AuxSeriesKey = 'float-chip-main-pct'
+export const FLOAT_CHIP_R0_KEY: AuxSeriesKey = 'float-chip-r0-pct'
+export const FLOAT_CHIP_AUX_KEYS: readonly AuxSeriesKey[] = [FLOAT_CHIP_MAIN_KEY, FLOAT_CHIP_R0_KEY]
 export type ActiveBuyFetcher = (market: MarketId, symbol: string) => Promise<ActiveBuyHistory | undefined>
 export type EtfRescueFetcher = (market: MarketId, symbol: string) => Promise<EtfRescueHistory | undefined>
-export type HolderFloatFetcher = (market: MarketId, symbol: string, signal?: AbortSignal) => Promise<HolderFloatConcentrationHistory | undefined>
+export type FloatChipFetcher = (market: MarketId, symbol: string, signal?: AbortSignal) => Promise<FloatChipConcentrationHistory | undefined>
 
-/** 是否为流通市值筹码集中度的四条外部序列键之一（前端本地判据，不依赖后端常量）。 */
-export function isHolderFloatAuxKey(key: AuxSeriesKey): boolean {
-  return key === HOLDER_MV_INST_KEY || key === HOLDER_MV_BASE_KEY || key === HOLDER_MV_FREE_INST_KEY || key === HOLDER_MV_NORTH_KEY
+/** 是否为流通市值筹码集中度两条外部序列键之一（前端本地判据）。 */
+export function isFloatChipAuxKey(key: AuxSeriesKey): boolean {
+  return key === FLOAT_CHIP_MAIN_KEY || key === FLOAT_CHIP_R0_KEY
 }
 
-/**
- * 外部序列取数缝：键之外的取数实现由调用方注入（生产传 api.ts 的
- * fetchSouthboundHoldings）。失败以 undefined 表示，不抛——单个序列取不到只影响
- * 依赖它的指标，不牵连主图与其它副图。
- */
 export type HoldingsFetcher = (market: MarketId, symbol: string) => Promise<SouthboundHoldingHistory | undefined>
 
 /**
@@ -95,38 +86,27 @@ export function createEtfRescueMemo(fetcher: EtfRescueFetcher | undefined): EtfR
 }
 
 /**
- * 「流通市值筹码集中度」PIT 阶梯历史 → 外部序列：仅当 history 非空、status === 'ready' 且
- * points 非空时，按冻结键取对应字段映射为 { date, value }；非有限 date/value 的点过滤
- * 掉，过滤后为空返回 undefined（空 ≠ 0）。非四条 holder 键返回 undefined。
+ * 「流通市值筹码集中度」日频基础比例历史 → 外部序列：仅当 status === 'ready' 且 points 非空时
+ * 按冻结键取对应字段；净流入日占比可正可负可为 0（真值 0 保留），只剔除 NaN/非有限点。
  */
-export function holderFloatToAuxPoints(history: HolderFloatConcentrationHistory | undefined, key: AuxSeriesKey): readonly AuxPoint[] | undefined {
+export function floatChipToAuxPoints(history: FloatChipConcentrationHistory | undefined, key: AuxSeriesKey): readonly AuxPoint[] | undefined {
   if (history === undefined || history.status !== 'ready' || history.points.length === 0) return undefined
-  if (!isHolderFloatAuxKey(key)) return undefined
-  const field: 'instFloatPct' | 'baseFloatPct' | 'freeInstPct' | 'northFloatPct' =
-    key === HOLDER_MV_INST_KEY ? 'instFloatPct'
-      : key === HOLDER_MV_BASE_KEY ? 'baseFloatPct'
-        : key === HOLDER_MV_FREE_INST_KEY ? 'freeInstPct'
-          : 'northFloatPct'
+  if (!isFloatChipAuxKey(key)) return undefined
   const points: AuxPoint[] = []
   for (const point of history.points) {
-    const value = point[field]
+    const value = key === FLOAT_CHIP_MAIN_KEY ? point.mainFloatPct : point.r0FloatPct
     if (!Number.isFinite(point.date) || !Number.isFinite(value)) continue
     points.push({ date: point.date, value })
   }
   return points.length === 0 ? undefined : points
 }
 
-/**
- * 请求级 memo（同键 in-flight 去重）：四条 holder 键读的是同一个端点，把 memo 之后的
- * 取数函数交给一次 chart 刷新里的四次 loadAuxSeriesSnapshot，对四条键只发一次请求。
- * 生命周期归调用方：useAuxSeries 每次刷新建一个 memo（换标的/换指标组合自然换缓存）。
- * fetcher 缺席 → 恒 undefined，等于该能力未接线。
- */
-export function createHolderFloatMemo(fetcher: HolderFloatFetcher | undefined): HolderFloatFetcher {
-  const inFlight = new Map<string, Promise<HolderFloatConcentrationHistory | undefined>>()
+/** 请求级 memo：两条键每批刷新只发一次 GET；下一批换标的或换指标组合自然换新缓存。 */
+export function createFloatChipMemo(fetcher: FloatChipFetcher | undefined): FloatChipFetcher {
+  const inFlight = new Map<string, Promise<FloatChipConcentrationHistory | undefined>>()
   return (market, symbol, signal) => {
     if (fetcher === undefined) return Promise.resolve(undefined)
-    const key = `${market}:${symbol}`
+    const key = market + ':' + symbol
     const hit = inFlight.get(key)
     if (hit !== undefined) return hit
     const pending = fetcher(market, symbol, signal)
@@ -162,17 +142,15 @@ export interface AuxSeriesSnapshot {
   readonly emptyNoticeKey?: MarketLocaleKey
 }
 
-/** holder 键取数失败空态：可重试 30s 自动重拉。 */
-function holderRetrySnapshot(): AuxSeriesSnapshot {
-  return { points: undefined, live: false, retryable: true, emptyNoticeKey: 'indicator.auxEmpty.holdMvFetchFailed' }
+function floatChipRetrySnapshot(): AuxSeriesSnapshot {
+  return { points: undefined, live: false, retryable: true, emptyNoticeKey: 'indicator.auxEmpty.cnFloatChipFetchFailed' }
 }
 
-/** holder 键不可用终态：按 reason 区分「不适用」与「暂无披露历史」，不自动轮询。 */
-function holderUnavailableSnapshot(reason: HolderFloatUnavailableReason | undefined): AuxSeriesSnapshot {
+function floatChipUnavailableSnapshot(reason: FloatChipUnavailableReason | undefined): AuxSeriesSnapshot {
   return {
     points: undefined,
     live: false,
-    emptyNoticeKey: reason === 'no-disclosed-holders' ? 'indicator.auxEmpty.holdMvNoData' : 'indicator.auxEmpty.holdMvNotStock',
+    emptyNoticeKey: reason === 'no-valid-history' ? 'indicator.auxEmpty.cnFloatChipNoData' : 'indicator.auxEmpty.cnFloatChipUnsupported',
   }
 }
 
@@ -183,20 +161,17 @@ export async function loadAuxSeriesSnapshot(
   fetchHoldings: HoldingsFetcher,
   fetchActiveBuy?: ActiveBuyFetcher,
   fetchEtfRescue?: EtfRescueFetcher,
-  fetchHolder?: HolderFloatFetcher,
+  fetchFloatChip?: FloatChipFetcher,
 ): Promise<AuxSeriesSnapshot> {
-  // 「流通市值筹码集中度」四条键：同一次应答按口径拆分；PIT 披露阶梯线永远不标盘中 live。
-  if (isHolderFloatAuxKey(key)) {
-    if (fetchHolder === undefined) return holderRetrySnapshot()
-    const history = await fetchHolder(market, symbol).catch(() => undefined)
-    if (history === undefined) return holderRetrySnapshot()
-    if (history.status === 'unavailable') return holderUnavailableSnapshot(history.reason)
-    const points = holderFloatToAuxPoints(history, key)
-    // ready 但无有效点（空/全脏数据）按 reason 走不可用空态兜底，绝不画零线。
-    if (points !== undefined) return { points, live: false }
-    return holderUnavailableSnapshot(history.reason)
+  if (isFloatChipAuxKey(key)) {
+    if (fetchFloatChip === undefined) return floatChipRetrySnapshot()
+    const history = await fetchFloatChip(market, symbol).catch(() => undefined)
+    if (history === undefined) return floatChipRetrySnapshot()
+    if (history.status === 'unavailable') return floatChipUnavailableSnapshot(history.reason)
+    const points = floatChipToAuxPoints(history, key)
+    if (points !== undefined) return { points, live: history.live === true }
+    return floatChipRetrySnapshot()
   }
-  // 「ETF 托底」两条键：同一次应答按口径拆分，日频存量占比不是盘中量，live 恒 false。
   if (key === CN_ETF_RESCUE_DEPTH_KEY || key === CN_ETF_RESCUE_BREADTH_KEY) {
     if (fetchEtfRescue === undefined) return { points: undefined, live: false }
     const history = await fetchEtfRescue(market, symbol).catch(() => undefined)
@@ -218,41 +193,55 @@ export async function loadAuxSeries(
   fetchHoldings: HoldingsFetcher,
   fetchActiveBuy?: ActiveBuyFetcher,
   fetchEtfRescue?: EtfRescueFetcher,
-  fetchHolder?: HolderFloatFetcher,
+  fetchFloatChip?: FloatChipFetcher,
 ): Promise<readonly AuxPoint[] | undefined> {
-  return (await loadAuxSeriesSnapshot(key, market, symbol, fetchHoldings, fetchActiveBuy, fetchEtfRescue, fetchHolder)).points
+  return (await loadAuxSeriesSnapshot(key, market, symbol, fetchHoldings, fetchActiveBuy, fetchEtfRescue, fetchFloatChip)).points
 }
 
-/** holder 取数失败后的自动重试间隔（30 秒）。 */
-export const HOLDER_RETRY_POLL_INTERVAL_MS = 30_000
+export const FLOAT_CHIP_RETRY_POLL_INTERVAL_MS = 30_000
+export const FLOAT_CHIP_LIVE_POLL_INTERVAL_MS = 5 * 60 * 1000
 
-/**
- * 轮询间隔：holder 键取数失败重试中返回 30s（不受交易时段窗口限制）；否则保持原规则——
- * A 股的主动买盘 5 分钟，其余 null。
- */
-export function nextHolderAwarePollIntervalMs(input: {
+/** 本指标盘中会话窗口（与数据层 live 窗口完全一致）：工作日上海 09:15–15:30。 */
+export function isFloatChipSessionWindow(nowMs: number): boolean {
+  const sh = new Date(nowMs + 8 * 3_600_000)
+  const dow = sh.getUTCDay()
+  const m = sh.getUTCHours() * 60 + sh.getUTCMinutes()
+  return dow >= 1 && dow <= 5 && m >= 9 * 60 + 15 && m <= 15 * 60 + 30
+}
+
+/** 本指标宽轮询窗口：工作日上海 09:00–15:35（盘前挂住定时器保证进入 09:15 后自动复取，收盘后停）。 */
+export function isFloatChipWideWindow(nowMs: number): boolean {
+  const sh = new Date(nowMs + 8 * 3_600_000)
+  const dow = sh.getUTCDay()
+  const m = sh.getUTCHours() * 60 + sh.getUTCMinutes()
+  return dow >= 1 && dow <= 5 && m >= 9 * 60 && m <= 15 * 60 + 35
+}
+
+/** 轮询间隔优先级：取数失败重试 30s > 本指标宽交易窗口内 5min（时间窗驱动）> 原主动买盘 5min > null。 */
+export function nextFloatChipAwarePollIntervalMs(input: {
   market: MarketId | undefined
   keys: readonly AuxSeriesKey[]
-  holderRetrying: boolean
+  floatChipRetrying: boolean
+  floatChipLive: boolean
   nowMs: number
 }): number | null {
-  if (input.market === 'cn' && input.keys.some(isHolderFloatAuxKey) && input.holderRetrying) return HOLDER_RETRY_POLL_INTERVAL_MS
+  if (input.market === 'cn' && input.keys.some(isFloatChipAuxKey) && input.floatChipRetrying) return FLOAT_CHIP_RETRY_POLL_INTERVAL_MS
+  if (input.market === 'cn' && input.keys.some(isFloatChipAuxKey) && isFloatChipWideWindow(input.nowMs)) return FLOAT_CHIP_LIVE_POLL_INTERVAL_MS
   return input.market === 'cn' && input.keys.includes(CN_ACTIVE_BUY_KEY) ? 300_000 : null
 }
 
-/**
- * 每次轮询 tick 是否执行复取：holder 重试中不受交易时段窗口限制（晚间/周末也能恢复），
- * 其余保持原主动买盘逻辑（A 股 + 交易时段窗口内）。
- */
-export function shouldRefreshHolderAwareOnPoll(input: {
+/** 轮询 tick 是否实际执行：重试不受交易窗限制；本指标在 09:15–15:30 会话窗内复取；主动买盘保持原窗。 */
+export function shouldRefreshFloatChipOnPoll(input: {
   market: MarketId | undefined
   keys: readonly AuxSeriesKey[]
-  holderRetrying: boolean
+  floatChipRetrying: boolean
+  floatChipLive: boolean
   covered: boolean
   nowMs: number
 }): boolean {
   if (!input.covered) return false
-  if (input.market === 'cn' && input.keys.some(isHolderFloatAuxKey) && input.holderRetrying) return true
+  if (input.market === 'cn' && input.keys.some(isFloatChipAuxKey) && input.floatChipRetrying) return true
+  if (input.market === 'cn' && input.keys.some(isFloatChipAuxKey)) return isFloatChipSessionWindow(input.nowMs)
   return input.market === 'cn' && input.keys.includes(CN_ACTIVE_BUY_KEY) && isCnPollingWindow(input.nowMs)
 }
 
@@ -299,7 +288,7 @@ export function auxEmptyNoticeKey(key: AuxSeriesKey): MarketLocaleKey {
   // 广度缺 = 六指数篮子整体取不到——两句话的排查方向不同，不能共用一条。
   if (key === CN_ETF_RESCUE_DEPTH_KEY) return 'indicator.auxEmpty.cnEtfRescueDepth'
   if (key === CN_ETF_RESCUE_BREADTH_KEY) return 'indicator.auxEmpty.cnEtfRescueBreadth'
-  if (isHolderFloatAuxKey(key)) return 'indicator.auxEmpty.holdMvLoading'
+  if (isFloatChipAuxKey(key)) return 'indicator.auxEmpty.cnFloatChipLoading'
   return 'indicator.auxEmpty.generic'
 }
 

@@ -23,14 +23,14 @@ import { aggregateNews, type AggregateNewsOptions } from './news.js'
 import { fetchCnFundamentals, renderCnFundamentals } from './fundamentals.js'
 import { fetchCnAuctionStrength, fetchCnLimitUpPool } from './sentiment.js'
 import { EtfRescueService } from './etf-rescue-service.js'
-import { HOLDER_FLOAT_AUX_KEYS, createHolderFloatResolveAux } from './holder-float-concentration.js'
+import { FLOAT_CHIP_AUX_KEYS, createFloatChipResolveAux } from './float-chip-concentration.js'
 
 export * from './etf-rescue.js'
 export * from './etf-rescue-cache.js'
 export * from './etf-rescue-service.js'
 export * from './etf-rescue-source.js'
 export * from './fundamentals.js'
-export * from './holder-float-concentration.js'
+export * from './float-chip-concentration.js'
 export * from './news.js'
 export * from './sentiment.js'
 
@@ -70,8 +70,8 @@ export function apply(ctx: Context, config: Config): void {
     registerOnce(createGetIndicatorsTool({
       marketData,
       market: 'cn',
-      resolveAux: createHolderFloatResolveAux(),
-      resolveAuxKeys: [...HOLDER_FLOAT_AUX_KEYS],
+      resolveAux: createFloatChipResolveAux(),
+      resolveAuxKeys: [...FLOAT_CHIP_AUX_KEYS],
     }))
   }
   registerKitNewsAggregator(ctx, 'cn', aggregateNews, 'kit-cn news registration')

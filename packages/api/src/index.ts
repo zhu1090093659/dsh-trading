@@ -704,42 +704,35 @@ export interface EtfRescueHistory {
 }
 
 /**
- * 「流通市值筹码集中度」PIT 阶梯单点（仅 A 股个股，基于真实股东名册披露，非换手推演）。
- * 所有数值均为百分比：同一时点持股市值占流通市值比例等于持股股数占流通股比例，
- * 使用股数计算使比例不随两次公告之间的股价涨跌而漂移。
+ * 「流通市值筹码集中度」日频基础点（单位 %，每日更新）：当日主力/超大单净流入金额占当日流通市值的比例。
+ * 滚动窗口累计与平滑由预置 computeAux 按用户参数实时计算（参数改动无需重新拉取数据）。
  */
-export interface HolderFloatConcentrationPoint {
-  /** 生效交易日（UTC 当日 00:00 epoch ms；严格晚于来源公告日 NOTICE_DATE）。 */
+export interface FloatChipConcentrationPoint {
+  /** 交易日（UTC 当日 00:00 epoch ms）。 */
   readonly date: number
-  /** 前十主动机构持有 A 股流通市值占比（%，越高越集中；已剔除北向托管与被动指数/ETF 盘）。 */
-  readonly instFloatPct: number
-  /** 前十股东与产业底仓持有 A 股流通市值占比（%，越高产业锁仓底仓越厚）。 */
-  readonly baseFloatPct: number
-  /** 主动机构持股占自由浮筹（A 股流通股 − 前十底仓股）市值比例（%，剔除底仓后的浮筹集中程度）。 */
-  readonly freeInstPct: number
-  /** 北向陆股通综合托管户（香港中央结算有限公司）A 股持仓占 A 股流通市值比例（%，单列参考，不混入主动机构）。 */
-  readonly northFloatPct: number
+  /** 当日主力档净流入金额占当日流通市值比例（%，可正可负，真值 0 保留）。 */
+  readonly mainFloatPct: number
+  /** 当日超大单档净流入金额占当日流通市值比例（%，可正可负）。 */
+  readonly r0FloatPct: number
 }
 
-export type HolderFloatUnavailableReason = 'not-a-share-stock' | 'no-disclosed-holders'
+export type FloatChipUnavailableReason = 'unsupported-symbol' | 'no-valid-history'
 
-/** 「流通市值筹码集中度」历史（PIT 生效阶梯序列；仅产出比例变化时的生效交易日点）。 */
-export interface HolderFloatConcentrationHistory {
+/** 「流通市值筹码集中度」历史序列（日频点，按交易日严格升序；status === 'unavailable' 时 points 为空）。 */
+export interface FloatChipConcentrationHistory {
   /** 市场规范词汇 symbol。 */
   readonly symbol: string
-  /** ready = 有有效 PIT 阶梯点；unavailable = 不适用或尚无有效披露（points 为空）。 */
+  /** ready = 有日频点；unavailable = 标的非支持白名单或无可用历史。 */
   readonly status: 'ready' | 'unavailable'
-  /** status === 'unavailable' 时给出原因码供前端区分文案，不统一伪装成一种空态。 */
-  readonly reason?: HolderFloatUnavailableReason
-  /** 数据源标识（如 eastmoney-f10-registry）。 */
+  readonly reason?: FloatChipUnavailableReason
+  /** 数据源组合标识（资金流来源与价格/股本来源透明记录）。 */
   readonly source: string
-  /** 当前最新生效比例对应的股东名册报告期 YYYY-MM-DD（可选，供诊断）。 */
-  readonly latestReportDate?: string
-  /** 最新生效比例来源的公告日期 YYYY-MM-DD（PIT 依据）。 */
-  readonly latestNoticeDate?: string
-  /** 按生效交易日严格升序去重；status === 'unavailable' 时为空数组（空 ≠ 0）。 */
-  readonly points: readonly HolderFloatConcentrationPoint[]
+  /** 末点是否对应今天上海交易日且处于交易时段（盘中动态点，前端显示盘中徽标）。 */
+  readonly live?: boolean
+  /** 按交易日严格升序去重。 */
+  readonly points: readonly FloatChipConcentrationPoint[]
 }
+
 
 /**
  * 当日累计主动买盘快照（cn 行情行盘口推断口径，2026-10-13）。

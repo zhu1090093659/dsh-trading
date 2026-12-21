@@ -1,0 +1,209 @@
+{
+ "runAt": "2026-12-21T10:47:28.537Z",
+ "shanghaiToday": "2026-12-21",
+ "checks": {
+  "dailyHistoryLongFreshAndExactMath": true,
+  "f10SharesMatchTencentFloatSharesExactInteger": true,
+  "intradayClockLiveFlagVerifiedOnRealData": true,
+  "nonWhitelistZeroNetworkAndBareSymbolTerminal": true,
+  "toolEndToEndAndLegacyUnchanged": true
+ },
+ "panel": [
+  {
+   "symbol": "600519.SH",
+   "kind": "stock",
+   "points": 4070,
+   "firstDate": "2010-03-01",
+   "lastDate": "2026-12-21",
+   "lastIsShanghaiToday": true,
+   "liveFlag": false,
+   "main20": 0.3085,
+   "r0_20": 0.3164,
+   "main60": 1.3422,
+   "crossingsInLast120": 9
+  },
+  {
+   "symbol": "002594.SZ",
+   "kind": "stock",
+   "points": 3743,
+   "firstDate": "2011-06-30",
+   "lastDate": "2026-12-21",
+   "lastIsShanghaiToday": true,
+   "liveFlag": false,
+   "main20": 0.1438,
+   "r0_20": 0.0202,
+   "main60": 0.8399,
+   "crossingsInLast120": 9
+  },
+  {
+   "symbol": "300750.SZ",
+   "kind": "stock",
+   "points": 2066,
+   "firstDate": "2018-06-11",
+   "lastDate": "2026-12-21",
+   "lastIsShanghaiToday": true,
+   "liveFlag": false,
+   "main20": -0.1593,
+   "r0_20": -0.0549,
+   "main60": 0.3696,
+   "crossingsInLast120": 12
+  },
+  {
+   "symbol": "000001.SZ",
+   "kind": "stock",
+   "points": 4006,
+   "firstDate": "2010-03-08",
+   "lastDate": "2026-12-21",
+   "lastIsShanghaiToday": true,
+   "liveFlag": false,
+   "main20": 0.3073,
+   "r0_20": 0.2553,
+   "main60": 1.2212,
+   "crossingsInLast120": 14
+  },
+  {
+   "symbol": "600036.SH",
+   "kind": "stock",
+   "points": 4056,
+   "firstDate": "2010-03-01",
+   "lastDate": "2026-12-21",
+   "lastIsShanghaiToday": true,
+   "liveFlag": false,
+   "main20": 0.0145,
+   "r0_20": -0.1858,
+   "main60": 0.1427,
+   "crossingsInLast120": 5
+  },
+  {
+   "symbol": "688981.SH",
+   "kind": "stock",
+   "points": 1553,
+   "firstDate": "2020-07-16",
+   "lastDate": "2026-12-21",
+   "lastIsShanghaiToday": true,
+   "liveFlag": false,
+   "main20": 0.1809,
+   "r0_20": 0.6039,
+   "main60": 1.8076,
+   "crossingsInLast120": 7
+  },
+  {
+   "symbol": "510300.SH",
+   "kind": "etf",
+   "points": 460,
+   "firstDate": "2025-01-27",
+   "lastDate": "2026-12-21",
+   "lastIsShanghaiToday": true,
+   "liveFlag": false,
+   "main20": 3.1606,
+   "r0_20": 2.9333,
+   "main60": 18.1533,
+   "crossingsInLast120": 3
+  },
+  {
+   "symbol": "159915.SZ",
+   "kind": "etf",
+   "points": 460,
+   "firstDate": "2025-01-27",
+   "lastDate": "2026-12-21",
+   "lastIsShanghaiToday": true,
+   "liveFlag": false,
+   "main20": 3.6683,
+   "r0_20": 2.198,
+   "main60": 24.4545,
+   "crossingsInLast120": 3
+  }
+ ],
+ "shareCrossChecks": [
+  {
+   "symbol": "600519.SH",
+   "f10ListedAShares": 1250081601,
+   "tencentField72FloatShares": 1250081601,
+   "exactIntegerMatch": true
+  },
+  {
+   "symbol": "002594.SZ",
+   "f10ListedAShares": 3487068722,
+   "tencentField72FloatShares": 3487068722,
+   "exactIntegerMatch": true
+  },
+  {
+   "symbol": "300750.SZ",
+   "f10ListedAShares": 4260617083,
+   "tencentField72FloatShares": 4260617083,
+   "exactIntegerMatch": true
+  }
+ ],
+ "etfDepthNotes": [
+  {
+   "symbol": "510300.SH",
+   "rawSinaRows": 460,
+   "rawSinaOldestDate": "2025-01-27",
+   "latestTencentPageKRows": 640,
+   "alignedPoints": 460,
+   "coverageStartLimitedBySinaFlow": true
+  },
+  {
+   "symbol": "159915.SZ",
+   "rawSinaRows": 460,
+   "rawSinaOldestDate": "2025-01-27",
+   "latestTencentPageKRows": 640,
+   "alignedPoints": 460,
+   "coverageStartLimitedBySinaFlow": true
+  }
+ ],
+ "liveClockCheck": {
+  "note": "同一批真实缓存数据注入上海时钟 2026-12-21 10:30 验证 live 分支（非伪造数据）",
+  "lastDate": "2026-12-21",
+  "live": true
+ },
+ "unsupportedChecks": [
+  {
+   "symbol": "000300.SH",
+   "status": "unavailable",
+   "reason": "unsupported-symbol"
+  },
+  {
+   "symbol": "000001.SH",
+   "status": "unavailable",
+   "reason": "unsupported-symbol"
+  },
+  {
+   "symbol": "399001.SZ",
+   "status": "unavailable",
+   "reason": "unsupported-symbol"
+  },
+  {
+   "symbol": "501018.SH",
+   "status": "unavailable",
+   "reason": "unsupported-symbol"
+  },
+  {
+   "symbol": "160119.SZ",
+   "status": "unavailable",
+   "reason": "unsupported-symbol"
+  },
+  {
+   "symbol": "AAPL",
+   "status": "unavailable",
+   "reason": "unsupported-symbol"
+  },
+  {
+   "symbol": "(empty)",
+   "status": "unavailable",
+   "reason": "unsupported-symbol"
+  }
+ ],
+ "toolEvidence": {
+  "t1d": "cn_get_indicators 600519.SH @ 1d — 1 indicator(s), tail 3 point(s) of 400 bar(s)\n流通市值筹码集中度 (window=20 smooth=1):\n  主力净吸筹流通市值% latest=0.30848675608220977 tail=[0.2761918858200354,0.26399382080842326,0.30848675608220977]\n  超大单净吸筹流通市值% latest=0.3163806645786622 tail=[0.2855632178502563,0.2791617827674378,0.3163806645786622]",
+  "t15m": "cn_get_indicators 600519.SH @ 15m — 1 indicator(s), tail 3 point(s) of 400 bar(s)\n流通市值筹码集中度: 仅日线/周线/月线（1d/1w/1M）适用，当前级别 15m"
+ },
+ "tempRemoved": true,
+ "durationSec": 25.2,
+ "bareIndexCheck": {
+  "symbol": "000300",
+  "status": "unavailable",
+  "reason": "no-valid-history"
+ },
+ "pass": true
+}

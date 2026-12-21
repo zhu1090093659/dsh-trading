@@ -7,7 +7,7 @@
 import type { IndicatorDefinition, IndicatorThemeColor, Kline } from './types.ts'
 import { alignAuxToBars, FIVE_DAY_VOLUME_TIER_AUX_KEY, type AuxPoint } from './aux-series.ts'
 import { dvZScoreIndicatorDefinition } from './dv-zscore.ts'
-import { holderFloatConcentrationIndicatorDefinition } from './holder-float-concentration.ts'
+import { floatChipConcentrationIndicatorDefinition } from './float-chip-concentration.ts'
 import { bollinger, ema, kdj, macd, rsi, sma } from './math.ts'
 
 /** MA 线配色（富途系配色 + 扩展周期轮换调色板）。 */
@@ -558,6 +558,6 @@ export function presetDefinitions(): IndicatorDefinition[] {
       },
     },
     dvZScoreIndicatorDefinition,
-    holderFloatConcentrationIndicatorDefinition,
+    floatChipConcentrationIndicatorDefinition,
   ]
 }
