@@ -207,6 +207,7 @@ export function presetDefinitions(): IndicatorDefinition[] {
       id: 'ma',
       pane: 'main',
       title: 'MA',
+      description: '简单移动平均线（SMA，收盘价的 N 周期算术平均）。最多 6 条周期对应周期1–6（默认 5/10/20/30/60/120 根 K 线），把某个周期参数设为 0 可隐藏该条均线，周期单位随当前级别（日/周/月/分钟）为对应 K 线根数。用法：看均线斜率与股价相对均线位置判断趋势方向（价在均线上且均线向上偏多头、反之为偏空），短周期均线上穿长周期均线（金叉）为转强参考、下穿（死叉）为转弱参考，多线按短到长自上而下排列为多头排列。局限：均线是趋势跟随的滞后指标，在横盘震荡市反复金叉死叉易出假信号，不宜单独作为买卖点依据。',
       params: [
         { key: 'n1', label: '周期1', default: 5, min: 0, max: 250 },
         { key: 'n2', label: '周期2', default: 10, min: 0, max: 250 },
@@ -232,6 +233,7 @@ export function presetDefinitions(): IndicatorDefinition[] {
       id: 'ema',
       pane: 'main',
       title: 'EMA',
+      description: '指数移动平均线（EMA，对近期收盘价赋予更高权重，反应比同周期 SMA 更灵敏、跟价更紧）。6 个周期参数默认 5/10/20/30/60/120（设为 0 隐藏该条），周期单位对应当前级别 K 线根数。用法：与 MA 类似看斜率、价线位置与长短周期交叉（金叉/死叉），但 EMA 对价格转折更敏感，适合偏短线的趋势跟踪与多空排列观察；代价是震荡行情中比 MA 更容易来回穿越产生假信号，同样属于滞后指标。',
       params: [
         { key: 'n1', label: '周期1', default: 5, min: 0, max: 250 },
         { key: 'n2', label: '周期2', default: 10, min: 0, max: 250 },
@@ -257,6 +259,7 @@ export function presetDefinitions(): IndicatorDefinition[] {
       id: 'boll',
       pane: 'main',
       title: 'BOLL',
+      description: '布林带（BOLL）：MID 中轨为 N 周期收盘均值（默认 20 根），UP/LOW 上下轨为中轨加减 k 倍标准差（k 默认 2，区间 1–5），周期范围 2–250。用法：中轨方向看短期趋势倾向，价格沿上轨外运行常代表强势趋势延续（不等于立刻见顶，触下轨同理不等于立刻见底），带口收口变窄代表波动率收缩（常为变盘前酝酿），带口张口放大代表波动扩张与行情启动；震荡市中贴近上轨回落、贴近下轨反弹的参考意义高于强单边市。局限：单边急涨急跌时价格可长时间贴轨运行，不宜仅凭触轨逆势猜顶底。',
       params: [
         { key: 'n', label: '周期', default: 20, min: 2, max: 250 },
         { key: 'k', label: '倍数', default: 2, min: 1, max: 5 },
@@ -275,6 +278,7 @@ export function presetDefinitions(): IndicatorDefinition[] {
       id: 'macd',
       pane: 'sub',
       title: 'MACD',
+      description: '指数平滑异同移动平均（MACD，默认快线 12、慢线 26、信号 9 根 K 线）：DIF = 快线 EMA − 慢线 EMA，DEA = DIF 的 signal 周期 EMA，柱体 HIST = 2×(DIF−DEA)，柱色按正负着色（正值与负值异色显示，代表多空动能方向）。用法：DIF 上穿 DEA（金叉）为动能转强线索、下穿（死叉）为转弱线索；0 轴上方为多头动能区、下方为空头动能区；柱体持续伸长表示动能增强、缩短表示动能衰减；价格创新高而 DIF 高点降低（顶背离）或价格创新低而 DIF 低点抬高（底背离）是动能背离警示。局限：MACD 源于均线差，在窄幅震荡市金叉死叉频繁且滞后，急涨急跌末端才交叉易追在高位。',
       params: [
         { key: 'fast', label: '快线', default: 12, min: 2, max: 100 },
         { key: 'slow', label: '慢线', default: 26, min: 2, max: 200 },
@@ -294,6 +298,7 @@ export function presetDefinitions(): IndicatorDefinition[] {
       id: 'rsi',
       pane: 'sub',
       title: 'RSI',
+      description: '相对强弱指标（RSI，Wilder 平滑，默认周期 n=14，范围 2–120 根 K 线）：比较近 N 根平均涨幅与平均跌幅，映射到 0–100 区间，衡量上涨与下跌的相对力度。用法：RSI > 50 表示多方力度占优、< 50 空方占优，50 附近上下穿越可辅助观察强弱分界；传统参考以 70 以上偏超买、30 以下偏超卖（仅作情绪温度参考），高位回落或低位回升结合交叉看拐点；价格创新高而 RSI 高点降低（顶背离）提示上涨力度衰减。局限：在强单边趋势中 RSI 会长期钝化在超买/超卖区（强势股可长期 >70），不宜把超买直接当成必跌卖出信号。',
       params: [{ key: 'n', label: '周期', default: 14, min: 2, max: 120 }],
       compute(bars, params) {
         return [{ key: `RSI${params.n}`, kind: 'line', color: '#c05fd8', values: rsi(closesOf(bars), params.n) }]
@@ -304,6 +309,7 @@ export function presetDefinitions(): IndicatorDefinition[] {
       id: 'kdj',
       pane: 'sub',
       title: 'KDJ',
+      description: '随机指标（KDJ，默认周期 n=9，范围 1–120）：以近 N 根最高价/最低价计算未成熟随机值 RSV，K 为 RSV 的平滑值（初值 50，按 1/3 权重平滑），D 为 K 的平滑值，J = 3K − 2D（最灵敏、波动最大，J 值可超出 0–100 范围）。用法：K 上穿 D（金叉）为短线转强线索、下穿（死叉）为转弱线索；常见以 80 以上视为高位超买区、20 以下视为低位超卖区，低位金叉与高位死叉的参考权重大于中位区信号，J 值极端冲高或探底后的拐头可观察情绪转折。局限：KDJ 灵敏度高，在震荡市好用但在单边急涨或单边下跌行情中极易早发假金叉/假死叉并长期高位或低位钝化。',
       params: [{ key: 'n', label: '周期', default: 9, min: 1, max: 120 }],
       compute(bars, params) {
         const highs = bars.map(bar => bar.high)
@@ -413,6 +419,7 @@ export function presetDefinitions(): IndicatorDefinition[] {
       id: 'hk-connect-holding',
       pane: 'sub',
       title: '港股通持股比例',
+      description: '港股通持股比例（仅港股市场，日线及以上适用）：南向资金（港股通）持有该标的股数占其港股股本的持股比例（%）日频序列，数值上升代表南向资金持股比例增加（净增持/筹码向港股通集中），回落代表减持。用法：看中长期斜率判断南向资金是在持续增配还是持续撤出某只港股，配合股价走势看「南向增持但股价滞涨」或「南向减持」的背离线索；默认仅适用 1d/1w/1M（分钟级会把日频序列填成平移直线失去意义），港股通非交易日或上游未披露日曲线阶梯延续前值，比例同时受分子持股变动与分母股本变化影响。',
       params: [],
       markets: ['hk'],
       // 决策 7 的默认适用范围只在这里声明一次：数据是日频序列，分钟级上会被前向

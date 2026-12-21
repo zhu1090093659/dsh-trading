@@ -122,13 +122,16 @@ describe('QuoteStage 渲染作用域', () => {
     // When 等首帧取数结算并读图表实际收到的副图组
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
 
-    // Then 恰好一组占位副图：没有输出、文案落在主动买盘那条词典键上（不是通用文案）
-    expect(counters.sub).toEqual([{
+    // Then 恰好一组占位副图：没有输出、文案落在主动买盘那条词典键上，另带指标帮助说明 help（不是通用文案）
+    expect(counters.sub).toHaveLength(1)
+    expect(counters.sub?.[0]).toMatchObject({
       key: 'active-buy:',
       title: '主动买盘',
       outputs: [],
       emptyNotice: 'indicator.auxEmpty.cnActiveBuy',
-    }])
+      help: expect.objectContaining({ title: '主动买盘' }),
+    })
+    expect(Object.keys(counters.sub?.[0] ?? {}).sort()).toEqual(['emptyNotice', 'help', 'key', 'outputs', 'title'])
     expect(view.container.textContent).not.toContain('NaN')
   })
 
@@ -140,8 +143,9 @@ describe('QuoteStage 渲染作用域', () => {
     // When 等首帧取数结算并读图表实际收到的副图组
     await act(async () => { await vi.advanceTimersByTimeAsync(0) })
 
-    // Then 有数据的那一组照旧只有渲染输入三件套，没有空态字段（占位机制对数据组零侵入）
-    expect(counters.sub?.map(group => Object.keys(group).sort())).toEqual([['key', 'outputs', 'title']])
+    // Then 有数据的那一组照旧有渲染输入三件套与帮助说明 help，没有空态字段（占位机制对数据组零侵入）
+    expect(counters.sub?.map(group => Object.keys(group).sort())).toEqual([['help', 'key', 'outputs', 'title']])
+    expect(counters.sub?.[0]).toMatchObject({ help: expect.objectContaining({ title: '主动买盘' }) })
     expect(counters.sub?.[0]?.outputs).toHaveLength(2)
   })
 })

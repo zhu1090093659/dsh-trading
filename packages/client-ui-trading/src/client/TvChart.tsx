@@ -23,6 +23,7 @@ import { fiveDayWheelStep, viewportResetStrategy } from './five-day-series.ts'
 import { computeIntradayColorTicks, computeSymmetricBounds, intradayVisibleLogicalRange } from './multi-quote-intraday.ts'
 import type { IndicatorOutput } from '@dshtrading/indicators'
 import type { Kline } from './types.ts'
+import { IndicatorHelpButton, type IndicatorHelpContent } from './IndicatorHelpButton.tsx'
 
 export { isDarkTheme, TIME_SCALE_GEOMETRY, getChartThemeVisualOptions, getChartThemeOptions }
 
@@ -40,6 +41,8 @@ export interface TvIndicatorGroup {
   live?: true
   outputs: readonly IndicatorOutput[]
   emptyNotice?: string
+  /** 指标使用说明帮助内容（传入时图例最右边显示 ? 按钮；未传入保持原样）。 */
+  help?: IndicatorHelpContent | undefined
 }
 
 export function isPlaceholderGroup(group: TvIndicatorGroup): boolean {
@@ -804,6 +807,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
             <div key={group.key} style={legendStyle}>
               <IndicatorPaneTitle title={group.title} />
               <span style={{ color: 'var(--dsw-futu-text-muted)', fontWeight: 500 }}>{group.emptyNotice}</span>
+              {group.help !== undefined && <IndicatorHelpButton help={group.help} />}
             </div>
           )
         }
@@ -823,6 +827,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
                 </span>
               )
             })}
+            {group.help !== undefined && <IndicatorHelpButton help={group.help} />}
           </div>
         )
       })}

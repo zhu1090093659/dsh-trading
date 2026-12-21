@@ -3,7 +3,7 @@
  * TvChart + indicator picker/editors, range stats, derivatives/fundamentals/news/announcements tabs,
  * orderbook/order sidebar, quick indicator bar, and market status bar.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import {
   fetchKlines, fetchKlinesFrom, fetchTickers, fetchDerivatives, fetchDerivativesHistory, fetchOrderbook, fetchRecentTrades,
   fetchTradePositions, fetchTradeBalances, fetchTradeOpenOrders, fetchTradeFills, placeGuiOrder,
@@ -13,6 +13,7 @@ import { setHoldingsPanelOpen } from './holdings-store.ts'
 import { tradeModeStore, writeTradeMode } from './trade-mode-store.ts'
 import { createOrderIntentTracker, submitGuiOrder, type GuiApprovalContextProps, type OrderIntentTracker } from './gui-approval.ts'
 import { TvChart, toBar, type ChartKnowledgeMarkerInput, type ChartSignalMarkerInput, type MarkerHoverInfo, type TvBar } from './TvChart.tsx'
+import { IndicatorHelpButton, buildIndicatorHelpContent, type IndicatorHelpContent } from './IndicatorHelpButton.tsx'
 import { FundamentalsStage } from './FundamentalsStage.tsx'
 import { DerivativesPane } from './DerivativesPane.tsx'
 import { DerivativesStage } from './DerivativesStage.tsx'
@@ -509,18 +510,50 @@ export function QuoteStage({
     }, { x: rect.left + info.x, y: rect.top + info.y })
   }, [kdasMenuEnabled, seriesKlines, kdasScopeParams, kdasInstance, market, symbol, kdasLineColor])
 
+  const groupHelpMap = useMemo<ReadonlyMap<string, IndicatorHelpContent>>(() => {
+    const map = new Map<string, IndicatorHelpContent>()
+    const labels = {
+      button: t('indicator.helpButton'),
+      heading: t('indicator.helpHeading'),
+      params: t('indicator.helpParams'),
+      defaultWord: t('indicator.helpDefaultValue'),
+      rangeWord: t('indicator.helpRange'),
+      close: t('manager.close'),
+    }
+    const fallbackUsage = t('indicator.helpNoDescription')
+    for (const group of indicatorGroups) {
+      const def = indicators.get(group.id)
+      if (def === undefined) continue
+      const inst = applicableInstances.find(i => indicators.instanceKey(i) === group.key)
+      const currentParams = inst !== undefined
+        ? indicators.clampParams(def, effectiveInstanceParams(inst, market, symbol))
+        : {}
+      map.set(group.key, buildIndicatorHelpContent({
+        title: group.title,
+        description: def.description,
+        fallbackUsage,
+        paramSpecs: def.params,
+        currentParams,
+        labels,
+      }))
+    }
+    return map
+  }, [indicatorGroups, applicableInstances, market, symbol, t, rosterVersion])
+
   const subIndicators = useMemo(() => indicatorGroups
     .filter(g => g.pane === 'sub')
     .map(g => {
       const emptyNoticeKey = g.auxEmptyKey !== undefined
         ? (auxState.emptyNoticeKeys?.[g.auxEmptyKey] ?? auxEmptyNoticeKey(g.auxEmptyKey))
         : undefined
+      const help = groupHelpMap.get(g.key)
       return {
         key: g.key, title: g.title, outputs: g.outputs,
         ...(g.live !== undefined ? { live: g.live } : {}),
         ...(emptyNoticeKey !== undefined ? { emptyNotice: t(emptyNoticeKey) } : {}),
+        ...(help !== undefined ? { help } : {}),
       }
-    }), [indicatorGroups, t, auxState.emptyNoticeKeys])
+    }), [indicatorGroups, groupHelpMap, t, auxState.emptyNoticeKeys])
 
   const bars = useMemo(() => seriesKlines?.map(toBar) ?? [], [seriesKlines])
   const readoutIndex = hoverIndex ?? (seriesKlines !== null && seriesKlines.length > 0 ? seriesKlines.length - 1 : null)
@@ -722,12 +755,22 @@ export function QuoteStage({
 
       {viewTab === 'chart' && mainOverlays.length > 0 && (
         <div className={css.indicatorReadout}>
-          {readoutItems(mainOverlays, readoutIndex).map(item => (
-            <span key={item.key} style={{ color: item.color, fontWeight: 500 }}>
-              {item.title} {item.label}:{' '}
-              <span className={css.readoutValue} style={{ minWidth: `${item.width}ch` }}>{item.text}</span>
-            </span>
-          ))}
+          {mainOverlays.map(group => {
+            const items = readoutItems([group], readoutIndex)
+            if (items.length === 0) return null
+            const help = groupHelpMap.get(group.key)
+            return (
+              <Fragment key={group.key}>
+                {items.map(item => (
+                  <span key={item.key} style={{ color: item.color, fontWeight: 500 }}>
+                    {item.title} {item.label}:{' '}
+                    <span className={css.readoutValue} style={{ minWidth: `${item.width}ch` }}>{item.text}</span>
+                  </span>
+                ))}
+                {help !== undefined && <IndicatorHelpButton help={help} />}
+              </Fragment>
+            )
+          })}
         </div>
       )}
 
