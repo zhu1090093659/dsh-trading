@@ -107,6 +107,7 @@ export interface TvChartProps {
   onFiveDayWheel?: ((delta: -1 | 1) => void) | undefined
   chartType?: 'candles' | 'intraday' | undefined
   compact?: boolean | undefined
+  mini?: boolean | undefined
   whitespaceTimes?: readonly UTCTimestamp[] | undefined
   topReadout?: ReactNode | undefined
   sessionBreakTimes?: readonly UTCTimestamp[] | undefined
@@ -173,6 +174,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
   const { bars, dataKey, mainOverlays, subIndicators, readoutIndex } = props
   const isIntradayChart = props.chartType === 'intraday'
   const isCompact = props.compact === true
+  const isMini = props.mini === true
   const dark = useDarkTheme()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -202,7 +204,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
   const dayStartSet = useMemo(() => new Set(dayStarts ?? []), [dayStarts])
   const dayStartSetRef = useRef(dayStartSet)
   dayStartSetRef.current = dayStartSet
-  const useColoredIntradayAxes = isIntradayChart && fixedPercentRef !== null
+  const useColoredIntradayAxes = isIntradayChart && fixedPercentRef !== null && !isMini
 
   const scheduleMirrorFormatRefresh = (): void => {
     cancelAnimationFrame(mirrorFormatRafRef.current)
@@ -216,8 +218,10 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
   const fitIntradaySession = (chart: IChartApi): void => {
     const total = propsRef.current.bars.length + (propsRef.current.whitespaceTimes?.length ?? 0)
     const cw = containerRef.current?.clientWidth ?? 400
-    const axesW = chart.priceScale('left', 0).width() + chart.priceScale('right', 0).width() || 96
-    const range = intradayVisibleLogicalRange(total, Math.max(120, cw - axesW))
+    const miniNow = propsRef.current.mini === true
+    const axesW = miniNow ? 0 : (chart.priceScale('left', 0).width() + chart.priceScale('right', 0).width() || 96)
+    const rawRange = intradayVisibleLogicalRange(total, Math.max(120, cw - axesW))
+    const range = rawRange !== null && miniNow ? { from: rawRange.from - 24, to: rawRange.to } : rawRange
     if (range !== null) chart.timeScale().setVisibleLogicalRange({ from: range.from as Logical, to: range.to as Logical })
   }
 
@@ -227,14 +231,15 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     const darkNow = isDarkTheme()
     const base = getChartThemeOptions(darkNow)
     const coloredInit = isIntradayChart && percentAxisRef(propsRef.current.percentRef) !== null
-    const margins = isCompact ? { top: 0.14, bottom: 0.05 } : { top: AXIS_SCALE_MARGIN, bottom: AXIS_SCALE_MARGIN }
-    const axisText = coloredInit ? 'rgba(0,0,0,0)' : base.layout.textColor
+    const margins = isMini ? { top: 0.14, bottom: 0.08 } : isCompact ? { top: 0.14, bottom: 0.05 } : { top: AXIS_SCALE_MARGIN, bottom: AXIS_SCALE_MARGIN }
+    const axisText = coloredInit || isMini ? 'rgba(0,0,0,0)' : base.layout.textColor
     const chart = createChart(container, {
       ...base,
       ...(isCompact ? { layout: { ...base.layout, fontSize: 10, attributionLogo: false } } : {}),
-      leftPriceScale: { ...base.leftPriceScale, scaleMargins: margins, textColor: axisText },
-      rightPriceScale: { ...base.rightPriceScale, scaleMargins: margins, textColor: axisText },
-      grid: { ...base.grid, horzLines: { ...base.grid.horzLines, visible: !coloredInit } },
+      leftPriceScale: { ...base.leftPriceScale, visible: !isMini, scaleMargins: margins, textColor: axisText, ...(isMini ? { minimumWidth: 0, borderVisible: false } : {}) },
+      rightPriceScale: { ...base.rightPriceScale, visible: !isMini, scaleMargins: margins, textColor: axisText, ...(isMini ? { minimumWidth: 0, borderVisible: false } : {}) },
+      ...(isMini ? { crosshair: { ...base.crosshair, horzLine: { ...base.crosshair.horzLine, labelVisible: false }, vertLine: { ...base.crosshair.vertLine, labelVisible: false } } } : {}),
+      grid: { ...base.grid, horzLines: { ...base.grid.horzLines, visible: isMini ? false : !coloredInit } },
       localization: {
         timeFormatter: (time: Time): string => {
           const ms = Number(time) * 1000
@@ -243,8 +248,9 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       },
       timeScale: {
         ...base.timeScale,
+        ...(isMini ? { borderVisible: false } : {}),
         ...(isIntradayChart
-          ? { rightOffset: 0, barSpacing: 6, minBarSpacing: 0.2, fixLeftEdge: true, fixRightEdge: false }
+          ? { rightOffset: 0, barSpacing: 6, minBarSpacing: 0.2, fixLeftEdge: !isMini, fixRightEdge: false }
           : isCompact ? { rightOffset: 2, barSpacing: 6, minBarSpacing: 0.2, fixLeftEdge: false, fixRightEdge: true } : {}),
         tickMarkFormatter: (time: Time): string => fiveDayTickLabel(Number(time) * 1000, dayStartSetRef.current, propsRef.current.intraday),
       },
@@ -256,10 +262,10 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
           priceScaleId: 'left',
           ...(darkNow ? AREA_THEME.dark : AREA_THEME.light),
           lineWidth: 2,
-          priceLineVisible: true,
+          priceLineVisible: !isMini,
           priceLineWidth: 1,
           priceLineStyle: LineStyle.Dashed,
-          lastValueVisible: true,
+          lastValueVisible: !isMini,
           crosshairMarkerVisible: true,
           autoscaleInfoProvider: (original: () => AutoscaleInfo | null): AutoscaleInfo | null => {
             const o = original()
@@ -270,10 +276,10 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       : chart.addSeries(CandlestickSeries, {
           priceScaleId: 'left',
           ...candlePaletteOptions(propsRef.current.colorMode),
-          priceLineVisible: true,
+          priceLineVisible: !isMini,
           priceLineWidth: 1,
           priceLineStyle: LineStyle.Dashed,
-          lastValueVisible: true,
+          lastValueVisible: !isMini,
         })
     candleRef.current = mainSeries
 
@@ -285,7 +291,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       crosshairMarkerVisible: false,
       priceFormat: mirrorPercentFormat(refPriceRef),
     }, 0)
-    mirrorRefs.current = [mkMirror(false), mkMirror(false), mkMirror(true)]
+    mirrorRefs.current = [mkMirror(false), mkMirror(false), mkMirror(!isMini)]
 
     const syncRefPrice = (): void => {
       let next = percentAxisRef(propsRef.current.percentRef)
@@ -344,7 +350,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       refPriceRef.current = null
       syncRefPriceRef.current = null
     }
-  }, [isIntradayChart, isCompact])
+  }, [isIntradayChart, isCompact, isMini])
 
   useEffect(() => { syncRefPriceRef.current?.() }, [fixedPercentRef, isIntradayChart])
 
@@ -358,23 +364,24 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     prevCloseLineRef.current = mainSeries.createPriceLine({
       price: fixedPercentRef, color: dark ? '#64748b' : '#94a3b8', lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: '',
     })
-  }, [isIntradayChart, fixedPercentRef, dark])
+  }, [isIntradayChart, fixedPercentRef, dark, isMini])
 
   useEffect(() => {
     const chart = chartRef.current
     if (chart === null) return
     const visual = getChartThemeVisualOptions(dark)
-    const margins = isCompact ? { top: 0.14, bottom: 0.05 } : { top: AXIS_SCALE_MARGIN, bottom: AXIS_SCALE_MARGIN }
-    const axisText = useColoredIntradayAxes ? 'rgba(0,0,0,0)' : visual.layout.textColor
+    const margins = isMini ? { top: 0.14, bottom: 0.08 } : isCompact ? { top: 0.14, bottom: 0.05 } : { top: AXIS_SCALE_MARGIN, bottom: AXIS_SCALE_MARGIN }
+    const axisText = isMini || useColoredIntradayAxes ? 'rgba(0,0,0,0)' : visual.layout.textColor
     chart.applyOptions({
       ...visual,
       ...(isCompact ? { layout: { ...visual.layout, fontSize: 10, attributionLogo: false } } : {}),
-      grid: { ...visual.grid, horzLines: { ...visual.grid.horzLines, visible: !useColoredIntradayAxes } },
-      leftPriceScale: { ...visual.leftPriceScale, scaleMargins: margins, textColor: axisText },
-      rightPriceScale: { ...visual.rightPriceScale, scaleMargins: margins, textColor: axisText },
+      grid: { ...visual.grid, horzLines: { ...visual.grid.horzLines, visible: isMini ? false : !useColoredIntradayAxes } },
+      leftPriceScale: { ...visual.leftPriceScale, visible: !isMini, scaleMargins: margins, textColor: axisText, ...(isMini ? { minimumWidth: 0, borderVisible: false } : {}) },
+      rightPriceScale: { ...visual.rightPriceScale, visible: !isMini, scaleMargins: margins, textColor: axisText, ...(isMini ? { minimumWidth: 0, borderVisible: false } : {}) },
+      ...(isMini ? { crosshair: { ...visual.crosshair, horzLine: { ...visual.crosshair.horzLine, labelVisible: false }, vertLine: { ...visual.crosshair.vertLine, labelVisible: false } } } : {}),
     })
     if (isIntradayChart) (candleRef.current as ISeriesApi<'Area'> | null)?.applyOptions(dark ? AREA_THEME.dark : AREA_THEME.light)
-  }, [dark, isIntradayChart, isCompact, useColoredIntradayAxes])
+  }, [dark, isIntradayChart, isCompact, useColoredIntradayAxes, isMini])
 
   useEffect(() => {
     if (!isIntradayChart) (candleRef.current as ISeriesApi<'Candlestick'> | null)?.applyOptions(candlePaletteOptions(props.colorMode))
@@ -415,7 +422,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       return
     }
     for (let i = Math.max(prev.bars.length - 1, 0); i < bars.length; i++) candles.update(bars[i] as TvBar)
-  }, [bars, dataKey, props.colorMode, props.fiveDay, props.whitespaceTimes, isIntradayChart, isCompact, fixedPercentRef])
+  }, [bars, dataKey, props.colorMode, props.fiveDay, props.whitespaceTimes, isIntradayChart, isCompact, isMini, fixedPercentRef])
 
   const [dayMarks, setDayMarks] = useState<number[]>([])
   const dayMarkRafRef = useRef(0)
@@ -425,6 +432,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     if (chart === null || starts.length === 0) { setDayMarks([]); return }
     const container = containerRef.current
     const measure = (): void => {
+      if (chartRef.current !== chart) return
       const xs = visibleDayMarkXs(starts.map(t => chart.timeScale().timeToCoordinate(t as UTCTimestamp)), chart.priceScale('left').width(), container?.clientWidth ?? 0)
       setDayMarks(cur => (sameNums(cur, xs) ? cur : xs))
     }
@@ -438,7 +446,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       observer?.disconnect()
       cancelAnimationFrame(dayMarkRafRef.current)
     }
-  }, [props.fiveDay, dataKey, bars])
+  }, [props.fiveDay, dataKey, bars, isMini, isIntradayChart, isCompact])
 
   useEffect(() => {
     const candles = candleRef.current
@@ -450,7 +458,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     if (markerPluginRef.current === null) markerPluginRef.current = createSeriesMarkers(candles, markers)
     else markerPluginRef.current.setMarkers(markers)
     if (meta.length === 0) propsRef.current.onMarkerHover?.(null)
-  }, [props.signalMarkers, props.knowledgeMarkers, mainOverlays, bars, dark, props.markerTexts, isIntradayChart, isCompact])
+  }, [props.signalMarkers, props.knowledgeMarkers, mainOverlays, bars, dark, props.markerTexts, isIntradayChart, isCompact, isMini])
 
   useEffect(() => {
     if (mirrorRefs.current === null) return
@@ -497,7 +505,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     if (Number.isFinite(minPrice) && Number.isFinite(maxPrice)) {
       const chart = chartRef.current
       const minWidth = axisMinimumWidth(percentLabelCandidates({ minPrice, maxPrice, minClose, maxClose, ref: percentAxisRef(propsRef.current.percentRef) }))
-      if (chart !== null && minWidth > 0 && minWidth !== rightAxisMinWidthRef.current) {
+      if (!isMini && chart !== null && minWidth > 0 && minWidth !== rightAxisMinWidthRef.current) {
         rightAxisMinWidthRef.current = minWidth
         chart.applyOptions({ rightPriceScale: { minimumWidth: minWidth } })
       }
@@ -508,7 +516,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       const p = getColorPalette(propsRef.current.colorMode)
       badge.applyOptions({ priceLineColor: last.close >= refAnchor ? p.upColor : p.downColor })
     }
-  }, [bars, mainOverlays, props.colorMode, props.whitespaceTimes, isIntradayChart, isCompact, fixedPercentRef])
+  }, [bars, mainOverlays, props.colorMode, props.whitespaceTimes, isIntradayChart, isCompact, isMini, fixedPercentRef])
 
   useEffect(() => {
     const chart = chartRef.current
@@ -517,7 +525,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     syncIndicators(chart, mainRefs.current, mainOverlays, timeAxis, false, 0, dark)
     syncIndicators(chart, subRefs.current, subIndicators, timeAxis, true, subIndicatorPaneIndex(0), dark)
     applyStretch(chart, isCompact)
-  }, [mainOverlays, subIndicators, bars, props.colorMode, dark, isIntradayChart, isCompact])
+  }, [mainOverlays, subIndicators, bars, props.colorMode, dark, isIntradayChart, isCompact, isMini])
 
   const intradayFitStateRef = useRef<{ key: string; total: number; hadBars: boolean; isCompact: boolean } | null>(null)
   useEffect(() => {
@@ -542,7 +550,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
     })
     observer.observe(container)
     return () => { cancelAnimationFrame(raf); observer.disconnect() }
-  }, [isIntradayChart, dataKey, bars.length, props.whitespaceTimes?.length, isCompact])
+  }, [isIntradayChart, dataKey, bars.length, props.whitespaceTimes?.length, isCompact, isMini])
 
   useEffect(() => {
     const container = containerRef.current
@@ -580,7 +588,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       const refNow = percentAxisRef(propsRef.current.percentRef)
       const barsNow = propsRef.current.bars
       const pane0Height = heights[0] ?? 0
-      if (!isIntradayChart || refNow === null || series === null || barsNow.length === 0 || pane0Height <= 0) {
+      if (!isIntradayChart || isMini || refNow === null || series === null || barsNow.length === 0 || pane0Height <= 0) {
         setIntradayAxes(c => (c === null ? c : null))
         return
       }
@@ -612,7 +620,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       if (chartRef.current === chart) chart.timeScale().unsubscribeVisibleLogicalRangeChange(schedule)
       container.removeEventListener('pointerup', schedule)
     }
-  }, [mainOverlays, subIndicators, bars, props.colorMode, props.sessionBreakTimes, props.whitespaceTimes, isIntradayChart, isCompact, fixedPercentRef, dark])
+  }, [mainOverlays, subIndicators, bars, props.colorMode, props.sessionBreakTimes, props.whitespaceTimes, isIntradayChart, isCompact, isMini, fixedPercentRef, dark])
 
   useEffect(() => {
     const chart = chartRef.current
@@ -625,7 +633,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       return
     }
     try { chart.setCrosshairPosition(bar.close, bar.time, mainSeries) } catch { /* ignore */ }
-  }, [props.externalHoverIndex, bars, isIntradayChart, isCompact])
+  }, [props.externalHoverIndex, bars, isIntradayChart, isCompact, isMini])
 
   const fiveDayActive = props.onFiveDayWheel !== undefined
   useEffect(() => {
@@ -636,7 +644,7 @@ function TvChartImpl(props: TvChartProps): React.JSX.Element {
       handleScroll: { mouseWheel: !sel && !fiveDayActive, pressedMouseMove: !sel, horzTouchDrag: !sel, vertTouchDrag: !sel },
       handleScale: { mouseWheel: !sel && !fiveDayActive, pinch: !sel, axisPressedMouseMove: { time: !sel, price: !sel }, axisDoubleClickReset: { time: !sel, price: !sel } },
     })
-  }, [props.rangeSelectionMode, fiveDayActive, isIntradayChart, isCompact])
+  }, [props.rangeSelectionMode, fiveDayActive, isIntradayChart, isCompact, isMini])
 
   useEffect(() => {
     const container = containerRef.current

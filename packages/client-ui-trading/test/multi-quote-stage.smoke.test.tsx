@@ -2,7 +2,7 @@
  * 多股同列组件交互与网络轮询冒烟测试（jsdom）：
  * - 集中按市场分组批量轮询 /tickers（global 市场遵守 0 常驻预算，不挂 5s 定时器）；
  * - 分时模式遇到 TRADING_UNSUPPORTED_INTERVAL 时 1m → 5m 自动降级；
- * - 布局切换保留 9 槽位状态、换股搜索弹层、侧栏点击联动聚焦格、单格放大与 Esc 还原、详情跳转、底部指标切换。
+ * - 矩阵选择布局与槽位状态保留、换股搜索弹层、侧栏点击联动聚焦格、单格放大与 Esc 还原、详情跳转、底部指标切换。
  *
  * @vitest-environment jsdom
  */
@@ -219,6 +219,7 @@ describe('MultiQuoteStage 交互与批量轮询', () => {
     )
 
     // When 切 2x2 布局、打开第 0 格换股弹层选 AAPL、放大第 0 格后按 Esc 还原、再点详情
+    fireEvent.click(container.querySelector('[data-layout-picker-trigger]')!)
     fireEvent.click(container.querySelector('[data-layout-btn="2x2"]')!)
     expect(container.querySelectorAll('[data-dshtrading-mq-cell]').length).toBe(4)
 
@@ -547,6 +548,7 @@ function installMemoryStorage(initialEntries: Array<[string, string]> = []): () 
       })
       expect(putBodies).toHaveLength(0)
 
+      fireEvent.click(container.querySelector('[data-layout-picker-trigger]')!)
       fireEvent.click(container.querySelector('[data-layout-btn="3x3"]')!)
 
       // Then 恢复期间未触发 PUT 回写也未被自选种子覆盖，用户改 3x3 后立即向宿主 PUT 新布局
@@ -614,6 +616,189 @@ function installMemoryStorage(initialEntries: Array<[string, string]> = []): () 
       expect(putBodies[0]?.layout).toBe('1x2')
       const cells = putBodies[0]?.cells as Array<{ instrument?: { symbol?: string } | null }>
       expect(cells[1]?.instrument?.symbol).toBe('002714.SZ')
+    } finally {
+      restoreStorage()
+    }
+  })
+
+  it('用户通过矩阵选择器悬停预览行列块且仅在点击后提交布局，Esc 关闭不改动', async () => {
+    // Given 初始 3x2 布局与隔离的本地存储
+    const restoreStorage = installMemoryStorage()
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const url = typeof input === 'string' ? input : input.toString()
+        if (url === '/dshtrading/api/multi-quote' && (!init?.method || init.method === 'GET')) {
+          return jsonResponse({ ok: true, state: null })
+        }
+        if (url.startsWith('/dshtrading/api/markets')) return jsonResponse({ markets: [{ id: 'cn' }] })
+        return jsonResponse({ ok: true, tickers: {}, klines: [] })
+      }) as typeof fetch
+
+      const store = createMultiQuoteStore()
+      store.setLayout('3x2')
+      const selection = createObservable<SelectionState>({ instrument: null })
+      const tMatrix = (key: MarketLocaleKey, params?: Record<string, unknown>): string =>
+        params === undefined ? key : `${key}:${String(params.rows ?? '')}x${String(params.cols ?? '')}`
+
+      const { container } = render(
+        <MultiQuoteStage
+          t={tMatrix}
+          store={store}
+          useSelection={sel => useObservableSelector(selection, sel)}
+          onOpenSingleQuote={() => {}}
+        />,
+      )
+
+      // When 打开选择器并悬停第 3 行第 4 列格子，再移出矩阵后重新悬停点击，最后重开按 Esc
+      expect(container.querySelector('[data-layout-popover]')).toBeNull()
+      fireEvent.click(container.querySelector('[data-layout-picker-trigger]')!)
+      const readout = (): string => container.querySelector('[data-layout-readout]')?.textContent ?? ''
+      const cellAt = (cols: number, rows: number): HTMLElement =>
+        container.querySelector(`[data-matrix-cols="${cols}"][data-matrix-rows="${rows}"]`) as HTMLElement
+      const activeCount = (): number => container.querySelectorAll('[data-layout-btn][data-active="true"]').length
+
+      expect(container.querySelectorAll('[data-layout-btn]')).toHaveLength(36)
+      expect(readout()).toBe('multiQuote.layout.display:2x3')
+      expect(activeCount()).toBe(6)
+      expect(container.querySelector('[data-layout-popover]')?.contains(document.activeElement)).toBe(true)
+      expect(container.querySelectorAll('[data-layout-btn][tabindex="0"]')).toHaveLength(1)
+
+      fireEvent.mouseOver(cellAt(4, 3), { relatedTarget: document.body })
+      expect(readout()).toBe('multiQuote.layout.display:3x4')
+      expect(activeCount()).toBe(12)
+      expect(store.getSnapshot().layout).toBe('3x2')
+      expect(container.querySelectorAll('[data-dshtrading-mq-cell]')).toHaveLength(6)
+
+      fireEvent.mouseOut(cellAt(4, 3), { relatedTarget: document.body })
+      expect(readout()).toBe('multiQuote.layout.display:2x3')
+      expect(activeCount()).toBe(6)
+
+      act(() => { cellAt(5, 4).focus() })
+      expect(readout()).toBe('multiQuote.layout.display:4x5')
+      act(() => { (container.querySelector('[data-layout-picker-trigger]') as HTMLButtonElement).focus() })
+      expect(readout()).toBe('multiQuote.layout.display:2x3')
+
+      act(() => { cellAt(1, 1).focus() })
+      fireEvent.keyDown(cellAt(1, 1), { key: 'ArrowRight' })
+      expect(document.activeElement).toBe(cellAt(2, 1))
+
+      fireEvent.mouseOver(cellAt(4, 3), { relatedTarget: document.body })
+      fireEvent.click(cellAt(4, 3))
+      expect(store.getSnapshot().layout).toBe('4x3')
+      expect(container.querySelector('[data-layout-popover]')).toBeNull()
+      expect(container.querySelectorAll('[data-dshtrading-mq-cell]')).toHaveLength(12)
+
+      fireEvent.click(container.querySelector('[data-layout-picker-trigger]')!)
+      expect(container.querySelector('[data-layout-popover]')).not.toBeNull()
+      fireEvent.keyDown(window, { key: 'Escape' })
+
+      // Then 4x3 点击生效并关闭弹层，Esc 仅关闭弹层且布局不变
+      expect(container.querySelector('[data-layout-popover]')).toBeNull()
+      expect(store.getSnapshot().layout).toBe('4x3')
+      expect(document.activeElement).toBe(container.querySelector('[data-layout-picker-trigger]'))
+    } finally {
+      restoreStorage()
+    }
+  })
+
+  it('用户在单格放大态打开矩阵弹层按 Esc 仅关闭弹层并保持最大化，关闭弹层后再按 Esc 才退出最大化', () => {
+    // Given 2x2 布局且第 0 格已处于放大态
+    const restoreStorage = installMemoryStorage()
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
+        const url = typeof input === 'string' ? input : input.toString()
+        if (url === '/dshtrading/api/multi-quote') return jsonResponse({ ok: true, state: null })
+        if (url.startsWith('/dshtrading/api/markets')) return jsonResponse({ markets: [{ id: 'cn' }] })
+        return jsonResponse({ ok: true, tickers: {}, klines: [] })
+      }) as typeof fetch
+      const store = createMultiQuoteStore()
+      store.setLayout('2x2')
+      store.toggleMaximized('slot-0')
+      const selection = createObservable<SelectionState>({ instrument: null })
+      const { container } = render(
+        <MultiQuoteStage
+          t={t}
+          store={store}
+          useSelection={sel => useObservableSelector(selection, sel)}
+          onOpenSingleQuote={() => {}}
+        />,
+      )
+
+      // When 在放大态打开矩阵弹层，分别对矩阵内元素与 window 派发 Esc，最后再按一次 Esc
+      expect(container.querySelectorAll('[data-dshtrading-mq-cell]')).toHaveLength(1)
+      fireEvent.click(container.querySelector('[data-layout-picker-trigger]')!)
+      const matrixBtn = container.querySelector('[data-matrix-cols="4"][data-matrix-rows="3"]') as HTMLElement
+      fireEvent.keyDown(matrixBtn, { key: 'Escape' })
+      const afterMatrixEsc = {
+        popoverOpen: container.querySelector('[data-layout-popover]') !== null,
+        maximized: store.getSnapshot().maximizedCellId,
+        cellCount: container.querySelectorAll('[data-dshtrading-mq-cell]').length,
+      }
+
+      fireEvent.click(container.querySelector('[data-layout-picker-trigger]')!)
+      fireEvent.keyDown(window, { key: 'Escape' })
+      const afterWindowEsc = {
+        popoverOpen: container.querySelector('[data-layout-popover]') !== null,
+        maximized: store.getSnapshot().maximizedCellId,
+      }
+
+      fireEvent.keyDown(window, { key: 'Escape' })
+
+      // Then 弹层内 Esc 与弹层打开时 window Esc 都只关弹层保留最大化，最后独立 Esc 退出最大化
+      expect(afterMatrixEsc).toEqual({ popoverOpen: false, maximized: 'slot-0', cellCount: 1 })
+      expect(afterWindowEsc).toEqual({ popoverOpen: false, maximized: 'slot-0' })
+      expect(store.getSnapshot().maximizedCellId).toBeNull()
+      expect(container.querySelectorAll('[data-dshtrading-mq-cell]')).toHaveLength(4)
+    } finally {
+      restoreStorage()
+    }
+  })
+
+  it('用户选择 6x6 矩阵后渲染 36 格并向宿主 PUT 36 槽布局', async () => {
+    // Given 隔离本地存储与记录 PUT 请求体的宿主接口
+    const restoreStorage = installMemoryStorage()
+    try {
+      const putBodies: Array<Record<string, unknown>> = []
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+        const url = typeof input === 'string' ? input : input.toString()
+        if (url === '/dshtrading/api/multi-quote' && init?.method === 'PUT') {
+          putBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>)
+          return jsonResponse({ ok: true })
+        }
+        if (url === '/dshtrading/api/multi-quote') return jsonResponse({ ok: true, state: null })
+        if (url.startsWith('/dshtrading/api/markets')) return jsonResponse({ markets: [{ id: 'cn' }] })
+        return jsonResponse({ ok: true, tickers: {}, klines: [] })
+      }) as typeof fetch
+
+      const store = createMultiQuoteStore()
+      store.setLayout('3x2')
+      const selection = createObservable<SelectionState>({ instrument: null })
+
+      // When 挂载舞台并从矩阵选择器点选右下角 6x6
+      const { container } = render(
+        <MultiQuoteStage
+          t={t}
+          store={store}
+          useSelection={sel => useObservableSelector(selection, sel)}
+          onOpenSingleQuote={() => {}}
+        />,
+      )
+      fireEvent.click(container.querySelector('[data-layout-picker-trigger]')!)
+      fireEvent.click(container.querySelector('[data-layout-btn="6x6"]')!)
+
+      // Then 网格渲染 36 格且 CSS 变量为 6 列 6 行，宿主最终收到 layout=6x6 与 36 槽
+      expect(store.getSnapshot().layout).toBe('6x6')
+      expect(container.querySelectorAll('[data-dshtrading-mq-cell]')).toHaveLength(36)
+      expect(container.querySelector('[data-dshtrading-mq-cell="slot-35"]')).not.toBeNull()
+      const grid = container.querySelector('[data-layout="6x6"]') as HTMLElement
+      expect(grid.getAttribute('data-dense')).toBe('true')
+      expect(grid.getAttribute('style')).toContain('--mq-cols: 6')
+      expect(grid.getAttribute('style')).toContain('--mq-rows: 6')
+      await waitFor(() => {
+        expect(putBodies.some(b => b.layout === '6x6')).toBe(true)
+      })
+      const last6x6 = [...putBodies].reverse().find(b => b.layout === '6x6')
+      expect((last6x6?.cells as unknown[]).length).toBe(36)
     } finally {
       restoreStorage()
     }

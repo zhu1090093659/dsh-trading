@@ -5,8 +5,10 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import {
   MAX_MULTI_QUOTE_SLOTS,
+  MULTI_QUOTE_LAYOUTS,
   MULTI_QUOTE_STORAGE_KEY,
   createMultiQuoteStore,
+  multiQuoteLayoutOf,
   seedMultiQuoteCells,
 } from '../src/client/multi-quote-store.ts'
 import {
@@ -100,6 +102,69 @@ describe('multi-quote-store（多股同列网格状态与持久化）', () => {
     // Then 第 7 格标的与周期配置完整保留
     expect(store.getSnapshot().cells[6]?.instrument?.symbol).toBe('LH2709')
     expect(store.getSnapshot().cells[6]?.interval).toBe('1d')
+  })
+
+  it('用户可在 1 至 6 列与 1 至 6 行的 36 种组合间切换并保留 36 个槽位配置', () => {
+    // Given 新建多股 store 与全部 36 种合法行列组合
+    const store = createMultiQuoteStore()
+    for (let rows = 1; rows <= 6; rows++) {
+      for (let cols = 1; cols <= 6; cols++) {
+        const spec = multiQuoteLayoutOf(cols, rows)
+        expect(spec).not.toBeNull()
+        if (spec === null) continue
+        store.setLayout(spec.id)
+        const snap = store.getSnapshot()
+        expect(snap.layout).toBe(spec.id)
+        expect(MULTI_QUOTE_LAYOUTS[snap.layout].count).toBe(rows * cols)
+        expect(MULTI_QUOTE_LAYOUTS[snap.layout].cols).toBe(cols)
+        expect(MULTI_QUOTE_LAYOUTS[snap.layout].rows).toBe(rows)
+      }
+    }
+    expect(Object.keys(MULTI_QUOTE_LAYOUTS)).toHaveLength(36)
+    expect(MAX_MULTI_QUOTE_SLOTS).toBe(36)
+
+    // When 在 6x6 填入第 36 槽并聚焦放大，再缩到 2x2 后切回 6x6
+    store.setLayout('6x6')
+    store.setCellInstrument(35, { market: 'us', symbol: 'NVDA', name: '英伟达' })
+    store.setFocusedIndex(35)
+    store.toggleMaximized('slot-35')
+    store.setLayout('2x2')
+    const shrunk = store.getSnapshot()
+    store.setLayout('6x6')
+    const restored = store.getSnapshot()
+
+    // Then 2x2 下聚焦钳位到 3 且退出放大，切回 6x6 后第 36 槽标的仍在
+    expect(shrunk.focusedIndex).toBe(3)
+    expect(shrunk.maximizedCellId).toBeNull()
+    expect(restored.cells).toHaveLength(36)
+    expect(restored.cells[35]?.instrument?.symbol).toBe('NVDA')
+  })
+
+  it('用户读取旧版 9 槽本地存档时自动扩容为 36 槽且支持 4x3 等新矩阵布局', () => {
+    // Given 写入仅含 9 个槽位与 4x3 布局的本地存储快照
+    memoryStorage.setItem(MULTI_QUOTE_STORAGE_KEY, JSON.stringify({
+      initialized: true,
+      layout: '4x3',
+      focusedIndex: 10,
+      syncCrosshair: true,
+      cells: Array.from({ length: 9 }, (_, i) => ({
+        id: `slot-${i}`, instrument: { market: 'cn', symbol: `60000${i}.SH` }, interval: 'intraday', mainIndicators: [], subIndicator: 'vol',
+      })),
+    }))
+
+    // When 构造 store 并尝试传入越界运行时布局 7x1
+    const store = createMultiQuoteStore()
+    const afterLoad = store.getSnapshot()
+    store.setLayout('7x1' as MultiQuoteLayout)
+    const afterInvalid = store.getSnapshot()
+
+    // Then 槽位补齐到 36 且 4x3 布局与聚焦下标保留，非法 7x1 被忽略
+    expect(afterLoad.layout).toBe('4x3')
+    expect(afterLoad.cells).toHaveLength(36)
+    expect(afterLoad.focusedIndex).toBe(10)
+    expect(afterLoad.cells[8]?.instrument?.symbol).toBe('600008.SH')
+    expect(afterLoad.cells[35]?.instrument).toBeNull()
+    expect(afterInvalid.layout).toBe('4x3')
   })
 
   it('用户执行周期同步、指标切换、批量载入与清空操作后可跨重载精确恢复', () => {

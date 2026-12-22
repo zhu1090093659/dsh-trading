@@ -1,5 +1,5 @@
 /**
- * Multi-quote grid state store: layout presets (1x2..3x3), 9 slots, focus/maximize/crosshair sync,
+ * Multi-quote grid state store: layout presets (cols x rows in 1..6 x 1..6), 36 slots, focus/maximize/crosshair sync,
  * localStorage persistence, and host state hydration.
  */
 import type { HostMultiQuoteState } from './api.ts'
@@ -8,17 +8,37 @@ import { cleanInstrument, createObservable, readJson, rowsFor, writeJson, type S
 import type { Instrument, MarketId } from './types.ts'
 
 export const MULTI_QUOTE_STORAGE_KEY = 'dshtrading.multiquote.v1'
-export const MAX_MULTI_QUOTE_SLOTS = 9
+export const MAX_MULTI_QUOTE_DIMENSION = 6
+export const MAX_MULTI_QUOTE_SLOTS = MAX_MULTI_QUOTE_DIMENSION * MAX_MULTI_QUOTE_DIMENSION
 
-export type MultiQuoteLayout = '1x2' | '2x2' | '3x2' | '3x3'
-export interface MultiQuoteLayoutSpec { readonly id: MultiQuoteLayout; readonly cols: 1 | 2 | 3; readonly rows: 2 | 3; readonly count: number }
+export type MultiQuoteDimension = 1 | 2 | 3 | 4 | 5 | 6
+export type MultiQuoteLayout = `${MultiQuoteDimension}x${MultiQuoteDimension}`
+export interface MultiQuoteLayoutSpec { readonly id: MultiQuoteLayout; readonly cols: MultiQuoteDimension; readonly rows: MultiQuoteDimension; readonly count: number }
 
-export const MULTI_QUOTE_LAYOUTS: Record<MultiQuoteLayout, MultiQuoteLayoutSpec> = {
-  '1x2': { id: '1x2', cols: 1, rows: 2, count: 2 },
-  '2x2': { id: '2x2', cols: 2, rows: 2, count: 4 },
-  '3x2': { id: '3x2', cols: 3, rows: 2, count: 6 },
-  '3x3': { id: '3x3', cols: 3, rows: 3, count: 9 },
+const LAYOUT_DIMENSIONS: readonly MultiQuoteDimension[] = [1, 2, 3, 4, 5, 6]
+
+function specOf(cols: MultiQuoteDimension, rows: MultiQuoteDimension): MultiQuoteLayoutSpec {
+  return { id: `${cols}x${rows}`, cols, rows, count: cols * rows }
 }
+
+export function multiQuoteLayoutOf(cols: number, rows: number): MultiQuoteLayoutSpec | null {
+  if (!Number.isInteger(cols) || !Number.isInteger(rows)) return null
+  if (cols < 1 || cols > MAX_MULTI_QUOTE_DIMENSION || rows < 1 || rows > MAX_MULTI_QUOTE_DIMENSION) return null
+  return specOf(cols as MultiQuoteDimension, rows as MultiQuoteDimension)
+}
+
+export function parseMultiQuoteLayout(raw: unknown): MultiQuoteLayoutSpec | null {
+  if (typeof raw !== 'string') return null
+  const match = /^([1-6])x([1-6])$/.exec(raw)
+  return match === null ? null : multiQuoteLayoutOf(Number(match[1]), Number(match[2]))
+}
+
+export const MULTI_QUOTE_LAYOUTS: Record<MultiQuoteLayout, MultiQuoteLayoutSpec> = Object.fromEntries(
+  LAYOUT_DIMENSIONS.flatMap(rows => LAYOUT_DIMENSIONS.map(cols => {
+    const spec = specOf(cols, rows)
+    return [spec.id, spec]
+  })),
+) as Record<MultiQuoteLayout, MultiQuoteLayoutSpec>
 
 export interface MultiQuoteCellConfig { id: string; instrument: Instrument | null; interval: string; mainIndicators: string[]; subIndicator: string | null }
 export interface MultiQuoteState {
@@ -67,7 +87,7 @@ function sanitizeInstrument(raw: unknown): Instrument | null {
   return typeof item.symbol === 'string' && item.symbol.trim() !== '' ? cleanInstrument(item as Instrument, undefined, []) : null
 }
 
-const sanitizeLayout = (raw: unknown): MultiQuoteLayout => (raw === '1x2' || raw === '2x2' || raw === '3x2' || raw === '3x3' ? raw : '3x2')
+const sanitizeLayout = (raw: unknown): MultiQuoteLayout => parseMultiQuoteLayout(raw)?.id ?? '3x2'
 const sanitizeStrings = (raw: unknown): string[] =>
   Array.isArray(raw) ? [...new Set(raw.filter((x): x is string => typeof x === 'string' && x !== ''))] : []
 
@@ -143,8 +163,10 @@ export function createMultiQuoteStore(initialSeed?: MultiQuoteCellConfig[]): Mul
   return {
     ...store,
     setLayout(layout) {
+      const spec = parseMultiQuoteLayout(layout)
+      if (spec === null) return
       const cur = store.getSnapshot()
-      const count = MULTI_QUOTE_LAYOUTS[layout].count
+      const count = spec.count
       const maxVisible = cur.maximizedCellId !== null && cur.cells.slice(0, count).some(c => c.id === cur.maximizedCellId)
       commit({ ...cur, initialized: true, layout, focusedIndex: Math.min(cur.focusedIndex, count - 1), maximizedCellId: maxVisible ? cur.maximizedCellId : null })
     },

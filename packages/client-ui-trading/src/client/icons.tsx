@@ -68,9 +68,10 @@ export function IconPin({ size = 14, pressed = false }: { size?: number; pressed
   )
 }
 
-export function IconGridPreset({ cols, rows, size = 13 }: { cols: 1 | 2 | 3; rows: 2 | 3; size?: number }): ReactElement {
-  const pad = 2.25
-  const gap = 1.5
+export function IconGridPreset({ cols, rows, size = 13 }: { cols: number; rows: number; size?: number }): ReactElement {
+  const pad = 2
+  const dense = cols > 4 || rows > 4
+  const gap = dense ? 0.9 : 1.5
   const total = 16 - pad * 2
   const cellW = (total - gap * (cols - 1)) / cols
   const cellH = (total - gap * (rows - 1)) / rows
@@ -79,7 +80,7 @@ export function IconGridPreset({ cols, rows, size = 13 }: { cols: 1 | 2 | 3; row
     for (let c = 0; c < cols; c++) rects.push({ x: pad + c * (cellW + gap), y: pad + r * (cellH + gap) })
   }
   return (
-    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round">
+    <svg viewBox="0 0 16 16" width={size} height={size} aria-hidden="true" fill="none" stroke="currentColor" strokeWidth={dense ? 1 : 1.3} strokeLinecap="round" strokeLinejoin="round">
       {rects.map((rect, idx) => (
         <rect key={idx} x={Number(rect.x.toFixed(2))} y={Number(rect.y.toFixed(2))} width={Number(cellW.toFixed(2))} height={Number(cellH.toFixed(2))} rx="0.75" />
       ))}

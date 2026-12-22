@@ -192,15 +192,15 @@ export function useOutsideDismiss(active: boolean, refs: ReadonlyArray<RefObject
   }, [active, refs, onClose])
 }
 
-export function useEscapeKey(active: boolean, onEscape: () => void): void {
+export function useEscapeKey(active: boolean, onEscape: (event: globalThis.KeyboardEvent) => void, capture = false): void {
   useEffect(() => {
     if (!active) return
-    const onKey = (event: KeyboardEvent | globalThis.KeyboardEvent): void => {
-      if (event.key === 'Escape') onEscape()
+    const onKey = (event: globalThis.KeyboardEvent): void => {
+      if (event.key === 'Escape') onEscape(event)
     }
-    window.addEventListener('keydown', onKey)
-    return () => { window.removeEventListener('keydown', onKey) }
-  }, [active, onEscape])
+    window.addEventListener('keydown', onKey, capture)
+    return () => { window.removeEventListener('keydown', onKey, capture) }
+  }, [active, onEscape, capture])
 }
 
 export function readBoolFlag(key: string): boolean {

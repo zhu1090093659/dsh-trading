@@ -48,6 +48,7 @@ export interface MultiQuoteCellProps {
   index: number
   focused: boolean
   maximized: boolean
+  mini?: boolean | undefined
   colIndex: number
   colsCount: number
   ticker: Ticker | undefined
@@ -77,7 +78,7 @@ export interface MultiQuoteCellProps {
 }
 
 export function MultiQuoteCell({
-  t, cell, index, focused, maximized, colIndex, colsCount, ticker, capabilities, watchlists, markets, colorMode,
+  t, cell, index, focused, maximized, mini = false, colIndex, colsCount, ticker, capabilities, watchlists, markets, colorMode,
   onFocus, onSelectInstrument, onClearInstrument, onChangeInterval, onToggleMainIndicator, onSetSubIndicator,
   onToggleMaximize, onOpenDetail, syncedHoverTime, onHoverTimeChange, onRefreshTicker, getPreferredIntraday,
   onIntradayGranularity, dragging, dropTarget, onDragStartCell, onDragOverCell, onDropOnCell, onDragEndCell,
@@ -237,10 +238,10 @@ export function MultiQuoteCell({
       const def = indicators.get(id)
       if (def !== undefined && def.pane === pane && !def.aux?.length) out.push({ id, params: indicators.defaultParams(def) })
     }
-    if (!isIntraday) for (const id of cell.mainIndicators) addIf(id, 'main')
-    if (cell.subIndicator !== null) addIf(cell.subIndicator, 'sub')
+    if (!mini && !isIntraday) for (const id of cell.mainIndicators) addIf(id, 'main')
+    if (!mini && cell.subIndicator !== null) addIf(cell.subIndicator, 'sub')
     return out
-  }, [cell.mainIndicators, cell.subIndicator, isIntraday, rosterVersion])
+  }, [cell.mainIndicators, cell.subIndicator, isIntraday, mini, rosterVersion])
 
   const applicableInstances = useMemo(
     () => (isIntraday ? cellInstances : selectApplicableInstances(cellInstances, market, activeInterval)),
@@ -257,12 +258,13 @@ export function MultiQuoteCell({
   }, [seriesKlines, applicableInstances, market, symbol, fiveDayBarAux])
 
   const mainOverlays = useMemo<Array<{ key: string; title: string; outputs: readonly IndicatorOutput[] }>>(() => {
+    if (mini) return []
     if (isIntraday) {
       if (!vwapValues.some(v => v !== undefined)) return []
       return [{ key: 'vwap', title: t('multiQuote.readout.avg'), outputs: [{ key: 'VWAP', kind: 'line', color: '#d97706', darkColor: '#fbbf24', lineWidth: 1.2, values: vwapValues }] }]
     }
     return dispatchedGroups.filter(g => g.pane === 'main').map(g => ({ key: g.key, title: g.title, outputs: g.outputs }))
-  }, [isIntraday, vwapValues, dispatchedGroups, t])
+  }, [isIntraday, mini, vwapValues, dispatchedGroups, t])
 
   const subIndicators = useMemo<TvIndicatorGroup[]>(
     () => dispatchedGroups.filter(g => g.pane === 'sub').map(g => ({ key: g.key, title: g.title, outputs: g.outputs })),
@@ -306,7 +308,7 @@ export function MultiQuoteCell({
           <span className={css.readoutItem}><span className={css.readoutLabel}>{t('multiQuote.readout.latest')}</span><span style={{ color: ptColor, fontWeight: 600 }}>{fmtPrice(readoutCandle.close)}</span></span>
           {vwap !== undefined && Number.isFinite(vwap) && <span className={css.readoutItem}><span className={css.readoutLabel}>{t('multiQuote.readout.avg')}</span><span className={css.readoutVwap}>{fmtPrice(vwap)}</span></span>}
           <span className={css.readoutItem}><span className={css.readoutLabel}>{t('multiQuote.readout.change')}</span><span style={{ color: ptColor }}>{fmtPercent(pointPct)}</span></span>
-          <span className={css.readoutItem}><span className={css.readoutLabel}>{t('multiQuote.readout.vol')}</span><span>{fmtCompact(readoutCandle.volume, numLocale)}</span></span>
+          <span className={css.readoutItem} data-readout-vol=""><span className={css.readoutLabel}>{t('multiQuote.readout.vol')}</span><span>{fmtCompact(readoutCandle.volume, numLocale)}</span></span>
         </>
       )
     }
@@ -319,7 +321,7 @@ export function MultiQuoteCell({
       ['quote.open', fmtPrice(readoutCandle.open)], ['quote.high', fmtPrice(readoutCandle.high)],
       ['quote.low', fmtPrice(readoutCandle.low)], ['multiQuote.readout.vol', fmtCompact(readoutCandle.volume, numLocale)],
     ] as Array<[MarketLocaleKey, string]>).map(([k, v]) => (
-      <span key={k} className={css.readoutItem}><span className={css.readoutLabel}>{t(k)}</span><span>{v}</span></span>
+      <span key={k} className={css.readoutItem} data-readout-vol={k === 'multiQuote.readout.vol' ? '' : undefined}><span className={css.readoutLabel}>{t(k)}</span><span>{v}</span></span>
     ))
   })()
 
@@ -437,7 +439,7 @@ export function MultiQuoteCell({
                 </div>
               )}
             </div>
-            <button type="button" className={css.cellDetailBtn} onClick={() => onOpenDetail(instrument)}>
+            <button type="button" className={css.cellDetailBtn} aria-label={t('multiQuote.cell.detail')} title={t('multiQuote.cell.detail')} onClick={() => onOpenDetail(instrument)}>
               <span>{t('multiQuote.cell.detail')}</span><IconExternalDetail size={11} />
             </button>
           </div>
@@ -448,9 +450,10 @@ export function MultiQuoteCell({
                 bars={bars} dataKey={`${market}:${symbol}:${activeInterval}`}
                 intraday={isIntraday || INTRADAY_INTERVALS.has(activeInterval)}
                 chartType={isIntraday ? 'intraday' : 'candles'} compact
+                mini={mini}
                 whitespaceTimes={isIntraday ? whitespaceTimes : undefined}
                 sessionBreakTimes={isIntraday ? sessionBreakTimes : undefined}
-                topReadout={topReadoutNode !== null ? <span className={css.floatingReadout}>{topReadoutNode}</span> : undefined}
+                topReadout={mini && hoverIndex === null ? undefined : (topReadoutNode !== null ? <span className={css.floatingReadout}>{topReadoutNode}</span> : undefined)}
                 externalHoverIndex={hoverIndex === null ? externalHoverIndex : null}
                 volumeLocale={numLocale}
                 {...((isIntraday || fiveDayProps !== undefined) && prevClose !== undefined ? { percentRef: prevClose } : {})}

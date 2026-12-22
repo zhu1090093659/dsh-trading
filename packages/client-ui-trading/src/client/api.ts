@@ -462,7 +462,7 @@ export interface HostMultiQuoteCell {
   id: string; instrument: Omit<HostWatchlistRow, 'groups'> | null; interval: string; mainIndicators: string[]; subIndicator: string | null
 }
 export interface HostMultiQuoteState {
-  layout: '1x2' | '2x2' | '3x2' | '3x3'; focusedIndex: number; syncCrosshair: boolean; cells: HostMultiQuoteCell[]
+  layout: string; focusedIndex: number; syncCrosshair: boolean; cells: HostMultiQuoteCell[]
 }
 
 export async function fetchHostMultiQuote(): Promise<HostMultiQuoteState | null> {

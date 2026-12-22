@@ -1,5 +1,5 @@
 /**
- * Multi-quote stage view: layout presets (1x2..3x3), batch ticker polling, synced crosshair,
+ * Multi-quote stage view: 6x6 matrix layout picker (1x1..6x6), batch ticker polling, synced crosshair,
  * watchlist/group loader & pager, drag-to-swap cells, and host layout persistence.
  */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
@@ -8,14 +8,15 @@ import { fetchHostMultiQuote, fetchMarkets, fetchTickers, putHostMultiQuote } fr
 import { colorModeStore } from './color-mode.ts'
 import type { MarketLocaleKey } from './contract.ts'
 import { TICKERS_CHUNK } from './holdings-store.ts'
-import { IconChevronDown, IconChevronLeft, IconChevronRight, IconCrosshair, IconGridPreset, IconMinimize } from './icons.tsx'
+import { IconChevronDown, IconChevronLeft, IconChevronRight, IconCrosshair, IconMinimize } from './icons.tsx'
 import { publishMarketProviders, useMarketCapabilities } from './market-providers.ts'
 import { MARKET_TAB_KEY } from './market-vocab.ts'
 import { MultiQuoteCell } from './MultiQuoteCell.tsx'
+import { MultiQuoteLayoutPicker } from './MultiQuoteLayoutPicker.tsx'
 import { INTRADAY_VIEW_INTERVAL } from './multi-quote-intraday.ts'
 import {
   MULTI_QUOTE_LAYOUTS, MULTI_QUOTE_STORAGE_KEY, createMultiQuoteStore, toHostMultiQuoteState,
-  type MultiQuoteLayout, type MultiQuoteState, type MultiQuoteStore,
+  type MultiQuoteState, type MultiQuoteStore,
 } from './multi-quote-store.ts'
 import { isResidentPollMarket } from './quote-budget.ts'
 import { readJson, rowsFor, type SelectionState, type WatchlistGroupsState, type Watchlists } from './store.ts'
@@ -31,10 +32,6 @@ export type UseStoreState<TState> = <TSelected>(selector: (state: TState) => TSe
 const TICKER_POLL_MS = 5000
 const INTRADAY_RUNTIME_FALLBACK_TTL_MS = 60_000
 const FALLBACK_MARKETS: readonly MarketId[] = ['cn', 'hk', 'us', 'crypto', 'futures', 'global']
-const LAYOUT_KEYS: readonly MultiQuoteLayout[] = ['1x2', '2x2', '3x2', '3x3']
-const LAYOUT_LABEL_KEY: Record<MultiQuoteLayout, MarketLocaleKey> = {
-  '1x2': 'multiQuote.layout.1x2', '2x2': 'multiQuote.layout.2x2', '3x2': 'multiQuote.layout.3x2', '3x3': 'multiQuote.layout.3x3',
-}
 const SYNC_INTERVALS: ReadonlyArray<{ id: string; key: MarketLocaleKey }> = [
   { id: INTRADAY_VIEW_INTERVAL, key: 'multiQuote.interval.intraday' },
   { id: '1d', key: 'interval.1d' },
@@ -170,6 +167,8 @@ export function MultiQuoteStage({
   const visibleCells = useMemo(() => state.cells.slice(0, layoutSpec.count), [state.cells, layoutSpec.count])
   const maximizedCell = state.maximizedCellId !== null ? visibleCells.find(c => c.id === state.maximizedCellId) ?? null : null
   const activeCells = maximizedCell !== null ? [maximizedCell] : visibleCells
+  const denseGrid = maximizedCell === null && (layoutSpec.cols >= 4 || layoutSpec.rows >= 4)
+  const miniGrid = maximizedCell === null && (layoutSpec.cols >= 5 || layoutSpec.rows >= 5)
 
   useEffect(() => { if (!state.syncCrosshair || maximizedCell !== null) setSyncedHover(null) }, [state.syncCrosshair, maximizedCell])
 
@@ -254,17 +253,7 @@ export function MultiQuoteStage({
     <div className={css.stage} data-dshtrading-multi-quote="">
       <div className={css.controls}>
         <div className={css.controlsLeft}>
-          <div className={css.layoutGroup} role="group" aria-label={t('multiQuote.layout.aria')}>
-            {LAYOUT_KEYS.map(id => {
-              const spec = MULTI_QUOTE_LAYOUTS[id]
-              const active = state.layout === id
-              return (
-                <button key={id} type="button" className={css.layoutBtn} aria-pressed={active} data-active={active ? 'true' : undefined} data-layout-btn={id} onClick={() => store.setLayout(id)}>
-                  <IconGridPreset cols={spec.cols} rows={spec.rows} size={12} /><span>{t(LAYOUT_LABEL_KEY[id])}</span>
-                </button>
-              )
-            })}
-          </div>
+          <MultiQuoteLayoutPicker t={t} layout={state.layout} onSelect={next => store.setLayout(next)} />
           <div className={css.menuAnchor} ref={syncMenuRef}>
             <button type="button" className={css.toolbarBtn} aria-expanded={openMenu === 'sync'} title={t('multiQuote.syncIntervalTitle')} onClick={() => setOpenMenu(m => (m === 'sync' ? null : 'sync'))}>
               <span>{t('multiQuote.syncInterval')}</span><IconChevronDown size={11} />
@@ -338,6 +327,9 @@ export function MultiQuoteStage({
           className={css.grid}
           data-layout={state.layout}
           data-maximized={maximizedCell !== null ? 'true' : undefined}
+          data-multi-col={layoutSpec.cols > 2 ? 'true' : undefined}
+          data-dense={denseGrid ? 'true' : undefined}
+          data-mini={miniGrid ? 'true' : undefined}
           style={{ ['--mq-cols' as string]: layoutSpec.cols, ['--mq-rows' as string]: layoutSpec.rows }}
         >
           {activeCells.map((cell, visiblePos) => {
@@ -349,7 +341,7 @@ export function MultiQuoteStage({
               <MultiQuoteCell
                 key={cell.id}
                 t={t} cell={cell} index={slotIndex} focused={state.focusedIndex === slotIndex}
-                maximized={maximizedCell !== null} colIndex={colIndex} colsCount={layoutSpec.cols}
+                maximized={maximizedCell !== null} mini={miniGrid} colIndex={colIndex} colsCount={layoutSpec.cols}
                 ticker={ticker} capabilities={capabilities} watchlists={watchlists} markets={markets} colorMode={colorMode}
                 syncedHoverTime={syncedHoverTime}
                 dragging={dragSourceIndex === slotIndex}

@@ -7,7 +7,13 @@
  * 3. 格 0 打开换股搜索弹层；
  * 4. 切 2×2 网格；
  * 5. 单格放大与还原网格；
- * 6. 深色模式 3×2 主题热切换与对比度。
+ * 6. 深色模式 3×2 主题热切换与对比度；
+ * 7. 6×6 矩阵选择器悬停预览（高亮 3 行 4 列块、读数同步、网格尚未提交）；
+ * 8. 点击矩阵切换 4×3（12 格紧凑网格对齐）；
+ * 9. 选择 6×6 并载入 36 只跨市场标的（mini 小图铺满宽度、无轴标签重叠、无横向溢出）；
+ * 10. 从 6×6 放大第 2 格恢复完整指标（日K + MA + MACD）与副图指标栏；
+ * 11. 还原 6×6 后深色模式网格 + 矩阵选择器弹层配色。
+ * 12. 不换股从 6×6 切回 3×2，验证 mini 往返后图表数据与双轴刻度完整恢复。
  */
 import { useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -194,6 +200,56 @@ SPECS.forEach((spec, idx) => {
   SPEC_MAP.set(`${spec.instrument.market}:${spec.instrument.symbol}`, { spec, idx })
 })
 
+const EXTRA_36: ReadonlyArray<readonly [MarketId, string, string]> = [
+  ['cn', '600519.SH', '贵州茅台'], ['cn', '000858.SZ', '五粮液'], ['cn', '300750.SZ', '宁德时代'],
+  ['cn', '002594.SZ', '比亚迪'], ['cn', '600036.SH', '招商银行'], ['cn', '601318.SH', '中国平安'],
+  ['cn', '300059.SZ', '东方财富'], ['cn', '688981.SH', '中芯国际'], ['cn', '002475.SZ', '立讯精密'],
+  ['cn', '002415.SZ', '海康威视'], ['cn', '600276.SH', '恒瑞医药'], ['cn', '603259.SH', '药明康德'],
+  ['cn', '600900.SH', '长江电力'], ['cn', '601899.SH', '紫金矿业'], ['cn', '600309.SH', '万华化学'],
+  ['cn', '601012.SH', '隆基绿能'], ['cn', '600031.SH', '三一重工'], ['cn', '603288.SH', '海天味业'],
+  ['hk', '00700.HK', '腾讯控股'], ['hk', '09988.HK', '阿里巴巴'], ['hk', '03690.HK', '美团'],
+  ['hk', '01810.HK', '小米集团'], ['hk', '00005.HK', '汇丰控股'], ['hk', '01299.HK', '友邦保险'],
+  ['hk', '00941.HK', '中国移动'], ['hk', '00939.HK', '建设银行'], ['hk', '01211.HK', '比亚迪股份'],
+  ['us', 'AAPL', '苹果'], ['us', 'NVDA', '英伟达'], ['us', 'MSFT', '微软'],
+  ['us', 'TSLA', '特斯拉'], ['us', 'AMZN', '亚马逊'], ['us', 'GOOGL', '谷歌'],
+  ['us', 'META', 'Meta'], ['us', 'AVGO', '博通'], ['us', 'JPM', '摩根大通'],
+]
+
+function hashText(text: string): number {
+  let h = 0
+  for (let i = 0; i < text.length; i++) h = (h * 31 + text.charCodeAt(i)) >>> 0
+  return h
+}
+
+const DYNAMIC_SPEC_MAP = new Map<string, { spec: MockSpec; idx: number }>()
+function resolveSpec(market: string, symbol: string, name?: string): { spec: MockSpec; idx: number } {
+  const key = `${market}:${symbol}`
+  const exact = SPEC_MAP.get(key)
+  if (exact !== undefined) return exact
+  let entry = DYNAMIC_SPEC_MAP.get(key)
+  if (entry === undefined) {
+    const h = hashText(key)
+    const base = market === 'hk' ? SPECS[2]! : market === 'us' ? SPECS[6]! : SPECS[0]!
+    const scale = 0.6 + (h % 120) / 100
+    const prevClose = Number((base.prevClose * scale).toFixed(2))
+    const driftPct = ((h % 15) - 6) / 1000
+    const lastPrice = Number((prevClose * (1 + driftPct)).toFixed(2))
+    const spec: MockSpec = {
+      ...base,
+      instrument: { market: market as MarketId, symbol, name: name ?? symbol },
+      prevClose,
+      lastPrice,
+      amp: base.amp * scale,
+      drift: Number((lastPrice - prevClose).toFixed(3)),
+    }
+    entry = { spec, idx: h % 89 }
+    DYNAMIC_SPEC_MAP.set(key, entry)
+  }
+  return entry
+}
+
+EXTRA_36.forEach(([market, symbol, name]) => { resolveSpec(market, symbol, name) })
+
 const nowTs = Date.UTC(2026, 11, 2, 3, 5, 0)
 
 function makeTicker(spec: MockSpec): Ticker {
@@ -226,7 +282,7 @@ window.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
     const symbols = (parsed.searchParams.get('symbols') ?? '').split(',').filter(Boolean)
     const tickers: Record<string, { ok: true; ticker: Ticker }> = {}
     for (const sym of symbols) {
-      const hit = SPEC_MAP.get(`${market}:${sym}`)
+      const hit = resolveSpec(market, sym)
       if (hit !== undefined) {
         tickers[sym] = { ok: true, ticker: makeTicker(hit.spec) }
       }
@@ -238,7 +294,7 @@ window.fetch = (async (input: RequestInfo | URL): Promise<Response> => {
     const market = parsed.searchParams.get('market') ?? ''
     const symbol = parsed.searchParams.get('symbol') ?? ''
     const interval = parsed.searchParams.get('interval') ?? '1d'
-    const hit = SPEC_MAP.get(`${market}:${symbol}`)
+    const hit = symbol === '' ? undefined : resolveSpec(market, symbol)
     const klines = hit === undefined
       ? []
       : interval === '1m' || interval === '5m'
@@ -326,6 +382,11 @@ declare global {
 window.__mqH = {
   cellRects,
   baselineRects: [] as Array<{ id: string; x: number; y: number; w: number; h: number }>,
+  fill36: () => {
+    EXTRA_36.forEach(([market, symbol, name], i) => {
+      store.setCellInstrument(i, { market, symbol, name })
+    })
+  },
 }
 
 window.__uiHarness = {
@@ -417,6 +478,8 @@ window.__uiHarness = {
       run: `(async () => {
         document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
         await new Promise(r => setTimeout(r, 100));
+        document.querySelector('[data-layout-picker-trigger]')?.click();
+        await new Promise(r => setTimeout(r, 80));
         document.querySelector('[data-layout-btn="2x2"]')?.click();
         await new Promise(r => setTimeout(r, 200));
         document.querySelector('[data-mq-pager] button[aria-label="下一页"]')?.click();
@@ -457,6 +520,8 @@ window.__uiHarness = {
         const restoreBtn = [...document.querySelectorAll('button')].find(b => (b.textContent || '').includes('还原网格'));
         restoreBtn?.click();
         await new Promise(r => setTimeout(r, 150));
+        document.querySelector('[data-layout-picker-trigger]')?.click();
+        await new Promise(r => setTimeout(r, 80));
         document.querySelector('[data-layout-btn="3x2"]')?.click();
         document.body.setAttribute('data-ds-dark-theme', '');
         await new Promise(r => setTimeout(r, 400));
@@ -467,6 +532,159 @@ window.__uiHarness = {
         const bg = stage ? getComputedStyle(stage).backgroundColor : '';
         const isDark = bg === 'rgb(19, 23, 34)';
         return { ok: rects.length === 6 && isDark, detail: 'cells=' + rects.length + ' bg=' + bg };
+      })()`,
+    },
+    {
+      name: 'matrix-picker-hover-preview',
+      run: `(async () => {
+        document.body.removeAttribute('data-ds-dark-theme');
+        await new Promise(r => setTimeout(r, 150));
+        document.querySelector('[data-layout-picker-trigger]')?.click();
+        await new Promise(r => setTimeout(r, 100));
+        const cell = document.querySelector('[data-matrix-cols="4"][data-matrix-rows="3"]');
+        cell?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+        await new Promise(r => setTimeout(r, 120));
+      })()`,
+      expect: `(() => {
+        const pop = document.querySelector('[data-layout-popover]');
+        if (!pop) return { ok: false, detail: 'popover not open' };
+        const buttons = pop.querySelectorAll('[data-layout-btn]').length;
+        const active = pop.querySelectorAll('[data-layout-btn][data-active="true"]').length;
+        const readout = document.querySelector('[data-layout-readout]')?.textContent || '';
+        const pr = pop.getBoundingClientRect();
+        const inViewport = pr.left >= 0 && pr.top >= 0 && pr.right <= window.innerWidth && pr.bottom <= window.innerHeight;
+        const rects = window.__mqH.cellRects();
+        const gridLayout = document.querySelector('[data-dshtrading-multi-quote] [data-layout]')?.getAttribute('data-layout') || '';
+        return {
+          ok: buttons === 36 && active === 12 && readout === '显示：3行 × 4列' && inViewport && rects.length === 6 && gridLayout === '3x2',
+          detail: 'buttons=' + buttons + ' active=' + active + ' readout=' + readout + ' inViewport=' + inViewport + ' committedCells=' + rects.length + ' committed=' + gridLayout,
+        };
+      })()`,
+    },
+    {
+      name: 'matrix-picker-4x3',
+      run: `(async () => {
+        document.querySelector('[data-matrix-cols="4"][data-matrix-rows="3"]')?.click();
+        await new Promise(r => setTimeout(r, 400));
+      })()`,
+      expect: `(() => {
+        const popOpen = document.querySelector('[data-layout-popover]') !== null;
+        const rects = window.__mqH.cellRects();
+        const xs = [...new Set(rects.slice(0, 4).map(r => Math.round(r.x)))];
+        const ys = [...new Set(rects.filter(r => Math.abs(r.x - rects[0].x) <= 1).map(r => Math.round(r.y)))];
+        const sizeOk = rects.every(r => r.w >= 200 && r.h >= 150);
+        return {
+          ok: !popOpen && rects.length === 12 && xs.length === 4 && ys.length === 3 && sizeOk,
+          detail: 'cells=' + rects.length + ' cols=' + xs.length + ' rows=' + ys.length + ' sizeOk=' + sizeOk + ' popOpen=' + popOpen,
+        };
+      })()`,
+    },
+    {
+      name: 'matrix-picker-6x6',
+      run: `(async () => {
+        window.__mqH.fill36();
+        document.querySelector('[data-layout-picker-trigger]')?.click();
+        await new Promise(r => setTimeout(r, 80));
+        document.querySelector('[data-layout-btn="6x6"]')?.click();
+        await new Promise(r => setTimeout(r, 700));
+      })()`,
+      expect: `(() => {
+        const rects = window.__mqH.cellRects();
+        const xs = [...new Set(rects.map(r => Math.round(r.x)))];
+        const ys = [...new Set(rects.map(r => Math.round(r.y)))];
+        const row0Y = rects.slice(0, 6).every(r => Math.abs(r.y - rects[0].y) <= 1);
+        const cellsWithChart = [...document.querySelectorAll('[data-dshtrading-mq-cell]')].filter(el => {
+          return [...el.querySelectorAll('canvas')].some(c => c.getBoundingClientRect().width > 30 && c.getBoundingClientRect().height > 10);
+        }).length;
+        const noHorzOverflow = document.documentElement.scrollWidth <= document.documentElement.clientWidth;
+        const sizeOk = rects.every(r => r.w >= 200 && r.h >= 110);
+        const grid = document.querySelector('[data-layout="6x6"]');
+        const miniOn = grid !== null && grid.getAttribute('data-mini') === 'true';
+        const indBarsHidden = [...document.querySelectorAll('.cellIndBar, [class*="cellIndBar"]')].every(el => getComputedStyle(el).display === 'none');
+        const restReadouts = document.querySelectorAll('[data-dshtrading-mq-readout]').length;
+        const cell0 = document.querySelector('[data-dshtrading-mq-cell="slot-0"]');
+        const maxCanvasW = cell0 ? Math.max(...[...cell0.querySelectorAll('canvas')].map(c => c.getBoundingClientRect().width)) : 0;
+        return {
+          ok: rects.length === 36 && xs.length === 6 && ys.length === 6 && row0Y && cellsWithChart === 36 && noHorzOverflow && sizeOk && miniOn && indBarsHidden && restReadouts === 0 && maxCanvasW >= 200,
+          detail: 'cells=' + rects.length + ' cols=' + xs.length + ' rows=' + ys.length + ' withChart=' + cellsWithChart + ' noOverflow=' + noHorzOverflow + ' mini=' + miniOn + ' indBarsHidden=' + indBarsHidden + ' restReadouts=' + restReadouts + ' maxCanvasW=' + Math.round(maxCanvasW),
+        };
+      })()`,
+    },
+    {
+      name: 'maximize-from-6x6-full-config',
+      run: `(async () => {
+        const cell1 = document.querySelector('[data-dshtrading-mq-cell="slot-1"]');
+        cell1?.querySelector('button[aria-label="放大窗口"]')?.click();
+        await new Promise(r => setTimeout(r, 450));
+        document.querySelector('[data-layout-picker-trigger]')?.click();
+        await new Promise(r => setTimeout(r, 80));
+        const mCell = document.querySelector('[data-matrix-cols="5"][data-matrix-rows="5"]');
+        mCell?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+        await new Promise(r => setTimeout(r, 120));
+      })()`,
+      expect: `(() => {
+        const popOpen = document.querySelector('[data-layout-popover]') !== null;
+        const rects = window.__mqH.cellRects();
+        const cell1 = document.querySelector('[data-dshtrading-mq-cell="slot-1"]');
+        if (!cell1) return { ok: false, detail: 'cell1 missing' };
+        const indBar = cell1.querySelector('[class*="cellIndBar"]');
+        const indVisible = indBar !== null && getComputedStyle(indBar).display !== 'none';
+        const activeTab = cell1.querySelector('[role="tab"][aria-selected="true"]')?.textContent || '';
+        const hasMacd = (cell1.textContent || '').includes('MACD');
+        return {
+          ok: rects.length === 1 && indVisible && activeTab === '日K' && hasMacd && !popOpen,
+          detail: 'cells=' + rects.length + ' indVisible=' + indVisible + ' activeTab=' + activeTab + ' hasMacd=' + hasMacd + ' popClosedAfterEsc=' + !popOpen,
+        };
+      })()`,
+    },
+    {
+      name: 'dark-matrix-picker-6x6',
+      run: `(async () => {
+        const restoreBtn = [...document.querySelectorAll('button')].find(b => (b.textContent || '').includes('还原网格'));
+        restoreBtn?.click();
+        await new Promise(r => setTimeout(r, 200));
+        document.body.setAttribute('data-ds-dark-theme', '');
+        document.querySelector('[data-layout-picker-trigger]')?.click();
+        await new Promise(r => setTimeout(r, 100));
+        const cell = document.querySelector('[data-matrix-cols="5"][data-matrix-rows="4"]');
+        cell?.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: document.body }));
+        await new Promise(r => setTimeout(r, 200));
+      })()`,
+      expect: `(() => {
+        const stage = document.querySelector('[data-dshtrading-multi-quote]');
+        const bg = stage ? getComputedStyle(stage).backgroundColor : '';
+        const pop = document.querySelector('[data-layout-popover]');
+        const active = pop ? pop.querySelectorAll('[data-layout-btn][data-active="true"]').length : 0;
+        const readout = document.querySelector('[data-layout-readout]')?.textContent || '';
+        const pr = pop ? pop.getBoundingClientRect() : null;
+        const inViewport = pr !== null && pr.left >= 0 && pr.top >= 0 && pr.right <= window.innerWidth && pr.bottom <= window.innerHeight;
+        return {
+          ok: bg === 'rgb(19, 23, 34)' && pop !== null && active === 20 && readout === '显示：4行 × 5列' && inViewport && window.__mqH.cellRects().length === 36,
+          detail: 'bg=' + bg + ' active=' + active + ' readout=' + readout + ' inViewport=' + inViewport + ' cells=' + window.__mqH.cellRects().length,
+        };
+      })()`,
+    },
+    {
+      name: 'roundtrip-6x6-to-3x2-data-intact',
+      run: `(async () => {
+        window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        document.body.removeAttribute('data-ds-dark-theme');
+        await new Promise(r => setTimeout(r, 150));
+        document.querySelector('[data-layout-picker-trigger]')?.click();
+        await new Promise(r => setTimeout(r, 80));
+        document.querySelector('[data-layout-btn="3x2"]')?.click();
+        await new Promise(r => setTimeout(r, 600));
+      })()`,
+      expect: `(() => {
+        const rects = window.__mqH.cellRects();
+        const cells = [...document.querySelectorAll('[data-dshtrading-mq-cell]')];
+        const wideCanvases = cells.filter(el => [...el.querySelectorAll('canvas')].some(c => c.getBoundingClientRect().width > 300)).length;
+        const ticks = document.querySelectorAll('[data-dshtrading-mq-color-tick]').length;
+        const readouts = document.querySelectorAll('[data-dshtrading-mq-readout]').length;
+        return {
+          ok: rects.length === 6 && wideCanvases === 6 && ticks >= 6 && readouts === 6,
+          detail: 'cells=' + rects.length + ' wideCanvases=' + wideCanvases + ' ticks=' + ticks + ' readouts=' + readouts,
+        };
       })()`,
     },
   ],

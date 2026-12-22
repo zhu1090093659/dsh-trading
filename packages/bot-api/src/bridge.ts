@@ -24,8 +24,8 @@ import { GuiApprovalDeniedError, type GuiApprovalSeat, type GuiLiveAction } from
 import { TtlCache } from './ttl-cache.ts'
 import { mergeActiveBuyPoints, readActiveBuySnapshots, shanghaiDate, type ActiveBuyWire } from './active-buy.ts'
 import {
-  MAX_MULTI_QUOTE_SLOTS, MULTI_QUOTE_LAYOUT_COUNTS, cloneMultiQuoteRecord, createFileMultiQuoteStore,
-  createMemoryMultiQuoteStore, isValidMultiQuoteLayout, parseAssetClassField, parseFormField,
+  MAX_MULTI_QUOTE_SLOTS, cloneMultiQuoteRecord, createFileMultiQuoteStore,
+  createMemoryMultiQuoteStore, isValidMultiQuoteLayout, multiQuoteLayoutCount, parseAssetClassField, parseFormField,
   sanitizeMultiQuoteMainIndicators,
   type MultiQuoteCellRecord, type MultiQuoteLayoutId, type MultiQuoteRecord, type MultiQuoteStore,
 } from './multi-quote-store.ts'
@@ -1237,7 +1237,7 @@ function parseInstrumentBody(body: unknown): WatchlistInstrument {
 
 function parseMultiQuoteBody(body: unknown): MultiQuoteRecord {
   if (!isPlainObj(body)) throw new BridgeProtocolError(400, 'multi-quote body must be a JSON object')
-  if (!isValidMultiQuoteLayout(body.layout)) throw new BridgeProtocolError(400, 'multi-quote body requires layout in 1x2 | 2x2 | 3x2 | 3x3')
+  if (!isValidMultiQuoteLayout(body.layout)) throw new BridgeProtocolError(400, 'multi-quote body requires layout <cols>x<rows> with cols,rows in 1..6')
   const layout: MultiQuoteLayoutId = body.layout
   if (!Array.isArray(body.cells) || body.cells.length < 1 || body.cells.length > MAX_MULTI_QUOTE_SLOTS) {
     throw new BridgeProtocolError(400, `multi-quote body requires cells array (1..${MAX_MULTI_QUOTE_SLOTS})`)
@@ -1259,7 +1259,7 @@ function parseMultiQuoteBody(body: unknown): MultiQuoteRecord {
     return { id: `slot-${i}`, instrument, interval: rawInterval || 'intraday', mainIndicators: sanitizeMultiQuoteMainIndicators(entry.mainIndicators), subIndicator }
   })
   const rawFocus = typeof body.focusedIndex === 'number' && Number.isInteger(body.focusedIndex) ? body.focusedIndex : 0
-  return { layout, focusedIndex: Math.max(0, Math.min(MULTI_QUOTE_LAYOUT_COUNTS[layout] - 1, rawFocus)), syncCrosshair: body.syncCrosshair !== false, cells: parsedCells }
+  return { layout, focusedIndex: Math.max(0, Math.min(multiQuoteLayoutCount(layout) - 1, rawFocus)), syncCrosshair: body.syncCrosshair !== false, cells: parsedCells }
 }
 
 function parseGroupsField(raw: unknown): string[] | undefined {

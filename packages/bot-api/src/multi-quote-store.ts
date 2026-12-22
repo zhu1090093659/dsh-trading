@@ -4,10 +4,11 @@
 import type { InstrumentAssetClass, InstrumentForm } from '@dshtrading/api'
 import { createRecordStoreAdapter, readStoreText } from '@dshtrading/dsh-home'
 
-export const MAX_MULTI_QUOTE_SLOTS = 9
+export const MAX_MULTI_QUOTE_DIMENSION = 6
+export const MAX_MULTI_QUOTE_SLOTS = MAX_MULTI_QUOTE_DIMENSION * MAX_MULTI_QUOTE_DIMENSION
 export const MAX_MULTI_QUOTE_MAIN_INDICATORS = 16
-export type MultiQuoteLayoutId = '1x2' | '2x2' | '3x2' | '3x3'
-export const MULTI_QUOTE_LAYOUT_COUNTS: Record<MultiQuoteLayoutId, number> = { '1x2': 2, '2x2': 4, '3x2': 6, '3x3': 9 }
+export type MultiQuoteDimension = 1 | 2 | 3 | 4 | 5 | 6
+export type MultiQuoteLayoutId = `${MultiQuoteDimension}x${MultiQuoteDimension}`
 
 export interface MultiQuoteInstrumentRecord { market: string; symbol: string; name?: string; form?: InstrumentForm; assetClass?: InstrumentAssetClass }
 export interface MultiQuoteCellRecord { id: string; instrument: MultiQuoteInstrumentRecord | null; interval: string; mainIndicators: string[]; subIndicator: string | null }
@@ -24,7 +25,12 @@ export const parseFormField = (raw: unknown): InstrumentForm | undefined =>
 export const parseAssetClassField = (raw: unknown): InstrumentAssetClass | undefined =>
   typeof raw === 'string' && Object.hasOwn(ASSET_CLASS_MEMBERS, raw) ? raw as InstrumentAssetClass : undefined
 export const isValidMultiQuoteLayout = (raw: unknown): raw is MultiQuoteLayoutId =>
-  raw === '1x2' || raw === '2x2' || raw === '3x2' || raw === '3x3'
+  typeof raw === 'string' && /^([1-6])x([1-6])$/.test(raw)
+
+export function multiQuoteLayoutCount(layout: MultiQuoteLayoutId): number {
+  const match = /^([1-6])x([1-6])$/.exec(layout)
+  return match === null ? 6 : Number(match[1]) * Number(match[2])
+}
 
 export function sanitizeMultiQuoteMainIndicators(raw: unknown): string[] {
   if (!Array.isArray(raw)) return []
@@ -61,7 +67,7 @@ export function sanitizeMultiQuoteRecord(raw: unknown): MultiQuoteRecord | null 
     }
   })
   const rawFocus = typeof raw.focusedIndex === 'number' && Number.isInteger(raw.focusedIndex) ? raw.focusedIndex : 0
-  return { layout, focusedIndex: Math.max(0, Math.min(MULTI_QUOTE_LAYOUT_COUNTS[layout] - 1, rawFocus)), syncCrosshair: raw.syncCrosshair !== false, cells }
+  return { layout, focusedIndex: Math.max(0, Math.min(multiQuoteLayoutCount(layout) - 1, rawFocus)), syncCrosshair: raw.syncCrosshair !== false, cells }
 }
 
 export function cloneMultiQuoteRecord(record: MultiQuoteRecord): MultiQuoteRecord {

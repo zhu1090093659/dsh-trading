@@ -14,6 +14,7 @@ import {
   dispatchBridgeRequest,
   type MultiQuoteRecord,
 } from '../src/bridge.ts'
+import { MAX_MULTI_QUOTE_SLOTS } from '../src/multi-quote-store.ts'
 
 const tempDirs: string[] = []
 
@@ -24,7 +25,7 @@ function makeTempDir(): string {
 }
 
 function makeSampleRecord(overrides: Partial<MultiQuoteRecord> = {}): MultiQuoteRecord {
-  const cells = Array.from({ length: 9 }, (_, index) => ({
+  const cells = Array.from({ length: MAX_MULTI_QUOTE_SLOTS }, (_, index) => ({
     id: `slot-${index}`,
     instrument: index === 0
       ? { market: 'cn', symbol: '002714.SZ', name: '牧原股份' }
@@ -64,8 +65,45 @@ describe('createFileMultiQuoteStore（多股同列宿主持久化）', () => {
     const reopened = createFileMultiQuoteStore(filePath)
     const loaded = await reopened.get()
 
-    // Then 布局、聚焦索引、联动十字线与 9 格槽位配置全部精确保留
+    // Then 布局、聚焦索引、联动十字线与 36 格槽位配置全部精确保留
     expect(loaded).toEqual(sample)
+  })
+
+  it('用户读取旧版 9 槽 multi-quote.json 时自动补齐为 36 槽并保留原槽位数据', async () => {
+    // Given 磁盘写入仅含 9 个槽位的旧版合法 JSON
+    const filePath = path.join(makeTempDir(), 'multi-quote.json')
+    const legacy = {
+      layout: '6x4',
+      focusedIndex: 21,
+      syncCrosshair: true,
+      cells: Array.from({ length: 9 }, (_, index) => ({
+        id: `slot-${index}`,
+        instrument: index === 8 ? { market: 'us', symbol: 'MSFT', name: '微软' } : null,
+        interval: 'intraday', mainIndicators: [], subIndicator: 'vol',
+      })),
+    }
+    fs.writeFileSync(filePath, JSON.stringify(legacy), 'utf8')
+    const store = createFileMultiQuoteStore(filePath)
+
+    // When 首次读取旧文件，再写入 6x6 第 36 槽标的并用新实例重读
+    const loaded = await store.get()
+    if (loaded === null) throw new Error('expected non-null legacy record')
+    await store.set({
+      ...loaded,
+      layout: '6x6',
+      focusedIndex: 35,
+      cells: loaded.cells.map((c, i) => (i === 35 ? { ...c, instrument: { market: 'us', symbol: 'NVDA' } } : c)),
+    })
+    const reopened = await createFileMultiQuoteStore(filePath).get()
+
+    // Then 旧文件读回 36 槽与 6x4 聚焦下标，重开后 6x6 第 36 槽标的一致
+    expect(loaded.layout).toBe('6x4')
+    expect(loaded.focusedIndex).toBe(21)
+    expect(loaded.cells).toHaveLength(36)
+    expect(loaded.cells[8]?.instrument?.symbol).toBe('MSFT')
+    expect(reopened?.cells).toHaveLength(36)
+    expect(reopened?.layout).toBe('6x6')
+    expect(reopened?.cells[35]?.instrument?.symbol).toBe('NVDA')
   })
 
   it('用户遇到损坏的 multi-quote.json 时降级返回 null 而不抛异常', async () => {
@@ -123,5 +161,27 @@ describe('TradingBridge GET/PUT /multi-quote', () => {
     await expect(
       dispatchBridgeRequest(bridge, 'PUT', '/multi-quote', new URLSearchParams(), { layout: '9x9', cells: [] }),
     ).rejects.toMatchObject({ status: 400 })
+  })
+
+  it('用户经 HTTP 桥保存 6x6 共 36 槽布局并对超出 6 行或 6 列的请求返回 400', async () => {
+    // Given 挂载内存 multiQuoteStore 的桥与 6x6 共 36 槽样本
+    const bridge = new TradingBridge(createBridgeHost({
+      legacy: () => undefined,
+      multiQuoteStore: createMemoryMultiQuoteStore(),
+    }))
+    const base = makeSampleRecord({ layout: '6x6', focusedIndex: 35 })
+
+    // When PUT 合法 6x6 布局并重读，随后分别发送 7x1、1x7、0x2 与 37 槽请求
+    const put6x6 = await dispatchBridgeRequest(bridge, 'PUT', '/multi-quote', new URLSearchParams(), base)
+    const get6x6 = await dispatchBridgeRequest(bridge, 'GET', '/multi-quote', new URLSearchParams())
+    await expect(dispatchBridgeRequest(bridge, 'PUT', '/multi-quote', new URLSearchParams(), { ...base, layout: '7x1' })).rejects.toMatchObject({ status: 400 })
+    await expect(dispatchBridgeRequest(bridge, 'PUT', '/multi-quote', new URLSearchParams(), { ...base, layout: '1x7' })).rejects.toMatchObject({ status: 400 })
+    await expect(dispatchBridgeRequest(bridge, 'PUT', '/multi-quote', new URLSearchParams(), { ...base, layout: '0x2' })).rejects.toMatchObject({ status: 400 })
+    await expect(dispatchBridgeRequest(bridge, 'PUT', '/multi-quote', new URLSearchParams(), { ...base, cells: [...base.cells, base.cells[0]] })).rejects.toMatchObject({ status: 400 })
+
+    // Then 6x6 精确往返 36 槽，全部越界请求以 400 拒绝且已有存档不被覆盖
+    expect(put6x6.status).toBe(200)
+    expect(get6x6).toEqual({ status: 200, payload: { ok: true, state: base } })
+    expect((await bridge.multiQuote()).state?.layout).toBe('6x6')
   })
 })
