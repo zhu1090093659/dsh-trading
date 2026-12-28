@@ -1,5 +1,11 @@
 # @dshtrading/client-ui-knowledge
 
+## 0.13.0
+
+### Patch Changes
+
+- @dshtrading/knowledge@0.13.0
+
 ## 0.12.8
 
 ### Patch Changes

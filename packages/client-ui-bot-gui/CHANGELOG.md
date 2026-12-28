@@ -1,5 +1,7 @@
 # @dshtrading/client-ui-bot-gui
 
+## 0.13.0
+
 ## 0.12.8
 
 ## 0.12.7

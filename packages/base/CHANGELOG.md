@@ -1,5 +1,28 @@
 # @dshtrading/base
 
+## 0.13.0
+
+### Minor Changes
+
+- **DSH 宿主 SDK 升级至 `0.4.0-rc.1` 世代并接入新能力**：全家族插件与桌面内置宿主运行时统一升级至 `@deepseek-ai/dsh@0.4.0-rc.1`（`cordis@4.3.0`、`cosmokit@1.11.0`、`schemastery@3.21.0`）；7 套交易预设统一挂载任务进度提示、时间上下文与隔离式上下文压缩；会话历史接入多目录工作区编辑与全历史全文搜索；已安装 `v0.12.5` 及以上版本的桌面用户支持应用内跨宿主覆层自动升级（旧版用户可下载完整安装包）。
+- **A 股个股与 ETF 流通筹码集中度指标与指标说明**：新增 A 股个股与 ETF 流通市值口径筹码集中度预设（含 PIT 股东筹码集中度、短窗均线与净流差值独立子图），在指标行新增使用说明入口，并校准筹码 ETF 回填耗时估算。
+- **多行情 6x6 矩阵布局选择器**：多行情视图新增自定义 6x6 矩阵布局选择器，支持按需切换多图同屏网格。
+- **修复 GitHub Release 跨宿主清单合并脚本**：移除 `scripts/merge-runtime-manifests.mjs` 对未安装三方包 `fflate` 的隐式依赖，确保多平台运行时覆层清单在 Release 阶段稳定合并。
+
+### Patch Changes
+
+- @dshtrading/api@0.13.0
+- @dshtrading/connector-jin10@0.13.0
+- @dshtrading/connector-polymarket@0.13.0
+- @dshtrading/dsh-home@0.13.0
+- @dshtrading/eventbus@0.13.0
+- @dshtrading/holdings@0.13.0
+- @dshtrading/indicators@0.13.0
+- @dshtrading/knowledge@0.13.0
+- @dshtrading/router@0.13.0
+- @dshtrading/strategies@0.13.0
+- @dshtrading/watchlist@0.13.0
+
 ## 0.12.8
 
 ### Patch Changes
