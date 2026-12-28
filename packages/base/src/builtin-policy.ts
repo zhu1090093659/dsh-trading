@@ -3,7 +3,7 @@
  *
  * 第一类（默认随 dsh-base / dsh-web-app 启用的 61 条行）在 base/gui 的 cordis.patch.yml
  * 里以同 id `disabled: true` 静态关闭；第二类（随 @deepseek-ai/dsh 附带、默认关闭但会
- * 由 @deepseek-ai/dsh-official-bundles 暴露在「插件管理」页的 24 个官方可选/按需/连接器
+ * 由 @deepseek-ai/dsh-official-bundles 暴露在「插件管理」页的 22 个官方可选/按需/连接器
  * 组合包）因列表硬编码在宿主安装包内，无法通过 patch 行关闭，由本插件在宿主 `pluginManager`
  * 服务边界统一过滤与拦截：
  *   - `listBundles`：过滤全部被裁官方组合包（插件页主列表、更多列表、详情、@引用一并消失）；
@@ -31,7 +31,7 @@ export const Config: Schema<Config> = Schema.object({
 })
 
 /**
- * 在 packages/base/cordis.patch.yml 中静态禁用的 17 条 dsh-base 内置行。
+ * 在 packages/base/cordis.patch.yml 中静态禁用的 16 条 dsh-base 内置行。
  * 供契约测试与文档单一真源核对（保留 ptc-runtime 供 dsh-trading-tool-batch 批量调用工具使用）。
  */
 export const DISABLED_DSH_BASE_ROWS: readonly string[] = Object.freeze([
@@ -42,9 +42,8 @@ export const DISABLED_DSH_BASE_ROWS: readonly string[] = Object.freeze([
   'command-goal',
   'tool-goal',
   'plan-mode',
-  'workflow-ptc',
-  'tool-workflow',
   'user-questions',
+  'auxiliary-model-auto-review',
   'otel',
   'session-telemetry-otel',
   'command-feedback',
@@ -55,7 +54,7 @@ export const DISABLED_DSH_BASE_ROWS: readonly string[] = Object.freeze([
 ])
 
 /**
- * 在 packages/gui/cordis.patch.yml 中静态禁用的 44 条 dsh-web-app 专属内置行。
+ * 在 packages/gui/cordis.patch.yml 中静态禁用的 45 条 dsh-web-app 专属内置行。
  * 仅在挂载 dsh-web-app 的 GUI profile 生效，保持 headless/bot 启动零告警。
  */
 export const DISABLED_DSH_WEB_ROWS: readonly string[] = Object.freeze([
@@ -88,7 +87,8 @@ export const DISABLED_DSH_WEB_ROWS: readonly string[] = Object.freeze([
   'ui-deliverables',
   'deliverable-file-references',
   'ui-agent-team',
-  'ui-workflow-run',
+  'ui-cua',
+  'cua-runtime',
   'ui-plan',
   'ui-goal',
   'ui-user-questions',
@@ -106,9 +106,9 @@ export const DISABLED_DSH_WEB_ROWS: readonly string[] = Object.freeze([
 ])
 
 /**
- * 从 dsh-trading 中裁掉的 24 个 DSH 官方内置可选 / 按需 / 连接器组合包：
- *   - 4 个存在直接冲突、mygo 壳不可用或交易安全风险；
- *   - 11 个纯研发 / Git / 办公协作 / 插件市场 / 宿主调试向可选包；
+ * 从 dsh-trading 中裁掉的 22 个 DSH 官方内置可选 / 按需 / 连接器组合包：
+ *   - 3 个存在不可用或交易安全风险；
+ *   - 10 个纯研发 / Git / 办公协作 / 插件市场 / 宿主调试向可选包；
  *   - 2 个外部编码 Agent 按需子代理；
  *   - 7 个企业办公官方连接器。
  *
@@ -116,12 +116,11 @@ export const DISABLED_DSH_WEB_ROWS: readonly string[] = Object.freeze([
  * session-search / session-titles / cot-translation / voice-input / read-aloud / timeline。
  */
 export const EXCLUDED_OFFICIAL_BUNDLES: ReadonlySet<string> = new Set([
-  // 冲突 / 不可用 / 交易风控风险（4）
-  '@deepseek-ai/dsh-cua-bundle',
+  // 不可用 / 交易风控风险（3）
   '@deepseek-ai/dsh-office-frame-forwarding-bundle',
   '@deepseek-ai/dsh-experimental-auto-review',
   '@deepseek-ai/dsh-session-auto-resume',
-  // 研发 / Git / 办公 / 调试 / 市场（11）
+  // 研发 / Git / 办公 / 调试 / 市场（10）
   '@deepseek-ai/dsh-experimental-forge-bundle',
   '@deepseek-ai/dsh-experimental-tool-worktree',
   '@deepseek-ai/dsh-experimental-badge-skill-bundle',
@@ -129,7 +128,6 @@ export const EXCLUDED_OFFICIAL_BUNDLES: ReadonlySet<string> = new Set([
   '@deepseek-ai/dsh-experimental-inspector-profile',
   '@deepseek-ai/dsh-experimental-liveshare',
   '@deepseek-ai/dsh-experimental-plugin-market-bundle',
-  '@deepseek-ai/dsh-experimental-ralph-bundle',
   '@deepseek-ai/dsh-cua-mcp',
   '@deepseek-ai/dsh-client-ui-connectors',
   '@deepseek-ai/dsh-client-ui-exec-host',

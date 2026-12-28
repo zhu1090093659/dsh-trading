@@ -5,7 +5,7 @@
 import type { Context as ClientContext } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import type { ISessions, SessionTarget } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { ISessions, SessionSearchFrame, SessionSearchStreamRequest, SessionTarget } from '@deepseek-ai/dsh-api-session-controller/client'
 import { effectiveInstanceParams, symbolScopeKey, type IndicatorMarketScope, type IndicatorRegistry } from '@dshtrading/indicators'
 import type { Instrument, MarketId } from './types.ts'
 import { createSelectionStore, createWatchlistGroupsStore, createWatchlistSortStore, createWatchlistStore } from './store.ts'
@@ -43,6 +43,7 @@ interface WorkspaceNavigation {
   openSession(sessionId: string): void
   forkSession(sessionId: string): Promise<void>
   archiveSession(sessionId: string): Promise<void>
+  editProject?(workspaceId: string): void
 }
 interface SettingsShellStoreFace { create(): { actions: { open(): void } } }
 interface SidebarRightFace { openTab(kind: string): void; isExpanded(): boolean; toggleExpanded(): void }
@@ -152,6 +153,10 @@ export function apply(ctx: ClientContext): void {
         if (ws === undefined) throw new Error('workspaces service unavailable')
         await ws.delete(workspaceId)
       },
+      editWorkspace: (workspaceId: string) => { uiWorkspace()?.editProject?.(workspaceId) },
+      searchSessions: typeof sessions.searchStream === 'function'
+        ? (request: SessionSearchStreamRequest, signal: AbortSignal): AsyncIterable<SessionSearchFrame> => sessions.searchStream(request, signal)
+        : undefined,
     }),
   } as never, HomeHistory as never))
 

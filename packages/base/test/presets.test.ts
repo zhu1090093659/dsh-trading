@@ -80,6 +80,30 @@ it('composes all 16 installed-market subsets deterministically as registry defin
         name: '@deepseek-ai/dsh-agent-instructions',
         config: { maxBytes: 65536 },
       })
+      // 0.4.0 preset-plane capabilities: progress updates, time context, and isolated compaction + tool-result pruning.
+      expect(preset.plugins).toContainEqual({
+        id: 'dsh-trading-progress-updates',
+        name: '@deepseek-ai/dsh-progress-updates',
+      })
+      expect(preset.plugins).toContainEqual({
+        id: 'dsh-trading-time-context',
+        name: '@deepseek-ai/dsh-time-context',
+      })
+      expect(preset.plugins).toContainEqual({
+        id: 'dsh-trading-compaction',
+        name: 'cordis:group',
+        group: true,
+        isolate: { compaction: true, toolResultPruner: true },
+        config: [
+          { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' },
+          { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
+          {
+            id: 'tool-result-pruner',
+            name: '@deepseek-ai/dsh-compaction-tool-result-pruner',
+            config: { thresholdChars: 8192, headChars: 4096, tailChars: 1024 },
+          },
+        ],
+      })
       const kitIds = preset.plugins.filter(row => row.id.startsWith('dsh-trading-') && row.id.endsWith('-kit'))
       for (const market of MARKETS) {
         const mounted = kitIds.some(row => row.id === `dsh-trading-${market}-kit`)

@@ -75,8 +75,9 @@
 
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { MessageId, UserMessage } from '@deepseek-ai/dsh-llm'
+import type {} from '@deepseek-ai/dsh-llm/types'
 
-declare module '@deepseek-ai/dsh-llm' {
+declare module '@deepseek-ai/dsh-llm/types' {
   interface MessageSourceMap {
     /**
      * 审批轮次的自有控制消息：`ask` 承载一轮审批的占位，`wake` 承载 reject 之后的

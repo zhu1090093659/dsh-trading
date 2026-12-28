@@ -26,7 +26,7 @@ const MULTI_VERSION_NOTES_100 = [
 let activeSnapshot: UpdaterSnapshot = {
   environment: {
     familyVersion: '0.8.0',
-    hostVersion: '0.3.0-rc.1',
+    hostVersion: '0.4.0-rc.1',
     appVersion: '0.8.0',
     profileRoot: '/Users/demo/.dsh-trading/profiles/trading-web',
     supported: true,
@@ -48,7 +48,7 @@ let activeSnapshot: UpdaterSnapshot = {
       publishedAt: '2026-12-01T21:00:00.000Z',
       payloadAvailable: true,
       hostUpgradeRequired: false,
-      requiredHostVersion: '0.3.0-rc.1',
+      requiredHostVersion: '0.4.0-rc.1',
       changelog: [
         {
           version: '0.10.4',
@@ -206,7 +206,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   setHostUpgradeScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.3.0-rc.1' },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.4.0-rc.1' },
       settings: { autoInstall: true },
       check: {
         ...activeSnapshot.check,
@@ -220,7 +220,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
           publishedAt: '2026-12-01T14:15:00.000Z',
           payloadAvailable: false,
           hostUpgradeRequired: true,
-          requiredHostVersion: '0.3.1-alpha.1',
+          requiredHostVersion: '0.4.1-alpha.1',
           changelog: [
             {
               version: '0.11.0',
@@ -249,7 +249,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   setReadyRestartScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.3.0-rc.1', appVersion: '0.10.1' },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.4.0-rc.1', appVersion: '0.10.1' },
       settings: { autoInstall: true },
       check: {
         ...activeSnapshot.check,
@@ -263,7 +263,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
           publishedAt: '2026-12-01T17:10:00.000Z',
           payloadAvailable: true,
           hostUpgradeRequired: false,
-          requiredHostVersion: '0.3.0-rc.1',
+          requiredHostVersion: '0.4.0-rc.1',
           changelog: [
             {
               version: '0.10.3',
@@ -299,7 +299,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   setRuntimeUpgradeAvailableScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.12.5', hostVersion: '0.3.0-rc.1', appVersion: '0.12.5', runtimeOverlaySupported: true },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.12.5', hostVersion: '0.4.0-rc.1', appVersion: '0.12.5', runtimeOverlaySupported: true },
       settings: { autoInstall: false },
       check: {
         ...activeSnapshot.check,
@@ -315,7 +315,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
           updateMode: 'runtime',
           runtimePayloadBytes: 128 * 1024 * 1024,
           hostUpgradeRequired: true,
-          requiredHostVersion: '0.4.0',
+          requiredHostVersion: '0.5.0',
           changelog: [
             {
               version: '0.13.0',
@@ -346,7 +346,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   setRuntimeDownloadingScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.12.5', hostVersion: '0.3.0-rc.1', appVersion: '0.12.5', runtimeOverlaySupported: true },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.12.5', hostVersion: '0.4.0-rc.1', appVersion: '0.12.5', runtimeOverlaySupported: true },
       settings: { autoInstall: true },
       check: {
         ...activeSnapshot.check,
@@ -362,7 +362,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
           updateMode: 'runtime',
           runtimePayloadBytes: 128 * 1024 * 1024,
           hostUpgradeRequired: true,
-          requiredHostVersion: '0.4.0',
+          requiredHostVersion: '0.5.0',
           changelog: [
             {
               version: '0.13.0',
@@ -398,7 +398,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   setShellUnsupportedDirectInstallerScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.12.4', hostVersion: '0.3.0-rc.1', appVersion: '0.12.4', runtimeOverlaySupported: false },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.12.4', hostVersion: '0.4.0-rc.1', appVersion: '0.12.4', runtimeOverlaySupported: false },
       settings: { autoInstall: true },
       check: {
         ...activeSnapshot.check,
@@ -415,7 +415,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
           manualReason: 'shell_unsupported',
           installerUrl: 'https://github.com/zhu1090093659/dsh-trading/releases/download/v0.13.0/dsh-trading-0.13.0-arm64.dmg',
           hostUpgradeRequired: true,
-          requiredHostVersion: '0.4.0',
+          requiredHostVersion: '0.5.0',
           changelog: [
             {
               version: '0.13.0',
@@ -446,7 +446,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   setUpToDateScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.3.0-rc.1', appVersion: '0.10.1' },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.4.0-rc.1', appVersion: '0.10.1' },
       settings: { autoInstall: true },
       check: {
         ...activeSnapshot.check,
@@ -460,7 +460,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
           publishedAt: '2026-12-01T14:00:00.000Z',
           payloadAvailable: false,
           hostUpgradeRequired: false,
-          requiredHostVersion: '0.3.0-rc.1',
+          requiredHostVersion: '0.4.0-rc.1',
           changelog: [],
         },
       },
@@ -523,7 +523,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
         const frameRect = __h.getFrameEl().getBoundingClientRect();
         const noticeEl = [...document.querySelectorAll('[role="status"]')].find((el) => el.textContent?.includes('无法增量更新'));
         const downloadLink = [...document.querySelectorAll('a')].find((a) => a.textContent === '前往 GitHub 下载完整安装包');
-        const hasNotice = Boolean(noticeEl) && text.includes('0.3.1-alpha.1');
+        const hasNotice = Boolean(noticeEl) && text.includes('0.4.1-alpha.1');
         const hasFeedback = text.includes('已检查，需下载完整安装包');
         const aboveFold = Boolean(
           noticeEl && downloadLink
@@ -614,7 +614,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
       expect: `(() => {
         const text = document.body.innerText;
         const frameRect = __h.getFrameEl().getBoundingClientRect();
-        const notice = [...document.querySelectorAll('[role="status"]')].find((el) => el.textContent?.includes('含底层宿主升级（0.4.0，约 128 MB）'));
+        const notice = [...document.querySelectorAll('[role="status"]')].find((el) => el.textContent?.includes('含底层宿主升级（0.5.0，约 128 MB）'));
         const applyBtn = [...document.querySelectorAll('button')].find((b) => b.textContent === '立即更新');
         const cardEl = notice?.closest('div');
         const cardFits = Boolean(cardEl && cardEl.getBoundingClientRect().bottom <= frameRect.bottom + 1);

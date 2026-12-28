@@ -238,6 +238,9 @@
     "agent-team": [
       "bundle:base"
     ],
+    "auxiliary-model-auto-review": [
+      "bundle:base"
+    ],
     "cli-account": [
       "bundle:base"
     ],
@@ -263,6 +266,9 @@
       "bundle:gui"
     ],
     "creation-recommendations": [
+      "bundle:gui"
+    ],
+    "cua-runtime": [
       "bundle:gui"
     ],
     "deepseek-chat-import": [
@@ -352,9 +358,6 @@
     "tool-goal": [
       "bundle:base"
     ],
-    "tool-workflow": [
-      "bundle:base"
-    ],
     "ui-agent-team": [
       "bundle:gui"
     ],
@@ -365,6 +368,9 @@
       "bundle:gui"
     ],
     "ui-cordis": [
+      "bundle:gui"
+    ],
+    "ui-cua": [
       "bundle:gui"
     ],
     "ui-deliverables": [
@@ -400,16 +406,10 @@
     "ui-user-questions": [
       "bundle:gui"
     ],
-    "ui-workflow-run": [
-      "bundle:gui"
-    ],
     "upstream-skills": [
       "bundle:base"
     ],
     "user-questions": [
-      "bundle:base"
-    ],
-    "workflow-ptc": [
       "bundle:base"
     ],
     "workspace-changes": [

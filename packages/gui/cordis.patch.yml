@@ -88,9 +88,9 @@
     # 不再随包内置，九渠道 IM 面随行退出安装闭包、设置分区与 profile 种子。
     # 详见 .agents/notes/implemented/process/2026-11-06-remove-third-party-im-plugin.md。
 
-# ── 裁减 dsh-web-app 不适合交易终端的 44 条默认内置行（2026-12-15） ──────────────
+# ── 裁减 dsh-web-app 不适合交易终端的 45 条默认内置行（2026-12-28 对齐 0.4.0-rc.1） ──────────
 # 本层只挂在含 @deepseek-ai/dsh-web-app 的 GUI profile，不进入 headless/bot，
-# 因此全部 44 条上游行均精确命中、零告警。
+# 因此全部 45 条上游行均精确命中、零告警。
 #
 # 1) 已被自建替代、冲突或污染上下文
 - id: schedule
@@ -150,10 +150,12 @@
   disabled: true
 - id: deliverable-file-references
   disabled: true
-# 3) 交易预设未挂载的官方 UI 残留
+# 3) 交易预设未挂载的官方 UI 残留与默认 CUA（避免与桌面单槽 CUA 冲突及触发未携带依赖）
 - id: ui-agent-team
   disabled: true
-- id: ui-workflow-run
+- id: ui-cua
+  disabled: true
+- id: cua-runtime
   disabled: true
 - id: ui-plan
   disabled: true

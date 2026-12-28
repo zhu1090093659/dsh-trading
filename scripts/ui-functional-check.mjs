@@ -477,8 +477,8 @@ for (let i = 0; i < 20 && !shellReady; i++) {
   shellReady = await evalJs("(() => !!document.querySelector('[data-shell-overlay]'))()") === true;
 }
 const settingsBtn = await evalJs(`(() => {
-  const b = [...document.querySelectorAll('button')]
-    .find((el) => (el.getAttribute('aria-label') || '') === '设置' && el.getBoundingClientRect().width > 0);
+  const b = [...document.querySelectorAll('[data-dshtrading-market-dock] button')]
+    .find((el) => (el.getAttribute('aria-label') || '') === '设置' && el.getBoundingClientRect().width > 10);
   if (!b) return null;
   const r = b.getBoundingClientRect();
   return [Math.round(r.x + r.width / 2), Math.round(r.y + r.height / 2)];

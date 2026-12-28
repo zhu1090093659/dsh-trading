@@ -6,7 +6,7 @@
  * 零 mock、零 spy、零 sleep、零 LLM 适配器：
  *   - 真 cordis `Context`，按官方依赖序起 SessionProjectionRegistry + SystemPrompt +
  *     SessionStore + AgentRegistry + LlmRuntime + ToolRuntime + ApprovalService + AgentLoop；
- *   - 真 `AgentLoop.create` 造出的 ReactLoopAgent：turn/start..turn/end 由官方 loop
+ *   - 真 `ctx.agents.create` 造出的 ReactLoopAgent：turn/start..turn/end 由官方 loop
  *     独占生产，审批审计对必须落在它打开的那一轮里（`ApprovalService.request` 的硬前置）；
  *   - 真 `ApprovalService`（`@deepseek-ai/dsh-user-approval` 0.2.1-rc.2）：应答者是同一缝
  *     上的 `approval/request` 监听者，不是 mock；
@@ -88,7 +88,8 @@ async function bootRuntime(sessionId: string = SESSION_ID): Promise<GuiRuntime> 
   await ctx.plugin(AgentLoop)
   // 0.2.2 起 loop 在 pre-step 之前固定本步模型，取不到 provider/model 直接抛错、根本不进
   // waterfall；生产宿主总有模型选择，这里给测试组合钉一条占位路由。
-  const agent = await ctx.agentLoop.create(SessionId(sessionId), { provider: 'test-provider', model: 'test-model' })
+  const handle = await ctx.agents.create({ sessionId: SessionId(sessionId), agentOptions: { provider: 'test-provider', model: 'test-model' } })
+  const agent = handle.agent
   return { ctx, agent, session: agent.session }
 }
 

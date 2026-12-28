@@ -8,8 +8,16 @@
  *
  * 子调用用真实记录数组核对，不引入通用 spy 工具。
  */
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
-import { BINDING_GLOBAL, buildBindings, isPortableName, toJsonResult, unwrapBatchCallResult } from '../src/tool-batch.ts'
+import {
+  BINDING_GLOBAL,
+  buildBindings,
+  formatBatchRunResult,
+  isPortableName,
+  toJsonResult,
+  unwrapBatchCallResult,
+} from '../src/tool-batch.ts'
 import { assertProperty, gen } from '../../test-support/src/pbt.ts'
 
 interface RecordedCall {
@@ -147,5 +155,55 @@ describe('unwrapBatchCallResult (CE-31)', () => {
     // Then non-error results unwrap identically to toJsonResult
     expect(unwrapBatchCallResult({ ok: true, value: { price: 123 } })).toEqual({ price: 123 })
     expect(unwrapBatchCallResult({ content: [{ type: 'text', text: 'ok' }] })).toBe('ok')
+  })
+})
+
+describe('formatBatchRunResult (0.4.0 scoped-repl)', () => {
+  it('用户：优先返回最终表达式 value，并在有输出或截断时保留 output', () => {
+    // Given scoped-repl 正常结束（含最终表达式 value，及带截断捕获输出的情形）
+    // When 折叠成工具返回字符串
+    const plain = JSON.parse(formatBatchRunResult({ value: { a: 1, b: 2 }, output: [] }))
+    const withLog = JSON.parse(formatBatchRunResult({
+      value: { ok: 1 },
+      output: [{ type: 'text', text: 'line1\n' }, { type: 'text', text: 'line2' }],
+      outputTruncated: true,
+    }))
+
+    // Then 保留结构化 value 与拼接后的捕获文本
+    expect(plain).toEqual({ ok: true, value: { a: 1, b: 2 } })
+    expect(withLog).toEqual({ ok: true, value: { ok: 1 }, output: 'line1\nline2', outputTruncated: true })
+  })
+
+  it('用户：仅调用 console.log 而无末尾表达式值时回退透传捕获文本', () => {
+    // Given value 为 undefined 且 console.log 产生了输出块
+    // When 折叠成工具返回字符串
+    const res = JSON.parse(formatBatchRunResult({
+      value: undefined,
+      output: [{ type: 'text', text: 'summary: 42\n' }],
+    }))
+
+    // Then value 为 null 且 output 保留真实输出，不吞掉结果
+    expect(res).toEqual({ ok: true, value: null, output: 'summary: 42\n' })
+  })
+
+  it('用户：语法错或运行失败返回结构化失败信息', () => {
+    // Given scoped-repl 报 error 或 failure
+    // When 折叠成工具返回字符串
+    const res = JSON.parse(formatBatchRunResult({ error: { kind: 'exception', message: 'Illegal return statement' } }))
+
+    // Then ok 为 false 且保留 failure 与 message
+    expect(res).toEqual({ ok: false, failure: 'exception', message: 'Illegal return statement' })
+  })
+
+  it('用户：工具说明明确禁用顶层 return 并给出末尾表达式示例', () => {
+    // Given tool-batch.ts 源码中的工具描述与参数示例
+    const source = readFileSync(new URL('../src/tool-batch.ts', import.meta.url), 'utf8')
+
+    // Then 声明 scoped-repl 语法、明确禁止顶层 return，且示例使用括号包裹的对象表达式
+    expect(source).toContain('scoped-repl')
+    expect(source).toContain('top-level `return` is forbidden')
+    expect(source).toContain('do NOT use top-level return')
+    expect(source).toContain('; ({a,b})')
+    expect(source).not.toContain('return {a,b}')
   })
 })

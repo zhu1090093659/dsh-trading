@@ -61,7 +61,7 @@ function makeDesktopProfile(options: {
   const overlayDir = path.join(root, 'runtime')
   const statePath = path.join(root, 'trading-updater', 'state.json')
   const familyVersion = options.familyVersion ?? '0.12.5'
-  const hostVersion = options.hostVersion ?? '0.3.0-rc.1'
+  const hostVersion = options.hostVersion ?? '0.4.0-rc.1'
   writeFile(path.join(profileRoot, '.dsh-desktop-seed.json'), JSON.stringify({
     stamp: `v24.22.3 / @deepseek-ai/dsh@${hostVersion} / seed-hash`,
     appVersion: familyVersion,
@@ -117,7 +117,7 @@ describe('跨宿主运行时覆盖层清单与环境契约', () => {
       schema: 2,
       version: '0.13.0',
       tag: 'v0.13.0',
-      host: '@deepseek-ai/dsh@0.4.0',
+      host: '@deepseek-ai/dsh@0.5.0',
       generatedAt: '2026-12-15T00:00:00.000Z',
       payload: { file: payloadAssetName('v0.13.0'), sha256: 'a'.repeat(64), bytes: 1024 },
       runtime: {
@@ -168,12 +168,12 @@ describe('跨宿主运行时覆盖层清单与环境契约', () => {
 describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () => {
   it('用户开启自动安装后遇到跨宿主新版，后台流式下载校验解压并写入 pending active.json 待重启生效', async () => {
     // Given 支持运行时覆盖层的桌面环境（已有 v0.12.6 verified 覆盖层）与跨宿主 v0.13.0 发行包
-    const fx = makeDesktopProfile({ familyVersion: '0.12.5', hostVersion: '0.3.0-rc.1', overlayEnabled: true, platformKey: 'darwin-arm64', nodeVersion: '24.22.3' })
+    const fx = makeDesktopProfile({ familyVersion: '0.12.5', hostVersion: '0.4.0-rc.1', overlayEnabled: true, platformKey: 'darwin-arm64', nodeVersion: '24.22.3' })
     writeFile(path.join(fx.overlayDir, 'active.json'), JSON.stringify({
       schema: 1,
       version: '0.12.6',
       tag: 'v0.12.6',
-      host: '@deepseek-ai/dsh@0.3.5',
+      host: '@deepseek-ai/dsh@0.4.5',
       nodeMajor: 24,
       minNode: '24.0.0',
       runtimeDir: 'releases/v0.12.6',
@@ -182,13 +182,13 @@ describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () =
       installedAt: '2026-12-10T00:00:00.000Z',
     }))
 
-    const runtimeBytes = makeRuntimeTarGz({ host: '@deepseek-ai/dsh@0.4.0', version: '0.13.0' })
+    const runtimeBytes = makeRuntimeTarGz({ host: '@deepseek-ai/dsh@0.5.0', version: '0.13.0' })
     const runtimeFile = runtimePayloadAssetName('v0.13.0', 'darwin-arm64')
     const manifest = {
       schema: 2 as const,
       version: '0.13.0',
       tag: 'v0.13.0',
-      host: '@deepseek-ai/dsh@0.4.0',
+      host: '@deepseek-ai/dsh@0.5.0',
       generatedAt: '2026-12-15T00:00:00.000Z',
       payload: { file: payloadAssetName('v0.13.0'), sha256: 'a'.repeat(64), bytes: 10 },
       runtime: {
@@ -204,7 +204,7 @@ describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () =
     const release = {
       tag_name: 'v0.13.0',
       name: 'dsh-trading v0.13.0',
-      body: '<!-- dsh-release-notes:start -->\n- 升级底层宿主至 0.4.0\n<!-- dsh-release-notes:end -->',
+      body: '<!-- dsh-release-notes:start -->\n- 升级底层宿主至 0.5.0\n<!-- dsh-release-notes:end -->',
       html_url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.13.0',
       published_at: '2026-12-15T00:00:00.000Z',
       assets: [
@@ -300,7 +300,7 @@ describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () =
           schema: 2,
           version: '0.13.0',
           tag: 'v0.13.0',
-          host: '@deepseek-ai/dsh@0.4.0',
+          host: '@deepseek-ai/dsh@0.5.0',
           generatedAt: '2026-12-15T00:00:00.000Z',
           payload: { file: payloadAssetName('v0.13.0'), sha256: 'a'.repeat(64), bytes: 10 },
           runtime: {
@@ -332,18 +332,18 @@ describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () =
     expect(snapOld.check.latest?.manualReason).toBe('shell_unsupported')
     expect(snapOld.check.latest?.installerUrl).toBe('https://assets.example/dsh-trading-0.13.0.dmg')
     expect(snapOld.apply.phase).toBe('idle')
-    await expect(svcOldShell.apply()).rejects.toThrow(/requires host 0\.4\.0/)
+    await expect(svcOldShell.apply()).rejects.toThrow(/requires host 0\.5\.0/)
 
     expect(snapNode.check.latest?.payloadAvailable).toBe(false)
     expect(snapNode.check.latest?.manualReason).toBe('node_upgrade')
     expect(snapNode.apply.phase).toBe('idle')
-    await expect(svcNodeMismatch.apply()).rejects.toThrow(/requires host 0\.4\.0/)
+    await expect(svcNodeMismatch.apply()).rejects.toThrow(/requires host 0\.5\.0/)
   })
 
   it('用户下载到含非法顶层条目的运行时压缩包时校验拦截且不写坏 active.json', async () => {
     // Given 一个 sha256 匹配但包含非白名单顶层文件 evil.txt 的压缩包
     const fx = makeDesktopProfile({ overlayEnabled: true, platformKey: 'darwin-arm64', nodeVersion: '24.22.3' })
-    const badBytes = makeRuntimeTarGz({ host: '@deepseek-ai/dsh@0.4.0', extraUnsafeFile: true })
+    const badBytes = makeRuntimeTarGz({ host: '@deepseek-ai/dsh@0.5.0', extraUnsafeFile: true })
     const runtimeFile = runtimePayloadAssetName('v0.13.0', 'darwin-arm64')
     const fetchImpl = (async (input: RequestInfo | URL) => {
       const url = String(input instanceof Request ? input.url : input)
@@ -367,7 +367,7 @@ describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () =
             schema: 2,
             version: '0.13.0',
             tag: 'v0.13.0',
-            host: '@deepseek-ai/dsh@0.4.0',
+            host: '@deepseek-ai/dsh@0.5.0',
             generatedAt: '2026-12-15T00:00:00.000Z',
             payload: { file: payloadAssetName('v0.13.0'), sha256: 'a'.repeat(64), bytes: 10 },
             runtime: {

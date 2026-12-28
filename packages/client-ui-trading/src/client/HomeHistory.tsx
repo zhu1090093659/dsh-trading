@@ -2,22 +2,25 @@
  * Home hero-fused session history panel (portalled into [data-composer-seat]'s parent container
  * when active session is blank; hides official WorkspaceBrowser).
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactElement } from 'react'
 import { createPortal } from 'react-dom'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { SessionListState } from '@deepseek-ai/dsh-api-session-controller/client'
+import type {
+  SessionListState, SessionSearchFrame, SessionSearchItem, SessionSearchStreamRequest,
+} from '@deepseek-ai/dsh-api-session-controller/client'
 import { readJson, writeJson } from './store.ts'
 import { currentSessionId } from './current-session.ts'
-import { IconArchive, IconFork, IconMore, IconRename, IconTrash } from './icons.tsx'
+import { IconArchive, IconClose, IconFork, IconMore, IconRename, IconSearch, IconTrash } from './icons.tsx'
 import { cx } from './ui-kit.tsx'
 import css from './home-history.module.css'
 
 const OPEN_KEY = 'dshtrading.home.history.open.v1'
 const VISIBLE_ROWS = 3
+const SEARCH_DEBOUNCE_MS = 180
 const MENU_WIDTH = 152
 const MENU_HEIGHT = 118
 const WS_MENU_WIDTH = 248
-const WS_MENU_HEIGHT = 190
+const WS_MENU_HEIGHT = 226
 
 export interface HomeHistoryInjected {
   openSession(sessionId: string): void
@@ -26,6 +29,8 @@ export interface HomeHistoryInjected {
   forkSession(sessionId: string): void
   archiveSession(sessionId: string): void
   deleteWorkspace(workspaceId: string): Promise<void>
+  editWorkspace?(workspaceId: string): void
+  searchSessions?(request: SessionSearchStreamRequest, signal: AbortSignal): AsyncIterable<SessionSearchFrame>
 }
 
 export type HomeHistoryProps = PropsRuntime<'sidebar.workspaces'> & PropsLocale<'dshtrading.market'> & InjectFace<HomeHistoryInjected> & {
@@ -35,6 +40,29 @@ export type HomeHistoryProps = PropsRuntime<'sidebar.workspaces'> & PropsLocale<
 interface WorkspaceRow { workspaceId: string; title: string; sessionIds: string[] }
 interface MenuState { sessionId: string; title: string; x: number; y: number }
 interface WorkspaceMenuState { workspaceId: string; title: string; x: number; y: number; pending: boolean; error: string | null }
+type SearchState = { status: 'idle' | 'loading' | 'ready' | 'unavailable'; items: SessionSearchItem[] }
+const INITIAL_SEARCH: SearchState = { status: 'idle', items: [] }
+
+function renderSnippet(snippet: string, highlights: SessionSearchItem['highlights']) {
+  if (highlights.length === 0) return snippet
+  const spans = highlights
+    .map(([rawStart, rawEnd]) => [Math.max(0, rawStart), Math.min(snippet.length, rawEnd)] as const)
+    .filter(([start, end]) => start < end)
+    .sort((a, b) => a[0] - b[0])
+  if (spans.length === 0) return snippet
+  const parts: Array<string | ReactElement> = []
+  let cursor = 0
+  for (let i = 0; i < spans.length; i++) {
+    const [rawStart, end] = spans[i]!
+    const start = Math.max(cursor, rawStart)
+    if (start >= end) continue
+    if (start > cursor) parts.push(snippet.slice(cursor, start))
+    parts.push(<mark key={i} className={css.searchMark}>{snippet.slice(start, end)}</mark>)
+    cursor = end
+  }
+  if (cursor < snippet.length) parts.push(snippet.slice(cursor))
+  return parts.length > 0 ? parts : snippet
+}
 
 function byIdLookup(byId: SessionListState['byId'], id: string) {
   return (byId as Record<string, SessionListState['byId'][keyof SessionListState['byId']] | undefined>)[id]
@@ -58,7 +86,7 @@ const ChevronSvg = () => (
 )
 
 export function HomeHistory(props: HomeHistoryProps) {
-  const { t, useWorkspaces, openSession, startNewSession, renameSession, forkSession, archiveSession, deleteWorkspace } = props
+  const { t, useWorkspaces, openSession, startNewSession, renameSession, forkSession, archiveSession, deleteWorkspace, editWorkspace, searchSessions } = props
   const sessions = props.useSessions!((v: SessionListState) => v)
   const workspaces = useWorkspaces(v => v) as { items: Array<{ workspaceId?: unknown; title?: unknown; sessionIds?: unknown }>; archivedSessionIds?: string[] }
   const [open, setOpen] = useState(() => readJson<boolean>(OPEN_KEY, true))
@@ -68,8 +96,12 @@ export function HomeHistory(props: HomeHistoryProps) {
   const [menu, setMenu] = useState<MenuState | null>(null)
   const [wsMenu, setWsMenu] = useState<WorkspaceMenuState | null>(null)
   const [renaming, setRenaming] = useState<{ sessionId: string; value: string } | null>(null)
+  const [query, setQuery] = useState('')
+  const [search, setSearch] = useState<SearchState>(INITIAL_SEARCH)
   const menuRef = useRef<HTMLDivElement | null>(null)
   const wsMenuRef = useRef<HTMLDivElement | null>(null)
+  const searchSeqRef = useRef(0)
+  const abortRef = useRef<AbortController | null>(null)
 
   const openMenuAt = (sessionId: string, title: string, x: number, y: number): void => {
     setMenu({ sessionId, title, x: Math.max(8, Math.min(x, window.innerWidth - MENU_WIDTH - 8)), y: Math.max(8, Math.min(y, window.innerHeight - MENU_HEIGHT - 8)) })
@@ -114,6 +146,59 @@ export function HomeHistory(props: HomeHistoryProps) {
 
   const currentId = currentSessionId(sessions)
   const blank = currentId !== undefined && byIdLookup(sessions.byId, currentId)?.blank === true
+
+  useEffect(() => {
+    const trimmed = query.trim()
+    if (!open || searchSessions === undefined || trimmed === '') {
+      abortRef.current?.abort()
+      abortRef.current = null
+      searchSeqRef.current += 1
+      setSearch(INITIAL_SEARCH)
+      return
+    }
+    const seq = ++searchSeqRef.current
+    setSearch({ status: 'loading', items: [] })
+    let controller: AbortController | null = null
+    const timer = setTimeout(() => {
+      if (seq !== searchSeqRef.current) return
+      controller = new AbortController()
+      abortRef.current = controller
+      void (async () => {
+        const acc: SessionSearchItem[] = []
+        const seen = new Set<string>()
+        let settled = false
+        try {
+          for await (const frame of searchSessions({ query: trimmed, archived: 'exclude' }, controller.signal)) {
+            if (controller.signal.aborted || seq !== searchSeqRef.current) return
+            if (frame.type === 'matches') {
+              const prevLen = acc.length
+              for (const item of frame.items) {
+                if (seen.has(item.sessionId)) continue
+                seen.add(item.sessionId)
+                acc.push(item)
+              }
+              if (acc.length !== prevLen) setSearch({ status: 'loading', items: [...acc] })
+            } else if (frame.type === 'done') {
+              settled = true
+              setSearch(frame.available ? { status: 'ready', items: [...acc] } : { status: 'unavailable', items: [] })
+            }
+          }
+          if (!settled && !controller.signal.aborted && seq === searchSeqRef.current) {
+            setSearch({ status: 'ready', items: [...acc] })
+          }
+        } catch {
+          if (controller.signal.aborted || seq !== searchSeqRef.current) return
+          setSearch({ status: 'unavailable', items: [] })
+        }
+      })()
+    }, SEARCH_DEBOUNCE_MS)
+    return () => {
+      clearTimeout(timer)
+      controller?.abort()
+      if (abortRef.current === controller) abortRef.current = null
+      searchSeqRef.current += 1
+    }
+  }, [open, query, searchSessions])
 
   useEffect(() => { if (currentId === undefined && sessions.phase === 'ready') startNewSession() }, [currentId, sessions.phase, startNewSession])
   useEffect(() => { if (readJson<boolean>(OPEN_KEY, true) !== open) writeJson(OPEN_KEY, open) }, [open])
@@ -283,9 +368,69 @@ export function HomeHistory(props: HomeHistoryProps) {
               </button>
             )}
           </div>
+          {open && searchSessions !== undefined && (
+            <div className={css.searchBar}>
+              <span className={css.searchIcon}><IconSearch size={12} /></span>
+              <input
+                type="search"
+                className={css.searchInput}
+                value={query}
+                placeholder={t('browser.search.placeholder')}
+                aria-label={t('browser.search.placeholder')}
+                onChange={e => setQuery(e.target.value)}
+                onKeyDown={e => {
+                  if (e.key === 'Escape' && query !== '') {
+                    e.preventDefault()
+                    e.stopPropagation()
+                    setQuery('')
+                  }
+                }}
+              />
+              {query !== '' && (
+                <button type="button" className={css.searchClear} aria-label={t('browser.search.clear')} onClick={() => setQuery('')}>
+                  <IconClose size={11} />
+                </button>
+              )}
+            </div>
+          )}
           {open && (
             <div id="dshtrading-home-history" className={css.list}>
-              {historyRows.length === 0 ? <div className={css.empty}>{t('browser.historyEmpty')}</div> : visibleRows.map(row => {
+              {search.status !== 'idle' ? (
+                search.status === 'unavailable' ? (
+                  <div className={css.empty} role="status">{t('browser.search.unavailable')}</div>
+                ) : (
+                  <>
+                    {search.items.map(item => {
+                      const known = byIdLookup(sessions.byId, item.sessionId)
+                      const label = known?.displayTitle || item.title || item.sessionId
+                      return (
+                        <button
+                          key={item.sessionId}
+                          type="button"
+                          className={css.searchRow}
+                          data-current={item.sessionId === currentId ? 'true' : undefined}
+                          title={label}
+                          onClick={() => openSession(item.sessionId)}
+                        >
+                          <span className={css.searchTitleLine}>
+                            <span className={css.dot} data-running={known?.running ? 'true' : undefined} />
+                            <span className={css.title}>{label}</span>
+                          </span>
+                          {item.snippet !== '' && (
+                            <span className={css.searchSnippet}>{renderSnippet(item.snippet, item.highlights)}</span>
+                          )}
+                        </button>
+                      )
+                    })}
+                    {search.status === 'loading' && (
+                      <div className={css.empty} role="status">{t('browser.search.loading')}</div>
+                    )}
+                    {search.status === 'ready' && search.items.length === 0 && (
+                      <div className={css.empty} role="status">{t('browser.search.empty')}</div>
+                    )}
+                  </>
+                )
+              ) : historyRows.length === 0 ? <div className={css.empty}>{t('browser.historyEmpty')}</div> : visibleRows.map(row => {
                 const renameState = renaming !== null && renaming.sessionId === row.id ? renaming : null
                 return (
                   <div
@@ -323,7 +468,7 @@ export function HomeHistory(props: HomeHistoryProps) {
               })}
             </div>
           )}
-          {open && historyRows.length > VISIBLE_ROWS && (
+          {open && search.status === 'idle' && historyRows.length > VISIBLE_ROWS && (
             <button type="button" className={css.more} aria-expanded={expanded} onClick={() => setExpanded(v => !v)}>
               <ChevronSvg />
               {expanded ? t('browser.showLess') : t('browser.showMore').replace('{n}', String(historyRows.length - VISIBLE_ROWS))}
@@ -338,6 +483,17 @@ export function HomeHistory(props: HomeHistoryProps) {
           )}
           {wsMenu !== null && (
             <div ref={wsMenuRef} className={css.menu} role="menu" style={{ left: wsMenu.x, top: wsMenu.y, width: WS_MENU_WIDTH }}>
+              {editWorkspace !== undefined && (
+                <>
+                  <button
+                    type="button" role="menuitem" className={css.menuItem} disabled={wsMenu.pending}
+                    onClick={() => { const id = wsMenu.workspaceId; setWsMenu(null); editWorkspace(id) }}
+                  >
+                    <IconRename size={13} />{t('browser.ws.edit')}
+                  </button>
+                  <div className={css.menuSep} role="separator" />
+                </>
+              )}
               <div className={css.wsDesc} role="note">{t('browser.ws.delete.desc').replace('{name}', wsMenu.title)}</div>
               {wsMenu.pending && <div className={css.wsStatus} role="status">{t('browser.ws.delete.pending')}</div>}
               {wsMenu.error !== null && <div className={css.wsError} role="alert">{wsMenu.error}</div>}

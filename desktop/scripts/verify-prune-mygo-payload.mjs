@@ -351,7 +351,7 @@ console.log('prune-mygo-payload: fixture cases');
     const reportFile = path.join(root, 'prune-report.json');
     const dry = spawnSync(process.execPath, [modulePath, '--platform', 'darwin-arm64', '--root', root, '--dry-run', '--report', reportFile], { encoding: 'utf8' });
     check('--dry-run exits 0', dry.status === 0, dry.stderr);
-    check('--dry-run says what it would remove', /platform packages: 41 mapped, 7 removed/.test(dry.stdout) && /unused DSH builtins: 90 mapped, 3 removed/.test(dry.stdout), dry.stdout);
+    check('--dry-run says what it would remove', /platform packages: 41 mapped, 7 removed/.test(dry.stdout) && /unused DSH builtins: 85 mapped, 3 removed/.test(dry.stdout), dry.stdout);
     check('--dry-run announces it removed nothing', /dry run: nothing was removed/.test(dry.stdout));
     check('--dry-run writes the report', JSON.parse(fs.readFileSync(reportFile, 'utf8')).totals.entries === 11);
     check('--dry-run leaves the payload alone', fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/libreoffice-kit-win32-x64')));

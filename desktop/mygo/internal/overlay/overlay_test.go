@@ -50,7 +50,7 @@ func writeActiveRecord(t *testing.T, home string, rec Record) {
 }
 
 func TestSelectUsesBundledWhenNoActiveOverlay(t *testing.T) {
-	bundled := makeBundled(t, "v24.22.3", "@deepseek-ai/dsh@0.3.0-rc.1")
+	bundled := makeBundled(t, "v24.22.3", "@deepseek-ai/dsh@0.4.0-rc.1")
 	home := filepath.Join(t.TempDir(), "home-trading")
 
 	got := Select(bundled, home, "0.12.5", nil)
@@ -63,15 +63,15 @@ func TestSelectUsesBundledWhenNoActiveOverlay(t *testing.T) {
 }
 
 func TestSelectPendingVerifyAndPruneObsolete(t *testing.T) {
-	bundled := makeBundled(t, "v24.22.3", "@deepseek-ai/dsh@0.3.0-rc.1")
+	bundled := makeBundled(t, "v24.22.3", "@deepseek-ai/dsh@0.4.0-rc.1")
 	home := filepath.Join(t.TempDir(), "home-trading")
-	prevDir := makeRelease(t, home, "v0.12.6", "@deepseek-ai/dsh@0.3.5")
-	nextDir := makeRelease(t, home, "v0.13.0", "@deepseek-ai/dsh@0.4.0")
+	prevDir := makeRelease(t, home, "v0.12.6", "@deepseek-ai/dsh@0.4.5")
+	nextDir := makeRelease(t, home, "v0.13.0", "@deepseek-ai/dsh@0.5.0")
 	writeActiveRecord(t, home, Record{
-		Schema: Schema, Version: "0.13.0", Tag: "v0.13.0", Host: "@deepseek-ai/dsh@0.4.0",
+		Schema: Schema, Version: "0.13.0", Tag: "v0.13.0", Host: "@deepseek-ai/dsh@0.5.0",
 		NodeMajor: 24, MinNode: "24.0.0", RuntimeDir: "releases/v0.13.0", Status: StatusPending, BootAttempts: 0,
 		Previous: &Record{
-			Version: "0.12.6", Tag: "v0.12.6", Host: "@deepseek-ai/dsh@0.3.5",
+			Version: "0.12.6", Tag: "v0.12.6", Host: "@deepseek-ai/dsh@0.4.5",
 			NodeMajor: 24, MinNode: "24.0.0", RuntimeDir: "releases/v0.12.6", Status: StatusVerified,
 		},
 	})
@@ -102,15 +102,15 @@ func TestSelectPendingVerifyAndPruneObsolete(t *testing.T) {
 }
 
 func TestRollbackPendingRestoresPreviousVerifiedOverlay(t *testing.T) {
-	bundled := makeBundled(t, "v24.22.3", "@deepseek-ai/dsh@0.3.0-rc.1")
+	bundled := makeBundled(t, "v24.22.3", "@deepseek-ai/dsh@0.4.0-rc.1")
 	home := filepath.Join(t.TempDir(), "home-trading")
-	prevDir := makeRelease(t, home, "v0.13.0", "@deepseek-ai/dsh@0.4.0")
-	badDir := makeRelease(t, home, "v0.14.0", "@deepseek-ai/dsh@0.5.0")
+	prevDir := makeRelease(t, home, "v0.13.0", "@deepseek-ai/dsh@0.5.0")
+	badDir := makeRelease(t, home, "v0.14.0", "@deepseek-ai/dsh@0.6.0")
 	writeActiveRecord(t, home, Record{
-		Schema: Schema, Version: "0.14.0", Tag: "v0.14.0", Host: "@deepseek-ai/dsh@0.5.0",
+		Schema: Schema, Version: "0.14.0", Tag: "v0.14.0", Host: "@deepseek-ai/dsh@0.6.0",
 		NodeMajor: 24, RuntimeDir: "releases/v0.14.0", Status: StatusPending, BootAttempts: 1,
 		Previous: &Record{
-			Version: "0.13.0", Tag: "v0.13.0", Host: "@deepseek-ai/dsh@0.4.0",
+			Version: "0.13.0", Tag: "v0.13.0", Host: "@deepseek-ai/dsh@0.5.0",
 			NodeMajor: 24, RuntimeDir: "releases/v0.13.0", Status: StatusVerified,
 		},
 	})
@@ -132,12 +132,12 @@ func TestRollbackPendingRestoresPreviousVerifiedOverlay(t *testing.T) {
 }
 
 func TestSelectRejectsExhaustedNodeMismatchTraversalAndSuperseded(t *testing.T) {
-	bundled := makeBundled(t, "v24.22.3", "@deepseek-ai/dsh@0.3.0-rc.1")
+	bundled := makeBundled(t, "v24.22.3", "@deepseek-ai/dsh@0.4.0-rc.1")
 
 	hExhausted := filepath.Join(t.TempDir(), "h1-trading")
-	makeRelease(t, hExhausted, "v0.13.0", "@deepseek-ai/dsh@0.4.0")
+	makeRelease(t, hExhausted, "v0.13.0", "@deepseek-ai/dsh@0.5.0")
 	writeActiveRecord(t, hExhausted, Record{
-		Schema: Schema, Version: "0.13.0", Tag: "v0.13.0", Host: "@deepseek-ai/dsh@0.4.0",
+		Schema: Schema, Version: "0.13.0", Tag: "v0.13.0", Host: "@deepseek-ai/dsh@0.5.0",
 		NodeMajor: 24, RuntimeDir: "releases/v0.13.0", Status: StatusPending, BootAttempts: MaxPendingBootAttempts,
 	})
 	if got := Select(bundled, hExhausted, "0.12.5", nil); got.Source != SourceBundled {
@@ -145,9 +145,9 @@ func TestSelectRejectsExhaustedNodeMismatchTraversalAndSuperseded(t *testing.T) 
 	}
 
 	hNode := filepath.Join(t.TempDir(), "h2-trading")
-	makeRelease(t, hNode, "v0.13.0", "@deepseek-ai/dsh@0.4.0")
+	makeRelease(t, hNode, "v0.13.0", "@deepseek-ai/dsh@0.5.0")
 	writeActiveRecord(t, hNode, Record{
-		Schema: Schema, Version: "0.13.0", Tag: "v0.13.0", Host: "@deepseek-ai/dsh@0.4.0",
+		Schema: Schema, Version: "0.13.0", Tag: "v0.13.0", Host: "@deepseek-ai/dsh@0.5.0",
 		NodeMajor: 26, RuntimeDir: "releases/v0.13.0", Status: StatusVerified,
 	})
 	if got := Select(bundled, hNode, "0.12.5", nil); got.Source != SourceBundled {
@@ -156,7 +156,7 @@ func TestSelectRejectsExhaustedNodeMismatchTraversalAndSuperseded(t *testing.T) 
 
 	hTraversal := filepath.Join(t.TempDir(), "h3-trading")
 	writeActiveRecord(t, hTraversal, Record{
-		Schema: Schema, Version: "0.13.0", Tag: "v0.13.0", Host: "@deepseek-ai/dsh@0.4.0",
+		Schema: Schema, Version: "0.13.0", Tag: "v0.13.0", Host: "@deepseek-ai/dsh@0.5.0",
 		NodeMajor: 24, RuntimeDir: "../escape", Status: StatusVerified,
 	})
 	if got := Select(bundled, hTraversal, "0.12.5", nil); got.Source != SourceBundled {
@@ -164,9 +164,9 @@ func TestSelectRejectsExhaustedNodeMismatchTraversalAndSuperseded(t *testing.T) 
 	}
 
 	hSuperseded := filepath.Join(t.TempDir(), "h4-trading")
-	relDir := makeRelease(t, hSuperseded, "v0.13.0", "@deepseek-ai/dsh@0.4.0")
+	relDir := makeRelease(t, hSuperseded, "v0.13.0", "@deepseek-ai/dsh@0.5.0")
 	writeActiveRecord(t, hSuperseded, Record{
-		Schema: Schema, Version: "0.13.0", Tag: "v0.13.0", Host: "@deepseek-ai/dsh@0.4.0",
+		Schema: Schema, Version: "0.13.0", Tag: "v0.13.0", Host: "@deepseek-ai/dsh@0.5.0",
 		NodeMajor: 24, RuntimeDir: "releases/v0.13.0", Status: StatusVerified,
 	})
 	got := Select(bundled, hSuperseded, "0.13.1", nil)

@@ -111,6 +111,69 @@ export function isPortableName(name: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*$/.test(name)
 }
 
+export interface BatchRunResultLike {
+  readonly value?: unknown
+  readonly output?: unknown
+  readonly outputTruncated?: boolean | undefined
+  readonly logs?: unknown
+  readonly error?: { readonly kind?: string; readonly message?: string } | undefined
+  readonly failure?: { readonly kind?: string; readonly message?: string } | undefined
+}
+
+function extractCapturedOutput(output: unknown): string {
+  if (!Array.isArray(output)) return ''
+  let text = ''
+  for (const entry of output) {
+    if (typeof entry === 'string') {
+      text += entry
+    } else if (
+      entry !== null
+      && typeof entry === 'object'
+      && (entry as { type?: unknown }).type === 'text'
+      && typeof (entry as { text?: unknown }).text === 'string'
+    ) {
+      text += (entry as { text: string }).text
+    }
+  }
+  return text
+}
+
+/**
+ * 把 `@deepseek-ai/dsh-ptc-runtime-node` 0.4.0 `scoped-repl` 的运行结果折叠为工具 JSON 字符串：
+ * - 优先保留最终表达式的 `value`；
+ * - 若有 `console.log`/`inspect` 捕获文本则附带 `output`（并在无 `value` 时回退透传，避免日志丢失）；
+ * - 失败时返回结构化 `{ ok: false, failure, message }`。
+ */
+export function formatBatchRunResult(result: BatchRunResultLike): string {
+  const failure = result.error ?? result.failure
+  if (failure !== undefined) {
+    return JSON.stringify({
+      ok: false,
+      failure: failure.kind ?? 'unknown',
+      message: failure.message ?? 'batch program failed',
+    })
+  }
+  const captured = extractCapturedOutput(result.output)
+  const truncated = result.outputTruncated === true
+  if (result.value !== undefined) {
+    return JSON.stringify({
+      ok: true,
+      value: result.value,
+      ...(captured.length > 0 ? { output: captured } : {}),
+      ...(truncated ? { outputTruncated: true } : {}),
+    })
+  }
+  if (captured.length > 0) {
+    return JSON.stringify({
+      ok: true,
+      value: null,
+      output: captured,
+      ...(truncated ? { outputTruncated: true } : {}),
+    })
+  }
+  return JSON.stringify({ ok: true, value: null })
+}
+
 export function apply(ctx: Context, _config: unknown): void {
   const tools = ctx.tools as unknown as {
     getAll(scope?: unknown): readonly ToolSchemaLike[]
@@ -121,13 +184,7 @@ export function apply(ctx: Context, _config: unknown): void {
     language: string
     executionInstructions: string
     resolve(request: unknown): unknown
-    run(spec: unknown): Promise<{
-      value?: unknown
-      output?: unknown
-      logs?: unknown
-      error?: { kind?: string; message?: string }
-      failure?: { kind?: string; message?: string }
-    }>
+    run(spec: unknown): Promise<BatchRunResultLike>
   } | undefined
 
   if (ptc === undefined) return
@@ -137,8 +194,9 @@ export function apply(ctx: Context, _config: unknown): void {
     name: 'trading_batch',
     description:
       'Run one short TypeScript program that calls MANY trading tools in a single step, instead of one round-trip per tool. '
-      + `Every tool you can see is bound as \`${BINDING_GLOBAL}.<toolName>(args)\` and returns JSON; the program runs as an `
-      + 'async function body, so top-level await works and the top-level `return` value comes back as the result. '
+      + `Every tool you can see is bound as \`${BINDING_GLOBAL}.<toolName>(args)\` and returns JSON; the program runs in strict `
+      + '`scoped-repl` mode, so top-level `await` works, top-level `return` is forbidden (SyntaxError), and the final expression '
+      + 'becomes `value` (parenthesize object literals: `({ a, b })`; `console.log`/`inspect` output is captured in `output`). '
       + 'Use it for fan-out work: quote several markets, pull klines for a list of symbols, cross-read fundamentals, '
       + 'collect news for a basket — anything that would otherwise be N sequential tool calls. '
       + 'Sub-calls run through the SAME pipeline as a direct call: approval gates, guards and tool-call logging all apply, '
@@ -149,9 +207,10 @@ export function apply(ctx: Context, _config: unknown): void {
         type: 'string',
         required: true,
         description:
-          'TypeScript program body. Tools are reachable as tools.<toolName>(args). Top-level await and a top-level '
-          + 'return are supported; the return value must be JSON-serializable. Example: '
-          + "const [a,b] = await Promise.all([tools.cn_get_ticker({symbol:'002714'}), tools.hk_get_ticker({symbol:'02714'})]); return {a,b}",
+          'TypeScript program evaluated in strict scoped-repl mode. Tools are reachable as tools.<toolName>(args). '
+          + 'Top-level await is supported; do NOT use top-level return (throws SyntaxError). Put the JSON-serializable '
+          + 'result as the final expression (parenthesize object literals). Example: '
+          + "const [a,b] = await Promise.all([tools.cn_get_ticker({symbol:'002714'}), tools.hk_get_ticker({symbol:'02714'})]); ({a,b})",
       },
       timeoutMs: {
         type: 'number',
@@ -206,15 +265,7 @@ export function apply(ctx: Context, _config: unknown): void {
       }
       const spec = ptc.resolve(request)
       const result = await ptc.run(spec)
-      const failure = result.error ?? result.failure
-      if (failure !== undefined) {
-        return JSON.stringify({
-          ok: false,
-          failure: failure.kind ?? 'unknown',
-          message: failure.message ?? 'batch program failed',
-        })
-      }
-      return JSON.stringify({ ok: true, value: result.value ?? null })
+      return formatBatchRunResult(result)
     },
   }))
 }

@@ -21,7 +21,13 @@ export const PRESET_IDS = ['trader', 'instrument-researcher', 'risk-reviewer', '
 export interface MarketContribution { market: Market; traderRows: string }
 /** One child Cordis row inside a PresetDefinition (structural subset of the
  *  loader EntryOptions shape the registry validates via entryListProblem). */
-export interface PresetRow { id: string; name: string; config?: Record<string, unknown> }
+export interface PresetRow {
+  id: string
+  name: string
+  group?: boolean
+  isolate?: Record<string, true | string>
+  config?: Record<string, unknown> | PresetRow[]
+}
 const EVIDENCE = 'Before any formal analysis, proactively call knowledge_search first; for broad themes, run knowledge_graph first and then drill down by cluster; use knowledge_get to read full card text. If nothing matches, state plainly "no relevant knowledge-base entries". Cards are only leads to opinions — cite the card id, updatedAt and the source material\'s publish time; they never replace primary disclosures. After confirming market, symbol and the routing_get route, proactively call this project\'s *_get_ticker, *_get_klines, *_get_news and *_get_fundamentals tools for that market without waiting for the user to ask. cn_get_news / hk_get_news include announcements — check primary disclosures first, then cross-check news and fundamentals; when no standalone announcement tool exists, never invent tool names. Only when project tools are missing, failing, or evidence is insufficient, supplement with external search, stating the degradation reason and the gap; never treat "unavailable" as "no news". Label data source, data time, currency and units; distinguish facts, inferences and scenarios; never conclude from charts alone. Load company-analysis for stocks and crypto-instrument-analysis for crypto (per the session skill catalog). Conclusions are not investment advice.'
 // 证据契约（2026-09-16 owner 定调）：结论必须可回看。三字段 = 来源等级 / 判定 / 锚点，
 // 与「可证伪 Claim + 只引用已登记 Evidence」的尽调纪律同源，收敛原先并存的五套刻度
@@ -261,6 +267,29 @@ export function composePresets(contributions: readonly MarketContribution[]): Pr
     const instructionsRow: PresetRow[] = [
       { id: 'dsh-trading-agent-instructions', name: '@deepseek-ai/dsh-agent-instructions', config: { maxBytes: 65536 } },
     ]
+    const progressUpdatesRow: PresetRow[] = [
+      { id: 'dsh-trading-progress-updates', name: '@deepseek-ai/dsh-progress-updates' },
+    ]
+    const timeContextRow: PresetRow[] = [
+      { id: 'dsh-trading-time-context', name: '@deepseek-ai/dsh-time-context' },
+    ]
+    const compactionRow: PresetRow[] = [
+      {
+        id: 'dsh-trading-compaction',
+        name: 'cordis:group',
+        group: true,
+        isolate: { compaction: true, toolResultPruner: true },
+        config: [
+          { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic' },
+          { id: 'command-compact', name: '@deepseek-ai/dsh-command-compact' },
+          {
+            id: 'tool-result-pruner',
+            name: '@deepseek-ai/dsh-compaction-tool-result-pruner',
+            config: { thresholdChars: 8192, headChars: 4096, tailChars: 1024 },
+          },
+        ],
+      },
+    ]
     return {
       // `prefix` (required since the 0.1.5 persona schema; was `text` before) carries
       // the role persona into the DEPLOYMENT_PERSONA_PREFIX system-prompt section.
@@ -271,6 +300,9 @@ export function composePresets(contributions: readonly MarketContribution[]): Pr
       plugins: [
         { id: 'persona', name: '@deepseek-ai/dsh-persona', config: { prefix: persona } },
         ...instructionsRow,
+        ...progressUpdatesRow,
+        ...timeContextRow,
+        ...compactionRow,
         ...roleSkills,
         ...marketBlock,
         ...readOnly,

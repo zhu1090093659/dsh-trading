@@ -51,6 +51,42 @@
 }
 .menuItem svg { flex: none; opacity: 0.7; }
 .menuItem:hover { background: var(--dsw-futu-bg-surface-hover); }
+.menuSep { height: 1px; margin: 4px 6px; background: var(--dshtrading-fusion-border, var(--dsw-futu-border-subtle)); }
+.searchBar {
+  display: flex; align-items: center; gap: 6px; margin: 0 8px 6px; padding: 4px 8px;
+  border-radius: var(--dsw-futu-radius-md);
+  border: 1px solid var(--dshtrading-fusion-border, var(--dsw-futu-border-subtle));
+  background: var(--dsw-futu-bg-surface);
+}
+.searchBar:focus-within { border-color: var(--dsw-futu-border-active); }
+.searchIcon { flex: none; display: flex; opacity: 0.5; }
+.searchInput {
+  appearance: none; -webkit-appearance: none; flex: 1; min-width: 0; border: none; background: transparent;
+  color: inherit; font: inherit; font-size: 12px; padding: 0; outline: none;
+}
+.searchInput::-webkit-search-cancel-button { -webkit-appearance: none; appearance: none; }
+.searchInput::placeholder { color: inherit; opacity: 0.45; }
+.searchClear {
+  appearance: none; border: none; background: transparent; color: inherit; width: 16px; height: 16px; padding: 0;
+  border-radius: var(--dsw-futu-radius-sm); cursor: pointer; display: flex; align-items: center; justify-content: center;
+  opacity: 0.5;
+}
+.searchClear:hover { opacity: 1; background: var(--dsw-futu-bg-surface-hover); }
+.searchRow {
+  appearance: none; border: none; background: transparent; color: inherit; font: inherit; width: 100%; box-sizing: border-box;
+  padding: 5px 8px; border-radius: var(--dsw-futu-radius-md); cursor: pointer; text-align: left;
+  display: flex; flex-direction: column; gap: 2px;
+}
+.searchRow:hover { background: var(--dsw-futu-bg-surface-hover); }
+.searchRow[data-current='true'] { background: var(--dsw-futu-accent-subtle); font-weight: 600; }
+.searchTitleLine { display: flex; align-items: center; gap: 7px; font-size: 12.5px; min-width: 0; }
+.searchSnippet {
+  padding-left: 14px; font-size: 11px; line-height: 15px; opacity: 0.65;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 400;
+}
+.searchMark {
+  background: var(--dsw-futu-accent-subtle); color: inherit; border-radius: 2px; padding: 0 2px; font-weight: 600;
+}
 .wsDesc { padding: 4px 8px 8px; font-size: 12px; line-height: 18px; opacity: 0.75; }
 .wsStatus { padding: 0 8px 6px; font-size: 12px; line-height: 18px; opacity: 0.6; }
 .wsError { padding: 0 8px 6px; font-size: 12px; line-height: 18px; color: var(--dsw-futu-up); word-break: break-all; }

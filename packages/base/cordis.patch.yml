@@ -40,7 +40,7 @@
       name: '@dshtrading/base'
 
     # 官方内置可选/按需/连接器组合包裁减策略（2026-12-15）：在宿主 pluginManager 边界
-    # 过滤并拦截 24 个不适合交易终端的官方组合包（插件管理页、详情、启停与安装全链路生效）；
+    # 过滤并拦截 22 个不适合交易终端的官方组合包（插件管理页、详情、启停与安装全链路生效）；
     # 软注入 pluginManager，无 profileContext 时静默待机，不阻塞 headless/bot 启动。
     - id: dsh-trading-builtin-policy
       name: '@dshtrading/base/builtin-policy'
@@ -185,13 +185,13 @@
   config:
     default: master
 
-# ── 裁减 dsh-base 不适合交易终端的 17 条默认内置行（2026-12-15） ──────────────────
+# ── 裁减 dsh-base 不适合交易终端的 16 条默认内置行（2026-12-28 对齐 0.4.0-rc.1） ──────────
 # 仅覆盖 @deepseek-ai/dsh-base 自身插入的行（Web 与 headless 宿主均存在，零告警）；
-# 仅属于 dsh-web-app 的 44 条行归 @dshtrading/gui 裁减，避免 headless 启动打印未命中告警。
+# 仅属于 dsh-web-app 的 45 条行归 @dshtrading/gui 裁减，避免 headless 启动打印未命中告警。
 # 注：ptc-runtime（@deepseek-ai/dsh-ptc-runtime-node）保留，供 7 个交易预设挂载的
-# dsh-trading-tool-batch（trading_batch 批量工具编排）消费；仅裁减 workflow-ptc / tool-workflow。
+# dsh-trading-tool-batch（trading_batch 批量工具编排）消费。
 #
-# 1) 交易预设未挂载的官方 Agent 子系统：Agent Teams / Goal / Plan / PTC Workflow / User Questions
+# 1) 交易预设未挂载的官方 Agent 子系统与被裁辅助槽位：Agent Teams / Goal / Plan / User Questions / Auto-Review
 - id: agent-team
   disabled: true
 - id: tool-agent-team
@@ -206,11 +206,9 @@
   disabled: true
 - id: plan-mode
   disabled: true
-- id: workflow-ptc
-  disabled: true
-- id: tool-workflow
-  disabled: true
 - id: user-questions
+  disabled: true
+- id: auxiliary-model-auto-review
   disabled: true
 # 2) 官方遥测、产品反馈与随 API 回传会话日志/插件清单
 - id: otel
