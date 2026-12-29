@@ -405,7 +405,7 @@ run_verdict() {
   real="$(cd "$(dirname "$app")" && pwd -P)/$(basename "$app")"
   rm -rf "$home" "$socket" "$out" "$err" "$windows" "$errout"
   mkdir -p "$home"
-  if ! open -n --env "DSH_HOME=$home" --env DSH_DESKTOP_NO_ATTACH=1 \
+  if ! open -n --env "DSH_HOME=$home" \
     --env "MYGO_AUTOMATION=$socket" --stdout "$out" --stderr "$err" "$app" 2>"$work/open.err"; then
     echo "unavailable: open failed ($(head -1 "$work/open.err"))"
     return

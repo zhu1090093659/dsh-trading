@@ -98,6 +98,10 @@ Status: implemented
 - **P5 `mygo/apptest` 无头测试落地**：新增 `desktop/mygo/internal/shell/apptest_test.go`（`apptest.Run(m)`），在不依赖显示服务器的条件下实测 `RevealLog`（正常/失败/缺文件）与 `OpenVCRedistDownload`；同步补充 `OnConsoleMessage`、`HighRefreshRate`/`ThrottlingOff` 与 `onRenderProcessGone` 预算恢复单测。
 - **P6 文档与 `plugins/automation` 发现机制同步**：`v1.0.0-beta.15+` 起，在保留 `MYGO_INSPECTOR=1` 的桌面发布包中若未设置 `MYGO_AUTOMATION`，`plugins/automation` 会在用户私有目录（Unix `0700`/`0600`、Windows 私有 DACL、退出即删）发布发现 socket 供 `mygo-automation list`/`open --pid` 连接；显式设置 `MYGO_AUTOMATION` 则绑定该路径并退出发现，`--no-agent-channel`（`-tags mygo_noinspector`）仍完全剔除该插件。已同步更新 `automation.go`、`desktop/README{,.zh}.md`、`dsh-trading-release` 技能及打包脚本注释（`cmd/mygo/resources.go` 第 511、683、960 行仍原生打包嵌套点文件并跳过隐藏目录与系统垃圾文件）。
 
+2026-12-29 移除遗留的 3080 端口浏览器移交探测（修复 Electron 时期 `039f801c` 在迁入 `mygo` 时回潮）：
+- `desktop/mygo/internal/attach` 与 `shell.Run()` 中的 `attach.Decide` / `ProbeHTTP("http://127.0.0.1:3080/")` 及 `DSH_DESKTOP_NO_ATTACH` 已全部删除；原探测只要 `127.0.0.1:3080` 返回任意 `< 500` 响应（如本机另一台 `dsh` / `dsh web` 实例）就会向系统浏览器打开无 token 的 `http://127.0.0.1:3080/`（落入“连接到此 Host”认证页）并立即退出桌面壳。
+- 桌面壳启动逻辑收口为 `(*Shell).onReady(startBoot func())`：始终持有 `mygo.Power.KeepRunning`、在空闲回环端口自启独立 `~/.dsh-trading` 的 `trading-web` 宿主（重复启动由 `RequestSingleInstanceLock` + `OnSecondInstance` 聚焦现有窗口），并由 `internal/shell/apptest_test.go` 的 `TestOnReadyAlwaysStartsBundledHostWithoutOpeningBrowser` 回归守护。同步清理 `desktop/scripts/build-mygo-mac.sh` 与 `desktop/README{,.zh}.md` 中的 `DSH_DESKTOP_NO_ATTACH` 与 `internal/attach` 描述。
+
 ## Alternatives considered
 
 - **直接移除 Electron 壳单轨切换**：Electron 壳退役及 Windows 分支尚未落地，直接移除现有 Electron 壳会破坏当前桌面端交付链路，因此采用 `desktop/mygo/` 与 Electron 并存（含 `desktop-release.yml` 双轨同批打包），Electron 退役条件是对齐验收通过后单独一张卡。

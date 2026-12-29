@@ -14,7 +14,6 @@ import (
 
 	"github.com/egoist/mygo"
 
-	"github.com/dshtrading/desktop-mygo/internal/attach"
 	"github.com/dshtrading/desktop-mygo/internal/cohort"
 	"github.com/dshtrading/desktop-mygo/internal/cookies"
 	"github.com/dshtrading/desktop-mygo/internal/hostwait"
@@ -130,34 +129,31 @@ func (s *Shell) Run() error {
 	s.offSecondInstance = offSecond
 	s.mu.Unlock()
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { s.teardown() })
-	decision := attach.Decide(os.Getenv, func(u string) bool { return attach.ProbeHTTP(u, attach.ProbeTimeout) })
-	s.logf("[desktop] %s", decision.Reason)
-	mygo.App.WhenReady(func() {
-		if decision.Attach {
-			if err := mygo.Shell.OpenExternal(decision.URL); err != nil {
-				s.logf("[desktop] opening the system browser failed: %v", err)
-			}
-			mygo.App.Quit()
-			return
-		}
-		release := mygo.Power.KeepRunning("Running dsh trading host")
-		s.mu.Lock()
-		s.keepRunning = release
-		s.mu.Unlock()
-		s.openLog()
-		port, err := launch.FindFreePort()
-		if err != nil {
-			s.ShowError(fmt.Sprintf("no free loopback port: %v", err), false)
-			return
-		}
-		s.mu.Lock()
-		s.port, s.origin = port, fmt.Sprintf("http://127.0.0.1:%d", port)
-		s.mu.Unlock()
-		go s.boot()
-	})
+	mygo.App.WhenReady(func() { s.onReady(func() { go s.boot() }) })
 	err := mygo.App.Run()
 	s.teardown()
 	return err
+}
+
+// onReady always boots the shell's own bundled trading-web host on a free
+// loopback port. It never probes http://127.0.0.1:3080/ or hands off to the
+// system browser (duplicate dsh-trading launches are handled by
+// RequestSingleInstanceLock and OnSecondInstance).
+func (s *Shell) onReady(startBoot func()) {
+	release := mygo.Power.KeepRunning("Running dsh trading host")
+	s.mu.Lock()
+	s.keepRunning = release
+	s.mu.Unlock()
+	s.openLog()
+	port, err := launch.FindFreePort()
+	if err != nil {
+		s.ShowError(fmt.Sprintf("no free loopback port: %v", err), false)
+		return
+	}
+	s.mu.Lock()
+	s.port, s.origin = port, fmt.Sprintf("http://127.0.0.1:%d", port)
+	s.mu.Unlock()
+	startBoot()
 }
 
 func (s *Shell) Metrics() Metrics {
