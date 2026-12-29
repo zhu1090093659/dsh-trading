@@ -52,11 +52,11 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.3.0",
-    "@deepseek-ai/dsh-client-locale": ">=0.4.0-rc.1"
+    "@deepseek-ai/dsh-client-locale": ">=0.4.0-rc.2"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.3.0",
-    "@deepseek-ai/dsh-client-locale": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-locale": "0.4.0-rc.2",
     "tsdown": "^0.22.0",
     "vitest": "^3.0.0"
   },

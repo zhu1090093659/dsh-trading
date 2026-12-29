@@ -34,9 +34,9 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": ">=4.3.0",
-    "@deepseek-ai/dsh-client-locale": ">=0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-layout": ">=0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": ">=0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-locale": ">=0.4.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-layout": ">=0.4.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-slots": ">=0.4.0-rc.2",
     "react": "^19.3.1",
     "@types/react": "~19.3"
   },
@@ -51,9 +51,9 @@
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.3.0",
-    "@deepseek-ai/dsh-client-locale": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-layout": "0.4.0-rc.1",
-    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-rc.1",
+    "@deepseek-ai/dsh-client-locale": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-layout": "0.4.0-rc.2",
+    "@deepseek-ai/dsh-client-ui-slots": "0.4.0-rc.2",
     "@types/node": "^24.0.0",
     "@types/react": "~19.3",
     "@types/react-dom": "~19.3",

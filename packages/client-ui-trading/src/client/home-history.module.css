@@ -1,6 +1,6 @@
 /* HomeHistory: hero-fused session history panel. */
 .panel {
-  border: 1px solid var(--dshtrading-fusion-border, var(--dsw-futu-border-default)); border-top: none;
+  border: 1px solid var(--dshtrading-fusion-border, var(--dsw-alias-border-l2, var(--dsw-futu-border-default))); border-top: none;
   border-radius: 0 0 var(--dshtrading-fusion-radius, 16px) var(--dshtrading-fusion-radius, 16px);
   background: var(--dshtrading-fusion-bg, var(--dsw-futu-bg-surface)); color: var(--dsw-futu-text-primary);
   overflow: hidden; font-size: 13px; box-sizing: border-box;
@@ -55,7 +55,7 @@
 .searchBar {
   display: flex; align-items: center; gap: 6px; margin: 0 8px 6px; padding: 4px 8px;
   border-radius: var(--dsw-futu-radius-md);
-  border: 1px solid var(--dshtrading-fusion-border, var(--dsw-futu-border-subtle));
+  border: 1px solid var(--dshtrading-fusion-border, var(--dsw-alias-border-l2, var(--dsw-futu-border-subtle)));
   background: var(--dsw-futu-bg-surface);
 }
 .searchBar:focus-within { border-color: var(--dsw-futu-border-active); }

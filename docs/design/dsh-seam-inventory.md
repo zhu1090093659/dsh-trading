@@ -10,7 +10,7 @@
 
 第 3 问是唯一的验收门槛：**答不出一个可执行检测点就是「未满足」**，不允许写「已评估」。判定列只有三种取值：`满足`（有可执行检测点且在 CI 里跑）、`部分满足`（有检测点但不覆盖该缝的失效形态）、`未满足`（没有检测点，已登记进 §C 缺口清单）。
 
-官方版本锚：DSH cohort **0.4.0-rc.1**（`pnpm-workspace.yaml` 的 `overrides` 块钉定，`minimumReleaseAgeExclude` 只负责放行发布冷却窗口），配套 `cordis@4.3.0` / `cosmokit@1.11.0` / `schemastery@3.21.0`，patch 引擎 `@deepseek-ai/cordis-plugin-loader@1.3.0`（实际解析版本见 `pnpm-lock.yaml`）。换 cohort 时本文件与 §C 一起重审。
+官方版本锚：DSH cohort **0.4.0-rc.2**（`pnpm-workspace.yaml` 的 `overrides` 块钉定，`minimumReleaseAgeExclude` 只负责放行发布冷却窗口），配套 `cordis@4.3.0` / `cosmokit@1.11.0` / `schemastery@3.21.0`，patch 引擎 `@deepseek-ai/cordis-plugin-loader@1.3.0`（实际解析版本见 `pnpm-lock.yaml`）。换 cohort 时本文件与 §C 一起重审。
 
 ---
 
@@ -81,8 +81,8 @@
 
 ### B1 官方 `dsh-schedule`
 
-- **① 实现细节（2026-12-28 按 0.4.0-rc.1 复核）**：它的 peer 集仍含 `dsh-api-session-controller@0.4.0-rc.1`（官方 0.4.0-rc.1 延续其对 web 栈连接层的依赖），「bot 不踩 web 栈」的冲突**依旧成立**；投递目标已含新会话（`session` / `new_once` / `new` + `agentPreset`），亦非 experimental bundle。
-- **④ 新增的硬理由**：官方 `ScheduleService` 虽新增 `AutomationCandidate` 等外部源输入模型，其 Cordis `Events` 仍仅声明 `schedule/resolve-agent`，**没有投递前否决钩子**——交易端在「任务真正跑起来」之前要先过人工确认门、requestId 幂等、有界扇出与重启对账，这四项义务无处挂载，所以调度循环不能改调官方服务（详见 [SDK cohort 升级记录（0.4.0-rc.1）](../../.agents/notes/implemented/process/2026-12-28-sdk-upgrade-npm-0.4.0-rc.1.md) 与 [侧栏定时任务](../../.agents/notes/implemented/feature/2026-09-04-sidebar-scheduled-tasks.md)）。
+- **① 实现细节（2026-12-29 按 0.4.0-rc.2 复核）**：它的 peer 集仍含 `dsh-api-session-controller@0.4.0-rc.2`（官方 0.4.0-rc.2 延续其对 web 栈连接层的依赖），「bot 不踩 web 栈」的冲突**依旧成立**；投递目标已含新会话（`session` / `new_once` / `new` + `agentPreset`），亦非 experimental bundle。
+- **④ 新增的硬理由**：官方 `ScheduleService` 虽新增 `AutomationCandidate` 等外部源输入模型，其 Cordis `Events` 仍仅声明 `schedule/resolve-agent`，**没有投递前否决钩子**——交易端在「任务真正跑起来」之前要先过人工确认门、requestId 幂等、有界扇出与重启对账，这四项义务无处挂载，所以调度循环不能改调官方服务（详见 [SDK cohort 升级记录（0.4.0-rc.2）](../../.agents/notes/implemented/process/2026-12-29-sdk-upgrade-npm-0.4.0-rc.2.md) 与 [侧栏定时任务](../../.agents/notes/implemented/feature/2026-09-04-sidebar-scheduled-tasks.md)）。
 - **②③ 检测点**：仓库内零引用，且 `packages/gui/cordis.patch.yml` 已显式将 `schedule` / `ui-schedule` 置为 `disabled: true`（桌面打包 `prune-mygo-payload.mjs` 的 `unused-dsh-builtins` 规则同步移除 `dsh-client-ui-schedule`），见 [官方内置插件裁减记录](../../.agents/notes/implemented/architecture/2026-12-15-prune-unused-dsh-builtin-plugins.md)。**判定：满足**。前置改造若要推进，先拆 `dsh-api-session-controller → dsh-client-connection` 这条传递 peer 与上面的否决钩子缺口。
 
 ### B2 官方 `dsh-webhook`

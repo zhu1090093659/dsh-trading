@@ -17,10 +17,23 @@ import css from './home-history.module.css'
 const OPEN_KEY = 'dshtrading.home.history.open.v1'
 const VISIBLE_ROWS = 3
 const SEARCH_DEBOUNCE_MS = 180
+const INDEXING_RETRY_DELAYS_MS = [600, 1200, 2400, 3000] as const
+export const SEARCH_QUERY_MAX_CODE_UNITS = 500
 const MENU_WIDTH = 152
 const MENU_HEIGHT = 118
 const WS_MENU_WIDTH = 248
 const WS_MENU_HEIGHT = 226
+
+/** 对齐官方 session.searchStream 线协议：剥离 NUL 并按 UTF-16 边界截断至 500 码元。 */
+export function sanitizeSearchQuery(value: string): string {
+  const withoutNul = value.replaceAll('\0', '')
+  if (withoutNul.length <= SEARCH_QUERY_MAX_CODE_UNITS) return withoutNul
+  let end = SEARCH_QUERY_MAX_CODE_UNITS
+  const last = withoutNul.charCodeAt(end - 1)
+  const next = withoutNul.charCodeAt(end)
+  if (last >= 0xD800 && last <= 0xDBFF && next >= 0xDC00 && next <= 0xDFFF) end -= 1
+  return withoutNul.slice(0, end)
+}
 
 export interface HomeHistoryInjected {
   openSession(sessionId: string): void
@@ -40,8 +53,14 @@ export type HomeHistoryProps = PropsRuntime<'sidebar.workspaces'> & PropsLocale<
 interface WorkspaceRow { workspaceId: string; title: string; sessionIds: string[] }
 interface MenuState { sessionId: string; title: string; x: number; y: number }
 interface WorkspaceMenuState { workspaceId: string; title: string; x: number; y: number; pending: boolean; error: string | null }
-type SearchState = { status: 'idle' | 'loading' | 'ready' | 'unavailable'; items: SessionSearchItem[] }
-const INITIAL_SEARCH: SearchState = { status: 'idle', items: [] }
+type SearchState = {
+  status: 'idle' | 'loading' | 'ready' | 'unavailable'
+  items: SessionSearchItem[]
+  hasMore: boolean
+  loadingMore: boolean
+  indexing: boolean
+}
+const INITIAL_SEARCH: SearchState = { status: 'idle', items: [], hasMore: false, loadingMore: false, indexing: false }
 
 function renderSnippet(snippet: string, highlights: SessionSearchItem['highlights']) {
   if (highlights.length === 0) return snippet
@@ -102,6 +121,7 @@ export function HomeHistory(props: HomeHistoryProps) {
   const wsMenuRef = useRef<HTMLDivElement | null>(null)
   const searchSeqRef = useRef(0)
   const abortRef = useRef<AbortController | null>(null)
+  const loadMoreAbortRef = useRef<AbortController | null>(null)
 
   const openMenuAt = (sessionId: string, title: string, x: number, y: number): void => {
     setMenu({ sessionId, title, x: Math.max(8, Math.min(x, window.innerWidth - MENU_WIDTH - 8)), y: Math.max(8, Math.min(y, window.innerHeight - MENU_HEIGHT - 8)) })
@@ -152,53 +172,137 @@ export function HomeHistory(props: HomeHistoryProps) {
     if (!open || searchSessions === undefined || trimmed === '') {
       abortRef.current?.abort()
       abortRef.current = null
+      loadMoreAbortRef.current?.abort()
+      loadMoreAbortRef.current = null
       searchSeqRef.current += 1
       setSearch(INITIAL_SEARCH)
       return
     }
     const seq = ++searchSeqRef.current
-    setSearch({ status: 'loading', items: [] })
-    let controller: AbortController | null = null
-    const timer = setTimeout(() => {
-      if (seq !== searchSeqRef.current) return
-      controller = new AbortController()
+    setSearch({ status: 'loading', items: [], hasMore: false, loadingMore: false, indexing: false })
+    const acc: SessionSearchItem[] = []
+    const seen = new Set<string>()
+    let retryTimer: ReturnType<typeof setTimeout> | null = null
+    let disposed = false
+
+    const runSearch = async (continuation: boolean, attempt: number): Promise<void> => {
+      if (disposed || seq !== searchSeqRef.current) return
+      abortRef.current?.abort()
+      const controller = new AbortController()
       abortRef.current = controller
-      void (async () => {
-        const acc: SessionSearchItem[] = []
-        const seen = new Set<string>()
-        let settled = false
-        try {
-          for await (const frame of searchSessions({ query: trimmed, archived: 'exclude' }, controller.signal)) {
-            if (controller.signal.aborted || seq !== searchSeqRef.current) return
-            if (frame.type === 'matches') {
-              const prevLen = acc.length
-              for (const item of frame.items) {
-                if (seen.has(item.sessionId)) continue
-                seen.add(item.sessionId)
-                acc.push(item)
-              }
-              if (acc.length !== prevLen) setSearch({ status: 'loading', items: [...acc] })
-            } else if (frame.type === 'done') {
-              settled = true
-              setSearch(frame.available ? { status: 'ready', items: [...acc] } : { status: 'unavailable', items: [] })
+      let settled = false
+      let indexing = false
+      let hasMore = false
+      try {
+        const request: SessionSearchStreamRequest = continuation
+          ? { query: trimmed, archived: 'exclude', continuation: true }
+          : { query: trimmed, archived: 'exclude' }
+        for await (const frame of searchSessions(request, controller.signal)) {
+          if (disposed || controller.signal.aborted || seq !== searchSeqRef.current) return
+          if (frame.type === 'matches') {
+            const prevLen = acc.length
+            for (const item of frame.items) {
+              if (seen.has(item.sessionId)) continue
+              seen.add(item.sessionId)
+              acc.push(item)
             }
+            if (!continuation && acc.length !== prevLen) {
+              setSearch({ status: 'loading', items: [...acc], hasMore: false, loadingMore: false, indexing: false })
+            }
+          } else if (frame.type === 'done') {
+            settled = true
+            if (!frame.available) {
+              setSearch({ status: 'unavailable', items: [], hasMore: false, loadingMore: false, indexing: false })
+              return
+            }
+            indexing = !frame.complete && frame.progress?.state === 'indexing'
+            hasMore = frame.hasMore && acc.length > 0
+            setSearch({ status: 'ready', items: [...acc], hasMore, loadingMore: false, indexing })
           }
-          if (!settled && !controller.signal.aborted && seq === searchSeqRef.current) {
-            setSearch({ status: 'ready', items: [...acc] })
-          }
-        } catch {
-          if (controller.signal.aborted || seq !== searchSeqRef.current) return
-          setSearch({ status: 'unavailable', items: [] })
         }
-      })()
-    }, SEARCH_DEBOUNCE_MS)
+        if (!settled && !disposed && !controller.signal.aborted && seq === searchSeqRef.current) {
+          setSearch({ status: 'ready', items: [...acc], hasMore: false, loadingMore: false, indexing: false })
+        }
+        if (indexing && attempt < INDEXING_RETRY_DELAYS_MS.length && !disposed && !controller.signal.aborted && seq === searchSeqRef.current) {
+          retryTimer = setTimeout(() => { void runSearch(true, attempt + 1) }, INDEXING_RETRY_DELAYS_MS[attempt])
+        }
+      } catch {
+        if (disposed || controller.signal.aborted || seq !== searchSeqRef.current) return
+        if (continuation) {
+          setSearch({ status: 'ready', items: [...acc], hasMore, loadingMore: false, indexing: false })
+        } else {
+          setSearch({ status: 'unavailable', items: [], hasMore: false, loadingMore: false, indexing: false })
+        }
+      } finally {
+        if (abortRef.current === controller) abortRef.current = null
+      }
+    }
+
+    const timer = setTimeout(() => { void runSearch(false, 0) }, SEARCH_DEBOUNCE_MS)
     return () => {
+      disposed = true
       clearTimeout(timer)
-      controller?.abort()
-      if (abortRef.current === controller) abortRef.current = null
+      if (retryTimer !== null) clearTimeout(retryTimer)
+      abortRef.current?.abort()
+      abortRef.current = null
+      loadMoreAbortRef.current?.abort()
+      loadMoreAbortRef.current = null
       searchSeqRef.current += 1
     }
   }, [open, query, searchSessions])
+
+  const loadMoreSearch = (): void => {
+    const trimmed = query.trim()
+    if (!open || searchSessions === undefined || trimmed === '') return
+    if (search.status !== 'ready' || !search.hasMore || search.loadingMore) return
+    const seq = searchSeqRef.current
+    const prior = search.items
+    const seenIds = prior.map(item => item.sessionId)
+    const seenSet = new Set<string>(seenIds)
+    loadMoreAbortRef.current?.abort()
+    const controller = new AbortController()
+    loadMoreAbortRef.current = controller
+    setSearch(prev => (seq === searchSeqRef.current ? { ...prev, loadingMore: true } : prev))
+    void (async () => {
+      const added: SessionSearchItem[] = []
+      let settled = false
+      try {
+        for await (const frame of searchSessions({ query: trimmed, archived: 'exclude', expanded: true, seen: seenIds, continuation: true }, controller.signal)) {
+          if (controller.signal.aborted || seq !== searchSeqRef.current) return
+          if (frame.type === 'matches') {
+            for (const item of frame.items) {
+              if (seenSet.has(item.sessionId)) continue
+              seenSet.add(item.sessionId)
+              added.push(item)
+            }
+            if (added.length > 0) {
+              setSearch(prev => (seq === searchSeqRef.current ? { ...prev, items: [...prior, ...added], loadingMore: true } : prev))
+            }
+          } else if (frame.type === 'done') {
+            settled = true
+            setSearch(prev => (seq === searchSeqRef.current
+              ? {
+                  ...prev,
+                  status: 'ready',
+                  items: [...prior, ...added],
+                  hasMore: frame.available && frame.hasMore && added.length > 0,
+                  loadingMore: false,
+                  indexing: !frame.complete && frame.progress?.state === 'indexing',
+                }
+              : prev))
+          }
+        }
+        if (!settled && !controller.signal.aborted && seq === searchSeqRef.current) {
+          setSearch(prev => ({ ...prev, status: 'ready', items: [...prior, ...added], hasMore: false, loadingMore: false }))
+        }
+      } catch {
+        if (controller.signal.aborted || seq !== searchSeqRef.current) return
+        setSearch(prev => ({ ...prev, hasMore: false, loadingMore: false }))
+      } finally {
+        if (loadMoreAbortRef.current === controller) loadMoreAbortRef.current = null
+      }
+    })()
+  }
 
   useEffect(() => { if (currentId === undefined && sessions.phase === 'ready') startNewSession() }, [currentId, sessions.phase, startNewSession])
   useEffect(() => { if (readJson<boolean>(OPEN_KEY, true) !== open) writeJson(OPEN_KEY, open) }, [open])
@@ -233,7 +337,14 @@ export function HomeHistory(props: HomeHistoryProps) {
     const updateColors = (): void => {
       if (container === null || card === null) return
       const s = getComputedStyle(card)
-      setVar('--dshtrading-fusion-border', s.borderTopColor)
+      const hasBorder = s.borderTopStyle !== 'none' && Number.parseFloat(s.borderTopWidth) > 0
+      if (hasBorder) {
+        setVar('--dshtrading-fusion-border', s.borderTopColor)
+      } else {
+        const stroke = s.getPropertyValue('--dsw-elevation-stroke-color').trim()
+        if (stroke !== '' && stroke !== 'transparent') setVar('--dshtrading-fusion-border', stroke)
+        else container.style.removeProperty('--dshtrading-fusion-border')
+      }
       setVar('--dshtrading-fusion-bg', s.backgroundColor)
       if (saved !== null) setVar('--dshtrading-fusion-radius', saved.radiusX)
     }
@@ -375,9 +486,10 @@ export function HomeHistory(props: HomeHistoryProps) {
                 type="search"
                 className={css.searchInput}
                 value={query}
+                maxLength={SEARCH_QUERY_MAX_CODE_UNITS}
                 placeholder={t('browser.search.placeholder')}
                 aria-label={t('browser.search.placeholder')}
-                onChange={e => setQuery(e.target.value)}
+                onChange={e => setQuery(sanitizeSearchQuery(e.target.value))}
                 onKeyDown={e => {
                   if (e.key === 'Escape' && query !== '') {
                     e.preventDefault()
@@ -422,11 +534,19 @@ export function HomeHistory(props: HomeHistoryProps) {
                         </button>
                       )
                     })}
-                    {search.status === 'loading' && (
+                    {(search.status === 'loading' || search.loadingMore) && (
                       <div className={css.empty} role="status">{t('browser.search.loading')}</div>
                     )}
-                    {search.status === 'ready' && search.items.length === 0 && (
+                    {search.status === 'ready' && !search.loadingMore && search.indexing && (
+                      <div className={css.empty} role="status">{t('browser.search.indexing')}</div>
+                    )}
+                    {search.status === 'ready' && !search.loadingMore && !search.indexing && search.items.length === 0 && (
                       <div className={css.empty} role="status">{t('browser.search.empty')}</div>
+                    )}
+                    {search.status === 'ready' && !search.loadingMore && search.hasMore && (
+                      <button type="button" className={css.more} onClick={loadMoreSearch}>
+                        {t('browser.search.loadMore')}
+                      </button>
                     )}
                   </>
                 )

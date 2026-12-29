@@ -137,12 +137,12 @@ describe('dsh-trading-builtin-policy', () => {
     // Given registry specs, versioned specs, npm aliases, URLs, and a local package directory
     const dir = mkdtempSync(join(tmpdir(), 'dsh-builtin-policy-spec-'))
     tempDirs.push(dir)
-    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-office-frame-forwarding-bundle', version: '0.4.0-rc.1' }))
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-office-frame-forwarding-bundle', version: '0.4.0-rc.2' }))
 
     // When extracting the package name from each spec form
     // Then scoped names, versions, aliases, and local paths resolve accurately while git URLs defer to inspect
     expect(extractSpecPackageName('@deepseek-ai/dsh-office-frame-forwarding-bundle')).toBe('@deepseek-ai/dsh-office-frame-forwarding-bundle')
-    expect(extractSpecPackageName('@deepseek-ai/dsh-office-frame-forwarding-bundle@0.4.0-rc.1')).toBe('@deepseek-ai/dsh-office-frame-forwarding-bundle')
+    expect(extractSpecPackageName('@deepseek-ai/dsh-office-frame-forwarding-bundle@0.4.0-rc.2')).toBe('@deepseek-ai/dsh-office-frame-forwarding-bundle')
     expect(extractSpecPackageName('npm:@deepseek-ai/dsh-feishu@latest')).toBe('@deepseek-ai/dsh-feishu')
     expect(extractSpecPackageName('lodash@^4.17.0')).toBe('lodash')
     expect(extractSpecPackageName(dir)).toBe('@deepseek-ai/dsh-office-frame-forwarding-bundle')
@@ -202,9 +202,9 @@ describe('dsh-trading-builtin-policy', () => {
     const enableBlocked = await livePm.setBundleEnabled('@deepseek-ai/dsh-office-frame-forwarding-bundle', true)
     const disableCleanup = await livePm.setBundleEnabled('@deepseek-ai/dsh-office-frame-forwarding-bundle', false)
     const enableAllowed = await livePm.setBundleEnabled('@deepseek-ai/dsh-read-aloud-bundle', true)
-    const inspectBySpec = await livePm.inspect('@deepseek-ai/dsh-feishu@0.4.0-rc.1')
+    const inspectBySpec = await livePm.inspect('@deepseek-ai/dsh-feishu@0.4.0-rc.2')
     const inspectByTarball = await livePm.inspect('https://example.test/disguised.tgz')
-    const installBlocked = await livePm.installBundle('npm:@deepseek-ai/dsh-subagent-codex@0.4.0-rc.1')
+    const installBlocked = await livePm.installBundle('npm:@deepseek-ai/dsh-subagent-codex@0.4.0-rc.2')
     const installAllowed = await livePm.installBundle('@acme/custom-trading-plugin')
     const detailAllowed = await livePm.readBundleDetail('@dshtrading/base')
 

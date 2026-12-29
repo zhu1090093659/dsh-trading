@@ -256,7 +256,8 @@ body[data-dshtrading-prediction-open='on'] div:has(> [data-shell-overlay]) > div
        Modal（1000）与 Menu/Toast/Tooltip（1100），使安装/卸载弹层与菜单天然
        叠在其上方而无需抬升 DOM 层级；几何变量与 GlobalPanelHost 顶栏共享，
        不用 transform 居中以免为内部 fixed 元素制造包含块。 */
-body[data-dshtrading-global-panel='on'] {
+body[data-dshtrading-global-panel='on'] [data-dshtrading-global-panel-chrome],
+body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) > [data-global-panel] {
   --dshtrading-gp-top: max(24px, var(--dsh-frame-overlay-top, 24px));
   --dshtrading-gp-header-h: 44px;
   --dshtrading-gp-w: min(1000px, calc(100vw - 48px));
@@ -284,4 +285,18 @@ body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > div:nt
   box-shadow: var(--dsw-elevation-prominent, var(--dsw-futu-shadow-lg)) !important;
   overflow: hidden !important;
   --dsh-frame-top-clearance: 0px;
+  --dsh-frame-leading-clearance: 0px;
+}
+
+/* 18) 0.4.0-rc.2 F.2 样式重算隔离：拖拽调宽（body 内联 --dshtrading-chat-user-w）与
+       侧栏/详情折叠变化只影响 frame 轨道、ChatResizeHandle、右缘固定面板与折叠态文件面板；
+       在三大高密度无关子树根部显式重置为 initial，阻断自定义属性向下继承触发整棵自选表、
+       行情图与长对话流样式重算。注意不重置 --dshtrading-gp-*（[data-global-panel] 位于第 2 轨）。 */
+[data-dshtrading-market-dock],
+[data-dshtrading-quote-pane],
+div:has(> [data-shell-overlay]) > div:nth-child(2) {
+  --dshtrading-chat-user-w: initial;
+  --dshtrading-chat-w: initial;
+  --dshtrading-sidebar-w: initial;
+  --dshtrading-details-w: initial;
 }
