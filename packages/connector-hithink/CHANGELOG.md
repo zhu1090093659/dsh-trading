@@ -1,5 +1,11 @@
 # @dshtrading/connector-hithink
 
+## 0.13.1
+
+### Patch Changes
+
+- @dshtrading/api@0.13.1
+
 ## 0.13.0
 
 ### Patch Changes

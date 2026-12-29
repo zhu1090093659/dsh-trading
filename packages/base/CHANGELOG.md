@@ -1,5 +1,22 @@
 # @dshtrading/base
 
+## 0.13.1
+
+### Patch Changes
+
+- **桌面壳 MyGo 升级至 `v1.0.0-beta.18` 并接入原生优化**：升级底层桌面壳至 `github.com/egoist/mygo@v1.0.0-beta.18`；启用交易页面高刷新率（`HighRefreshRate`）与后台不降速（`BackgroundThrottling: ThrottlingOff`）；采用原生 `Page.OnConsoleMessage` 替代 JS 控制台猴补丁；为 `OnRenderProcessGone`（含 Windows WebView2 `browser-exited`）新增有界自动重载恢复（10 分钟最多 3 次，耗尽后展示错误页）；日志定位切换至带错误回传的 `Shell.RevealItem`；并同步获得 macOS CJK 触控板输入法修复、Windows Restart Manager 优雅退出与 NSIS 中文关闭提示本地化等上游改进。
+  - @dshtrading/api@0.13.1
+  - @dshtrading/connector-jin10@0.13.1
+  - @dshtrading/connector-polymarket@0.13.1
+  - @dshtrading/dsh-home@0.13.1
+  - @dshtrading/eventbus@0.13.1
+  - @dshtrading/holdings@0.13.1
+  - @dshtrading/indicators@0.13.1
+  - @dshtrading/knowledge@0.13.1
+  - @dshtrading/router@0.13.1
+  - @dshtrading/strategies@0.13.1
+  - @dshtrading/watchlist@0.13.1
+
 ## 0.13.0
 
 ### Minor Changes

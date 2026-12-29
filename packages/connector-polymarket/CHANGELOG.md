@@ -1,5 +1,12 @@
 # @dshtrading/connector-polymarket
 
+## 0.13.1
+
+### Patch Changes
+
+- @dshtrading/api@0.13.1
+- @dshtrading/dsh-home@0.13.1
+
 ## 0.13.0
 
 ### Patch Changes
