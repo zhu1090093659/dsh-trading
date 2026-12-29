@@ -1,5 +1,18 @@
 # @dshtrading/client-ui-trading
 
+## 0.13.2
+
+### Patch Changes
+
+- **主图指标读数按指标独立分行展示**：单股行情主图顶部读数区改为一指标一行并采用 CSS Grid/Subgrid 两列对齐（左列加粗指标标题、右列各分量读数与行尾「?」使用说明按钮），去除分量前重复拼接的指标名前缀；窄屏折行自动悬挂缩进不侵入标题列，同时保持跨锚点悬停零高度抖动并补齐深色主题双色解析。
+  - @dshtrading/api@0.13.2
+  - @dshtrading/holdings@0.13.2
+  - @dshtrading/indicators@0.13.2
+  - @dshtrading/knowledge@0.13.2
+  - @dshtrading/router@0.13.2
+  - @dshtrading/strategies@0.13.2
+  - @dshtrading/watchlist@0.13.2
+
 ## 0.13.1
 
 ### Patch Changes

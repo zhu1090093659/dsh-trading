@@ -1,5 +1,15 @@
 # @dshtrading/all
 
+## 0.13.2
+
+### Patch Changes
+
+- @dshtrading/base@0.13.2
+- @dshtrading/cn@0.13.2
+- @dshtrading/crypto@0.13.2
+- @dshtrading/hk@0.13.2
+- @dshtrading/us@0.13.2
+
 ## 0.13.1
 
 ### Patch Changes

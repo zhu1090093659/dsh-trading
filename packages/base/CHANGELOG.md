@@ -1,5 +1,21 @@
 # @dshtrading/base
 
+## 0.13.2
+
+### Patch Changes
+
+- @dshtrading/api@0.13.2
+- @dshtrading/connector-jin10@0.13.2
+- @dshtrading/connector-polymarket@0.13.2
+- @dshtrading/dsh-home@0.13.2
+- @dshtrading/eventbus@0.13.2
+- @dshtrading/holdings@0.13.2
+- @dshtrading/indicators@0.13.2
+- @dshtrading/knowledge@0.13.2
+- @dshtrading/router@0.13.2
+- @dshtrading/strategies@0.13.2
+- @dshtrading/watchlist@0.13.2
+
 ## 0.13.1
 
 ### Patch Changes

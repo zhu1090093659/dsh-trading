@@ -1,5 +1,11 @@
 # @dshtrading/client-ui-settings
 
+## 0.13.2
+
+### Patch Changes
+
+- @dshtrading/router@0.13.2
+
 ## 0.13.1
 
 ### Patch Changes
