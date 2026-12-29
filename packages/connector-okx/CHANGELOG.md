@@ -1,5 +1,13 @@
 # @dshtrading/connector-okx
 
+## 0.13.3
+
+### Patch Changes
+
+- @dshtrading/api@0.13.3
+- @dshtrading/authority@0.13.3
+- @dshtrading/indicators@0.13.3
+
 ## 0.13.2
 
 ### Patch Changes

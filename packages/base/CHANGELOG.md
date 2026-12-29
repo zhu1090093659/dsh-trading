@@ -1,5 +1,22 @@
 # @dshtrading/base
 
+## 0.13.3
+
+### Patch Changes
+
+- **修复桌面版启动时误跳系统浏览器进入「连接到此 Host」页**：移除桌面壳启动阶段遗留的 `127.0.0.1:3080` 端口探测与系统浏览器移交逻辑（`desktop/mygo/internal/attach` 与 `DSH_DESKTOP_NO_ATTACH`），桌面应用现在始终在空闲回环端口自启内置 `trading-web` 宿主，不再被本机占用 3080 端口的其它 DSH 或 HTTP 服务劫持；重复启动继续由原生单实例锁聚焦已有窗口。
+  - @dshtrading/api@0.13.3
+  - @dshtrading/connector-jin10@0.13.3
+  - @dshtrading/connector-polymarket@0.13.3
+  - @dshtrading/dsh-home@0.13.3
+  - @dshtrading/eventbus@0.13.3
+  - @dshtrading/holdings@0.13.3
+  - @dshtrading/indicators@0.13.3
+  - @dshtrading/knowledge@0.13.3
+  - @dshtrading/router@0.13.3
+  - @dshtrading/strategies@0.13.3
+  - @dshtrading/watchlist@0.13.3
+
 ## 0.13.2
 
 ### Patch Changes
