@@ -14,9 +14,9 @@ Status: implemented
 
 ### 按钮位置、样式与图表兼容
 
-- **位置**：副图 `TvIndicatorGroup` 新增可选 `help?: IndicatorHelpContent` 字段，`TvChart` 在有 `help` 时于正常图例行最后一个数值 `span` 之后（以及空态占位行提示文案之后）渲染 `<IndicatorHelpButton>`；主图 `QuoteStage` 的 `.indicatorReadout` 行按每个 `mainOverlay` 组用 `<Fragment>` 输出原 `readoutItems([group], readoutIndex)` 的扁平项，紧跟该组末尾放一个 `<IndicatorHelpButton>`。这样每个指标文字的最右边恰好一个 `?`，且主图读数项 `<span>` 仍是外层 flex 行的扁平直接子元素（保持原 12px `gap` 间距与既有 DOM 结构契约）。
+- **位置**：副图 `TvIndicatorGroup` 新增可选 `help?: IndicatorHelpContent` 字段，`TvChart` 在有 `help` 时于正常图例行最后一个数值 `span` 之后（以及空态占位行提示文案之后）渲染 `<IndicatorHelpButton>`；主图 `QuoteStage` 改为挂载 `MainIndicatorReadout`（`packages/client-ui-trading/src/client/MainIndicatorReadout.tsx`），按指标组独立成行（CSS Grid/Subgrid 两列：左列指标标题、右列分量读数），并在右列最后一个数值项之后放置 `<IndicatorHelpButton>`。这样每个指标行最右边恰好一个 `?`，不同指标互不混排且分量不重复拼接指标名前缀。
 - **不挡十字线与交互**：副图图例父容器保持 `pointerEvents: 'none'`（不挡十字光标和看图点击），`IndicatorHelpButton` 包装层显式设 `pointerEvents: 'auto'`，并在包装层和浮层上阻断 `pointerdown` / `click` / `contextmenu` 冒泡——点击或悬浮帮助按钮不会触发图表区间框选、十字拖动或 KDAS 右键菜单。
-- **不撑行高**：按钮高 14px（内联居中，`lineHeight: 1` 紧凑字形），低于主图 `.indicatorReadout` 的 `min-height: 15px` 且不随十字光标 `readoutIndex` 增减（每个挂载组恒为 1 个），不触发 [主图读数行高度抖动](../bug-fix/2026-09-15-quote-readout-row-height-jitter.md) 中的高度重排。
+- **不撑行高**：按钮高 14px（内联居中，`lineHeight: 1` 紧凑字形），低于主图单行 `min-height: 15px` 且不随十字光标 `readoutIndex` 增减（每个挂载组恒为 1 个），不触发 [主图读数行高度抖动](../bug-fix/2026-09-15-quote-readout-row-height-jitter.md) 中的高度重排。
 - **多股同列小图卡片不加**：`MultiQuoteCell` 不传 `help` 字段（可选字段缺省即不渲染按钮），保持多股缩略卡片行精简不遮挡。
 
 ### 交互与浮层定位
@@ -46,7 +46,7 @@ Status: implemented
 
 ## Consequences
 
-- **改动文件**：新增 `packages/client-ui-trading/src/client/IndicatorHelpButton.tsx`、`packages/client-ui-trading/test/indicator-help-button.test.ts`、`packages/indicators/test/preset-descriptions.test.ts`、`packages/client-ui-trading/harness/indicator-help.harness.tsx`；修改 `TvChart.tsx`（`TvIndicatorGroup.help` 与副图渲染）、`QuoteStage.tsx`（`groupHelpMap` 与主/副图行接入）、`locales.ts`、`packages/indicators/src/presets.ts`（7 条 description）；`quote-stage-render-scope.test.tsx` 两处副图 props 键集合期望同步加入 `'help'` 并断言 `emptyNotice` 仍然只出现在占位组；本篇新 Note 与行高抖动既有 Note 更新。零 `package.json` / 锁文件变更。
+- **改动文件**：新增 `packages/client-ui-trading/src/client/IndicatorHelpButton.tsx`、`packages/client-ui-trading/src/client/MainIndicatorReadout.tsx`、`packages/client-ui-trading/src/client/main-indicator-readout.module.css`、`packages/client-ui-trading/test/indicator-help-button.test.ts`、`packages/indicators/test/preset-descriptions.test.ts`、`packages/client-ui-trading/harness/indicator-help.harness.tsx`；修改 `TvChart.tsx`（`TvIndicatorGroup.help` 与副图渲染）、`QuoteStage.tsx`（`groupHelpMap` 与主/副图行接入）、`locales.ts`、`packages/indicators/src/presets.ts`（7 条 description）；`quote-stage-render-scope.test.tsx` 两处副图 props 键集合期望同步加入 `'help'` 并断言 `emptyNotice` 仍然只出现在占位组；本篇新 Note 与行高抖动既有 Note 更新。零 `package.json` / 锁文件变更。
 - **测试与门禁**：`indicators` 266 例全过（新增预置说明完整性 2 例，覆盖全部 14 个预置 `description` 非空且 ≥40 字及关键用法词汇）；`client-ui-trading` 808 例全过（新增 `IndicatorHelpButton` 单测 7 例：构建器兜底、悬浮展开与移出收起、140ms 宽限内移入浮层保持展开、点击固定与关闭按钮、Esc 与外部点击关闭、事件不冒泡对照验证、无参数不显示空参数区）；`test:audit` 无新增测试债，`i18n:check` 通过（1176 个 zh 键、26 条豁免不变）。
 - **真实 Chrome 验收**：`indicator-help.harness.tsx` 挂真实 `TvChart` 与生产预置 `description`、生产 `zh` 词典标签，**5/5 步通过、exit 0**：确认 3 个 `?` 按钮高度 ≤15px、包装层 `pointer-events: auto` 且紧跟图例文字末尾；悬浮出浮层含用法与参数（5–120 范围）且在视口内；未固定移开鼠标收起；点击固定后移开鼠标仍展开 `净吸筹diff` 专属内容；按 Esc 成功关闭后点开主图 `MA` 的 `?` 显示新补的 MA 金叉/周期 0 隐藏说明。Lead 已实读调整前与调整后的截图，确认参数表前置后版面干净、参数与正文均清晰可读。
 - **Agent 端附带收益**：由于补齐的是 `IndicatorDefinition.description`，`indicator_list` 等读指标清单的 Agent 工具同步获得了这 7 个经典预置的中文用法与边界说明，无需额外接线。

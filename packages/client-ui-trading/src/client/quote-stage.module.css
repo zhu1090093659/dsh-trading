@@ -117,8 +117,6 @@
 .scopeIntervals { display: flex; flex-wrap: wrap; gap: 4px 10px; padding: 2px 0 2px 20px; }
 .scopeInterval { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; cursor: pointer; }
 
-.indicatorReadout { display: flex; gap: 12px; flex-wrap: wrap; font-size: 11px; font-variant-numeric: tabular-nums; min-height: 15px; color: var(--dsw-futu-text-secondary); flex: none; }
-.readoutValue { display: inline-block; }
 .chartBox { flex: 1; min-height: 0; position: relative; }
 .chartRow { flex: 1; min-height: 0; display: flex; gap: 8px; }
 .chartColumn { flex: 1; min-width: 0; display: flex; flex-direction: column; }

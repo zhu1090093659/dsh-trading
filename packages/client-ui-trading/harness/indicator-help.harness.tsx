@@ -10,7 +10,9 @@ import { presetDefinitions } from '@dshtrading/indicators'
 import type { IndicatorOutput, Kline } from '@dshtrading/indicators'
 import { TvChart, toBar } from '../src/client/TvChart.tsx'
 import type { TvIndicatorGroup } from '../src/client/TvChart.tsx'
-import { IndicatorHelpButton, buildIndicatorHelpContent } from '../src/client/IndicatorHelpButton.tsx'
+import { MainIndicatorReadout } from '../src/client/MainIndicatorReadout.tsx'
+import { buildIndicatorHelpContent, type IndicatorHelpContent } from '../src/client/IndicatorHelpButton.tsx'
+import type { IndicatorReadoutGroup } from '../src/client/indicator-readout.ts'
 import { zh } from '../src/client/locales.ts'
 import type { MarketLocaleKey } from '../src/client/contract.ts'
 
@@ -67,15 +69,15 @@ const maLineOut: IndicatorOutput[] = [
   { key: 'MA10', kind: 'line', color: '#4a90e2', values: bars.map(b => b.close + 0.2) },
 ]
 
+const maGroups: IndicatorReadoutGroup[] = [{ key: 'ma:default', title: 'MA', outputs: maLineOut }]
+const maHelpMap = new Map<string, IndicatorHelpContent>([['ma:default', maHelp]])
+
 function App() {
   return (
     <div style={{ width: '1120px', height: '820px', padding: 12, boxSizing: 'border-box', background: 'var(--dsw-futu-bg-base, #ffffff)', fontFamily: 'system-ui, sans-serif' }}>
       <div style={{ fontSize: 13, fontWeight: 600, marginBottom: 6, color: '#334155' }}>指标使用说明 ? 按钮演示（主图 MA + 副图集中度 / 净吸筹diff）</div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 12, fontSize: 11, fontVariantNumeric: 'tabular-nums', minHeight: 15, color: '#64748b', marginBottom: 4 }}>
-        {maLineOut.map(o => (
-          <span key={o.key} style={{ color: o.color, fontWeight: 500 }}>MA {o.key}: {Number(o.values[89]).toFixed(2)}</span>
-        ))}
-        <IndicatorHelpButton help={maHelp} />
+      <div style={{ marginBottom: 4 }}>
+        <MainIndicatorReadout groups={maGroups} readoutIndex={89} helpMap={maHelpMap} />
       </div>
       <div style={{ width: '1096px', height: '770px' }}>
         <TvChart

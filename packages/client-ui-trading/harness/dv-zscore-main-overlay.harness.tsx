@@ -18,11 +18,10 @@ import { TvChart, collectChartMarkers, toBar } from '../src/client/TvChart.tsx'
 import { MarkerTooltip } from '../src/client/MarkerTooltip.tsx'
 import { IndicatorPicker } from '../src/client/QuoteStage.tsx'
 import { dispatchIndicatorGroups } from '../src/client/indicator-dispatch.ts'
-import { readoutItems } from '../src/client/indicator-readout.ts'
+import { MainIndicatorReadout } from '../src/client/MainIndicatorReadout.tsx'
 import { indicators } from '../src/client/indicator-registry.ts'
 import { zh } from '../src/client/locales.ts'
 import type { MarketLocaleKey } from '../src/client/contract.ts'
-import css from '../src/client/quote-stage.module.css'
 
 const t = (key: MarketLocaleKey, params?: Record<string, unknown>): string => {
   const template = zh[key] as string
@@ -97,7 +96,6 @@ function DvZScoreHarnessApp() {
     outputs: g.outputs,
   }))
   const readoutIndex = bars.length - 1
-  const readouts = readoutItems(mainOverlays, readoutIndex)
 
   const collected = collectChartMarkers({ bars: tvBars, mainOverlays, dark: false })
   const lastIndicatorMeta = [...collected.meta].reverse().find(m => m.indicator !== undefined)?.indicator
@@ -108,13 +106,8 @@ function DvZScoreHarnessApp() {
     <div style={{ display: 'flex', gap: 16, padding: 16, width: '1248px', height: '740px', boxSizing: 'border-box', background: '#f8fafc', fontFamily: 'system-ui, -apple-system, sans-serif' }}>
       {/* 左栏：主图读数行 + TvChart + 真实买点 MarkerTooltip */}
       <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6, background: '#ffffff', border: '1px solid #e3e6ea', borderRadius: 8, padding: 12 }}>
-        <div className={css.indicatorReadout} data-testid="readout-row" data-dv-instance={JSON.stringify(dvInstance ?? null)} data-dv-before-start-empty={String(dvOverlay !== undefined && dvOverlay.outputs.every(o => o.values.slice(0, 135).every(v => v === undefined)) && typeof dvOverlay.outputs[0]?.values[135] === 'number')}>
-          {readouts.map(item => (
-            <span key={item.key} style={{ color: item.color, fontWeight: 500 }}>
-              {item.title} {item.label}:{' '}
-              <span className={css.readoutValue} style={{ minWidth: `${item.width}ch` }}>{item.text}</span>
-            </span>
-          ))}
+        <div data-testid="readout-row" data-dv-instance={JSON.stringify(dvInstance ?? null)} data-dv-before-start-empty={String(dvOverlay !== undefined && dvOverlay.outputs.every(o => o.values.slice(0, 135).every(v => v === undefined)) && typeof dvOverlay.outputs[0]?.values[135] === 'number')}>
+          <MainIndicatorReadout groups={mainOverlays} readoutIndex={readoutIndex} />
         </div>
         <div style={{ flex: 1, minHeight: 0, position: 'relative' }}>
           <TvChart
@@ -294,8 +287,8 @@ window.__uiHarness = {
       run: "(() => { document.getElementById('root').scrollIntoView(); })()",
       expect: `(() => {
         const texts = __h.spanTexts().join('|');
-        const hasReadouts = texts.includes('DV-ZScore 均价锚:') && texts.includes('DV-ZScore 低吸线:') && texts.includes('DV-ZScore 建仓均价:') && texts.includes('DV-ZScore Z:') && texts.includes('DV-ZScore VSI:') && texts.includes('DV-ZScore 已投%:');
-        const hidesDeep = !texts.includes('DV-ZScore 深跌线:');
+        const hasReadouts = texts.includes('DV-ZScore') && texts.includes('均价锚:') && texts.includes('低吸线:') && texts.includes('建仓均价:') && texts.includes('Z:') && texts.includes('VSI:') && texts.includes('已投%:')
+        const hidesDeep = !texts.includes('深跌线:');
         const hasTooltip = texts.includes('累计已投') && texts.includes('对比周定投') && texts.includes('(盘中)') && texts.includes('股 ·') && texts.includes('K=10(自动)');
         const startEmpty = __h.beforeStartEmpty();
         const amber = __h.dvColorPixels([217, 119, 6]);
@@ -331,7 +324,7 @@ window.__uiHarness = {
         const globalBudget = inst?.params?.budget;
         const hasReset = [...document.querySelectorAll('button')].some(b => b.textContent === '恢复全局');
         const texts = __h.spanTexts().join('|');
-        const noFakeLotFill = !texts.includes('累计已投') && texts.includes('DV-ZScore 建仓均价:') && texts.includes('DV-ZScore 已投%:') && texts.includes('0.0');
+        const noFakeLotFill = !texts.includes('累计已投') && texts.includes('DV-ZScore') && texts.includes('建仓均价:') && texts.includes('已投%:') && texts.includes('0.0');
         return {
           ok: scopedBudget === 300 && globalBudget === 100000 && hasReset && noFakeLotFill,
           detail: '单标的预算=' + scopedBudget + '，全局预算=' + globalBudget + '，恢复全局按钮=' + hasReset + '，A股300元零假单=' + noFakeLotFill,
@@ -343,8 +336,8 @@ window.__uiHarness = {
       run: "(() => { __h.switchToShortAndApply(); })()",
       expect: `(() => {
         const texts = __h.spanTexts().join('|');
-        const hasShortReadout = texts.includes('DV-ZScore 均价锚:') && texts.includes('DV-ZScore 高空线:') && texts.includes('DV-ZScore 做空均价:') && texts.includes('DV-ZScore Z:');
-        const hidesExtreme = !texts.includes('DV-ZScore 极涨线:');
+        const hasShortReadout = texts.includes('DV-ZScore') && texts.includes('均价锚:') && texts.includes('高空线:') && texts.includes('做空均价:') && texts.includes('Z:');
+        const hidesExtreme = !texts.includes('极涨线:');
         const hasShortTooltip = texts.includes('做空均价') && texts.includes('对比周定空') && texts.includes('(盘中)') && texts.includes('股 ·') && texts.includes('K=10(自动)');
         const inst = __h.dvInstanceState();
         const shortSide = inst?.symbolParams?.['cn:600519.SH']?.side;

@@ -1,0 +1,43 @@
+.indicatorReadout {
+  display: grid;
+  grid-template-columns: fit-content(120px) minmax(0, 1fr);
+  row-gap: 3px;
+  column-gap: 10px;
+  font-size: 11px;
+  line-height: 15px;
+  font-variant-numeric: tabular-nums;
+  color: var(--dsw-futu-text-secondary);
+  flex: none;
+}
+.indicatorReadoutRow {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: fit-content(120px) minmax(0, 1fr);
+  grid-template-columns: subgrid;
+  align-items: start;
+  min-height: 15px;
+}
+.indicatorReadoutTitle {
+  font-weight: 600;
+  color: var(--dsw-futu-text-secondary);
+  white-space: nowrap;
+  line-height: 15px;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.indicatorReadoutItems {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  min-width: 0;
+}
+.indicatorReadoutItem {
+  font-weight: 500;
+  white-space: nowrap;
+  line-height: 15px;
+}
+.readoutValue {
+  display: inline-block;
+}

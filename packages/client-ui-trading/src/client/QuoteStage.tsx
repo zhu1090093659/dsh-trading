@@ -3,7 +3,7 @@
  * TvChart + indicator picker/editors, range stats, derivatives/fundamentals/news/announcements tabs,
  * orderbook/order sidebar, quick indicator bar, and market status bar.
  */
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactElement } from 'react'
 import {
   fetchKlines, fetchKlinesFrom, fetchTickers, fetchDerivatives, fetchDerivativesHistory, fetchOrderbook, fetchRecentTrades,
   fetchTradePositions, fetchTradeBalances, fetchTradeOpenOrders, fetchTradeFills, placeGuiOrder,
@@ -13,7 +13,7 @@ import { setHoldingsPanelOpen } from './holdings-store.ts'
 import { tradeModeStore, writeTradeMode } from './trade-mode-store.ts'
 import { createOrderIntentTracker, submitGuiOrder, type GuiApprovalContextProps, type OrderIntentTracker } from './gui-approval.ts'
 import { TvChart, toBar, type ChartKnowledgeMarkerInput, type ChartSignalMarkerInput, type MarkerHoverInfo, type TvBar } from './TvChart.tsx'
-import { IndicatorHelpButton, buildIndicatorHelpContent, type IndicatorHelpContent } from './IndicatorHelpButton.tsx'
+import { buildIndicatorHelpContent, type IndicatorHelpContent } from './IndicatorHelpButton.tsx'
 import { FundamentalsStage } from './FundamentalsStage.tsx'
 import { DerivativesPane } from './DerivativesPane.tsx'
 import { DerivativesStage } from './DerivativesStage.tsx'
@@ -21,7 +21,7 @@ import { OrderbookPane } from './OrderbookPane.tsx'
 import { OrderPanel } from './OrderPanel.tsx'
 import { paperTradingStore } from './paper-trading-store.ts'
 import { computeRangeStats } from './range-stats.ts'
-import { readoutItems } from './indicator-readout.ts'
+import { MainIndicatorReadout } from './MainIndicatorReadout.tsx'
 import {
   KDAS_ID, KDAS_MENU_TARGET, formatKdasDay, kdasAnchorSourceDay, kdasOutputKey, kdasSlots, utcDayNum, openKdasContextMenu,
 } from './kdas-menu.ts'
@@ -754,24 +754,7 @@ export function QuoteStage({
       )}
 
       {viewTab === 'chart' && mainOverlays.length > 0 && (
-        <div className={css.indicatorReadout}>
-          {mainOverlays.map(group => {
-            const items = readoutItems([group], readoutIndex)
-            if (items.length === 0) return null
-            const help = groupHelpMap.get(group.key)
-            return (
-              <Fragment key={group.key}>
-                {items.map(item => (
-                  <span key={item.key} style={{ color: item.color, fontWeight: 500 }}>
-                    {item.title} {item.label}:{' '}
-                    <span className={css.readoutValue} style={{ minWidth: `${item.width}ch` }}>{item.text}</span>
-                  </span>
-                ))}
-                {help !== undefined && <IndicatorHelpButton help={help} />}
-              </Fragment>
-            )
-          })}
-        </div>
+        <MainIndicatorReadout groups={mainOverlays} readoutIndex={readoutIndex} dark={dark} helpMap={groupHelpMap} />
       )}
 
       {viewTab === 'chart' && kError !== null && <div className={css.error}>{t('quote.loadFailedColon', { error: kError })}</div>}
