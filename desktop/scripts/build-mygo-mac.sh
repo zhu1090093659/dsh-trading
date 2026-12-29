@@ -15,8 +15,8 @@
 # but it also drops the production flag, so a release is never built with it.
 #
 # After 'mygo build' the script runs restore-mygo-dotfiles.mjs to put back any
-# hidden directories mygo v1.0.0-beta.13 still skips (cmd/mygo/resources.go:507,
-# :685, :955; nested dotfiles such as .manifest.json and .node-version now ship
+# hidden directories mygo v1.0.0-beta.18 still skips (cmd/mygo/resources.go:511,
+# :683, :960; nested dotfiles such as .manifest.json and .node-version now ship
 # natively). Only when entries are actually restored does it re-sign the app and
 # rebuild the disk image; when nothing is omitted (copied == 0), both are skipped
 # automatically. It always verifies full-tree parity (--check), that the image
@@ -271,10 +271,10 @@ dmg="$(find "$target_out" -maxdepth 2 -type f -name '*.dmg' -print -quit)"
 [ -n "$app" ] || fail "the build produced no .app under $target_out"
 [ -n "$dmg" ] || fail "the build produced no .dmg under $target_out"
 
-# mygo v1.0.0-beta.13 ships nested dotfiles (such as .node-version and
+# mygo v1.0.0-beta.18 ships nested dotfiles (such as .node-version and
 # @earendil-works/pi-ai/dist/providers/data/.manifest.json) natively, while still
 # omitting hidden directories (directories whose name starts with a dot) and OS
-# junk (cmd/mygo/resources.go:507, :685, :955). Keeping restore-mygo-dotfiles.mjs
+# junk (cmd/mygo/resources.go:511, :683, :960). Keeping restore-mygo-dotfiles.mjs
 # here restores any hidden directory in the staged payload and gates full-tree
 # parity with --check; when 0 entries are copied, the redundant re-sign and
 # rebuild_dmg are skipped automatically.
@@ -422,7 +422,7 @@ run_verdict() {
   fi
   # A build without the plugin answers nothing on the socket and says why on
   # stderr; a build with it creates the socket once App.WhenReady runs (mygo
-  # v1.0.0-beta.13 deferred listen avoids second-instance socket clobbering).
+  # v1.0.0-beta.18 deferred listen avoids second-instance socket clobbering).
   for i in $(seq 1 30); do
     if grep -q 'leaves automation out' "$err" 2>/dev/null; then
       # The app's own words belong in the build log: that line is the proof a

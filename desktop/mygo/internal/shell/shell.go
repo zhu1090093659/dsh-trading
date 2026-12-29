@@ -46,25 +46,27 @@ type (
 		OnLoaded func(*Shell)
 	}
 	Metrics struct {
-		Home               string         `json:"home"`
-		Port               int            `json:"port"`
-		HostCmd            string         `json:"hostCmd"`
-		Boots              int            `json:"boots"`
-		TokenWaitMs        int64          `json:"tokenWaitMs"`
-		CookiesBefore      int            `json:"authCookiesBefore"`
-		CookiesPruned      int            `json:"authCookiesPruned"`
-		CookiesAfter       int            `json:"authCookiesAfter"`
-		KillMs             int64          `json:"killMs"`
-		ProcessGroupGone   bool           `json:"processGroupGone"`
-		HostExit           string         `json:"hostExit"`
-		BridgeCalls        map[string]int `json:"bridgeCalls"`
-		UnexpectedExits    int            `json:"unexpectedExits"`
-		Recoveries         int            `json:"recoveries"`
-		ProfileAction      string         `json:"profileAction"`
-		PrimaryRuntime     string         `json:"primaryRuntime"`
-		RestartAttempt     int            `json:"restartAttempt"`
-		RestartBudgetSpent bool           `json:"restartBudgetSpent"`
-		Error              string         `json:"error,omitempty"`
+		Home                 string         `json:"home"`
+		Port                 int            `json:"port"`
+		HostCmd              string         `json:"hostCmd"`
+		Boots                int            `json:"boots"`
+		TokenWaitMs          int64          `json:"tokenWaitMs"`
+		CookiesBefore        int            `json:"authCookiesBefore"`
+		CookiesPruned        int            `json:"authCookiesPruned"`
+		CookiesAfter         int            `json:"authCookiesAfter"`
+		KillMs               int64          `json:"killMs"`
+		ProcessGroupGone     bool           `json:"processGroupGone"`
+		HostExit             string         `json:"hostExit"`
+		BridgeCalls          map[string]int `json:"bridgeCalls"`
+		UnexpectedExits      int            `json:"unexpectedExits"`
+		Recoveries           int            `json:"recoveries"`
+		RenderProcessCrashes int            `json:"renderProcessCrashes,omitempty"`
+		RenderRecoveries     int            `json:"renderRecoveries,omitempty"`
+		ProfileAction        string         `json:"profileAction"`
+		PrimaryRuntime       string         `json:"primaryRuntime"`
+		RestartAttempt       int            `json:"restartAttempt"`
+		RestartBudgetSpent   bool           `json:"restartBudgetSpent"`
+		Error                string         `json:"error,omitempty"`
 	}
 	Shell struct {
 		opts                Options
@@ -79,16 +81,20 @@ type (
 		pendingOverlayTrial bool
 		port                int
 		origin              string
+		targetURL           string
+		tearingDown         bool
 		keepRunning         func()
 		offSecondInstance   func()
 		tokens              *hostwait.URLWaiter
 		budget              *recovery.Budget
+		renderBudget        *recovery.Budget
+		reloadPage          func()
 		teardownOnce        sync.Once
 	}
 )
 
 func New(opts Options) *Shell {
-	s := &Shell{opts: opts, metrics: Metrics{BridgeCalls: map[string]int{}}, tokens: &hostwait.URLWaiter{}, budget: recovery.NewBudget()}
+	s := &Shell{opts: opts, metrics: Metrics{BridgeCalls: map[string]int{}}, tokens: &hostwait.URLWaiter{}, budget: recovery.NewBudget(), renderBudget: recovery.NewBudget()}
 	mygo.BindAs("Desktop", desktopService{shell: s})
 	return s
 }
@@ -106,6 +112,10 @@ func (s *Shell) rendererLog(e renderer.Entry) {
 	if line := renderer.Line(e); line != "" {
 		s.logf("%s", line)
 	}
+}
+
+func (s *Shell) onConsoleMessage(m mygo.ConsoleMessage) {
+	s.rendererLog(renderer.Entry{Level: string(m.Level), Message: m.Text, Source: m.URL, Line: m.Line})
 }
 
 func (s *Shell) Run() error {
@@ -243,6 +253,9 @@ func (s *Shell) bootOnce(allowOverlayFallback bool) error {
 }
 
 func (s *Shell) runBoot(paths launch.RuntimePaths, home, appVersion string, port int, origin string) error {
+	s.mu.Lock()
+	s.targetURL = ""
+	s.mu.Unlock()
 	if err := paths.Validate(); err != nil {
 		return err
 	}
@@ -303,6 +316,9 @@ func (s *Shell) runBoot(paths launch.RuntimePaths, home, appVersion string, port
 	elapsed := time.Since(start)
 	s.setMetrics(func(m *Metrics) { m.Boots++; m.TokenWaitMs = elapsed.Milliseconds() })
 	s.logf("[desktop] GUI ready after %dms, loading the tokenized URL", elapsed.Milliseconds())
+	s.mu.Lock()
+	s.targetURL = target
+	s.mu.Unlock()
 	if err := win.Page().LoadURL(target); err != nil {
 		return err
 	}
@@ -378,7 +394,12 @@ func (s *Shell) showLocalPage(win *mygo.Window, html, marker string) {
 func (s *Shell) windowOptions(origin string) mygo.WindowOptions {
 	return mygo.WindowOptions{
 		Title: windowTitle, StateKey: s.opts.StateKey, Width: 1440, Height: 900, MinWidth: 960, MinHeight: 600, BackgroundColor: "#0b1220",
-		Page: mygo.PageOptions{PreloadScript: bridgeShim, TrustedOrigins: []string{origin}},
+		Page: mygo.PageOptions{
+			PreloadScript:        bridgeShim,
+			TrustedOrigins:       []string{origin},
+			HighRefreshRate:      true,
+			BackgroundThrottling: mygo.ThrottlingOff,
+		},
 	}
 }
 
@@ -423,7 +444,8 @@ func (s *Shell) ensureWindow(origin string) (*mygo.Window, error) {
 		s.logf("[desktop] denied a page permission request (%s) from %s", strings.Join(names, ","), launch.MaskText(req.Origin))
 		return false
 	})
-	page.OnRenderProcessGone(func(reason string) { s.logf("%s", renderer.ProcessGoneLine(reason)) })
+	page.OnConsoleMessage(s.onConsoleMessage)
+	page.OnRenderProcessGone(func(reason string) { go s.onRenderProcessGone(reason) })
 	s.showLocalPage(win, splashPage, splashMarker)
 	return win, nil
 }
@@ -435,8 +457,51 @@ func (s *Shell) openExternal(rawURL string) {
 	}
 }
 
+func (s *Shell) onRenderProcessGone(reason string) {
+	s.logf("%s", renderer.ProcessGoneLine(reason))
+	s.mu.Lock()
+	if s.tearingDown || s.booting || s.targetURL == "" || s.host == nil || s.host.exitedAlready() {
+		s.mu.Unlock()
+		return
+	}
+	if s.renderBudget == nil {
+		s.renderBudget = recovery.NewBudget()
+	}
+	budget := s.renderBudget
+	reload := s.reloadPage
+	win := s.win
+	s.mu.Unlock()
+
+	if reload == nil {
+		if win == nil || win.IsDestroyed() {
+			return
+		}
+		reload = win.Page().Reload
+	}
+	plan := budget.Record(time.Now())
+	s.mu.Lock()
+	s.metrics.RenderProcessCrashes++
+	if plan.Recover {
+		s.metrics.RenderRecoveries++
+	}
+	s.mu.Unlock()
+	if !plan.Recover {
+		s.logf("[desktop] renderer restart budget spent; showing the startup-problem page (Retry resets it)")
+		if s.Window() != nil {
+			s.ShowError(fmt.Sprintf("页面渲染进程多次异常退出（%s），已停止自动重载，请点击重试。", reason), false)
+		}
+		return
+	}
+	s.logf("[desktop] renderer process gone (%s); reloading page (attempt %d/%d within %s)", reason, plan.Attempt, plan.Max, plan.WindowShort())
+	reload()
+}
+
 func (s *Shell) teardown() {
 	s.teardownOnce.Do(func() {
+		s.mu.Lock()
+		s.tearingDown = true
+		s.targetURL = ""
+		s.mu.Unlock()
 		if host := s.takeHost(); host != nil {
 			s.stopHost(host)
 		}
@@ -457,6 +522,9 @@ func (s *Shell) teardown() {
 }
 
 func (s *Shell) stopHost(host *hostProcess) {
+	s.mu.Lock()
+	s.targetURL = ""
+	s.mu.Unlock()
 	start := time.Now()
 	exit := host.stop(stopGrace, killWait)
 	code, signal := host.exitState()

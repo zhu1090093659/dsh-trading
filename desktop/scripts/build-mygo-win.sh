@@ -258,10 +258,10 @@ for required in \
 done
 say "payload: $(du -sh "$payload" | cut -f1) under $payload"
 
-# mygo v1.0.0-beta.13 ships nested dotfiles (.manifest.json, .node-version, etc.)
+# mygo v1.0.0-beta.18 ships nested dotfiles (.manifest.json, .node-version, etc.)
 # natively, while still omitting hidden directories (directories whose name starts
-# with a dot and everything inside them) and OS junk (cmd/mygo/resources.go:507,
-# :685, :955). Because the installer is written inside mygo build, any hidden
+# with a dot and everything inside them) and OS junk (cmd/mygo/resources.go:511,
+# :683, :960). Because the installer is written inside mygo build, any hidden
 # directories in the staged payload are put back at install time via the macro
 # written here (an empty RestoreDotfiles macro when none exist) into the build
 # directory (gitignored, and nothing mygo wipes). With the macro missing the
@@ -418,7 +418,7 @@ for dotfile in \
   host/node_modules/@earendil-works/pi-ai/dist/providers/data/.manifest.json; do
   if [ -f "$payload/$dotfile" ]; then
     [ -f "$out/runtime/$dotfile" ] \
-      || fail "the built app is missing native dotfile runtime/$dotfile (mygo v1.0.0-beta.13 should ship nested dotfiles natively)"
+      || fail "the built app is missing native dotfile runtime/$dotfile (mygo v1.0.0-beta.18 should ship nested dotfiles natively)"
   fi
 done
 say "  runtime/ $(du -sh "$out/runtime" | cut -f1), and the bootstrapper beside the executable"
@@ -521,7 +521,7 @@ if [ "$installercheck" = 1 ]; then
   fi
 
   # Explicit byte-for-byte check on key nested dotfiles shipped natively by mygo
-  # v1.0.0-beta.13, plus hidden-directory file check via stage-mygo-dotfiles.mjs.
+  # v1.0.0-beta.18, plus hidden-directory file check via stage-mygo-dotfiles.mjs.
   for dotfile in \
     node/.node-version \
     host/node_modules/@earendil-works/pi-ai/dist/providers/data/.manifest.json; do

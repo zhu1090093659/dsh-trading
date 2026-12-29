@@ -45,26 +45,20 @@ func TestBridgeBoundMethodsExist(t *testing.T) {
 			t.Errorf("desktopService has no %s method behind window.desktop.%s", method, member)
 		}
 	}
-	// The renderer log agent rides the same service but is not one of the seven
-	// members the page contract names.
-	if _, ok := typ.MethodByName("RendererLog"); !ok {
-		t.Error("desktopService has no RendererLog method for the preload log agent")
+	// Renderer console forwarding now uses mygo's native Page.OnConsoleMessage.
+	if _, ok := typ.MethodByName("RendererLog"); ok {
+		t.Error("desktopService still exposes RendererLog; native Page.OnConsoleMessage replaces it")
 	}
 }
 
-func TestBridgeShimCarriesTheRendererLogAgent(t *testing.T) {
-	// mygo has no console-message hook, so these carry the page's own errors and
-	// the two console levels the host log wants.
-	for _, want := range []string{
-		"'Desktop.RendererLog'",
-		"console.error = function",
-		"console.warn = function",
-		"addEventListener('error'",
-		"addEventListener('unhandledrejection'",
-		"preload error: ",
+func TestBridgeShimDelegatesConsoleLoggingToMyGo(t *testing.T) {
+	for _, forbidden := range []string{
+		"Desktop.RendererLog",
+		"console.error =",
+		"console.warn =",
 	} {
-		if !strings.Contains(bridgeShim, want) {
-			t.Errorf("bridgeShim has no %q", want)
+		if strings.Contains(bridgeShim, forbidden) {
+			t.Errorf("bridgeShim still carries %q; native Page.OnConsoleMessage replaces it", forbidden)
 		}
 	}
 }

@@ -16,10 +16,10 @@
 
 ; --- hidden directories mygo leaves out ------------------------------------
 ;
-; mygo v1.0.0-beta.13 ships nested dotfiles (such as .node-version and
+; mygo v1.0.0-beta.18 ships nested dotfiles (such as .node-version and
 ; @earendil-works/pi-ai/dist/providers/data/.manifest.json) natively, while still
 ; skipping hidden directories (any directory whose name starts with a dot, along
-; with everything inside it — cmd/mygo/resources.go:507, :685, :955) and OS junk
+; with everything inside it — cmd/mygo/resources.go:511, :683, :960) and OS junk
 ; (.DS_Store, Thumbs.db, desktop.ini).
 ;
 ; The mac build runs restore-mygo-dotfiles.mjs after mygo build (skipping re-sign
@@ -36,7 +36,7 @@
   !if /FileExists "${__FILEDIR__}\..\build\installer-dotfiles.nsh"
     !include "${__FILEDIR__}\..\build\installer-dotfiles.nsh"
   !else
-    !error "build/installer-dotfiles.nsh is missing: mygo v1.0.0-beta.13 omits hidden directories from app resources, so an installer must be built with the generated RestoreDotfiles macro (desktop/scripts/build-mygo-win.sh writes that macro from the staged payload before the build)"
+    !error "build/installer-dotfiles.nsh is missing: mygo v1.0.0-beta.18 omits hidden directories from app resources, so an installer must be built with the generated RestoreDotfiles macro (desktop/scripts/build-mygo-win.sh writes that macro from the staged payload before the build)"
   !endif
 !endif
 

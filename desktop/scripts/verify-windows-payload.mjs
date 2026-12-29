@@ -8,7 +8,7 @@
  * both fail the same silent way — an installed app that cannot start:
  * stage-mygo-payload.mjs picks the node distribution of the target and trims the
  * platforms it does not ship, and stage-mygo-dotfiles.mjs puts back the hidden
- * directories mygo v1.0.0-beta.13 still leaves out (directories whose name starts
+ * directories mygo v1.0.0-beta.18 still leaves out (directories whose name starts
  * with a dot and everything inside them, while nested dotfiles in normal
  * directories ship natively) in the app directory and in the installer macro.
  * What both do is checked here against synthetic payloads:
@@ -27,7 +27,7 @@
  *   7. the dotfiles macro holds a CreateDirectory per hidden directory and a
  *      SetOutPath + File pair per file inside a hidden directory, without
  *      double-packing nested dotfiles in normal directories (e.g. .manifest.json,
- *      .node-version, .hidden.txt, .topdot) that mygo v1.0.0-beta.13 ships natively;
+ *      .node-version, .hidden.txt, .topdot) that mygo v1.0.0-beta.18 ships natively;
  *   8. a payload with no hidden directory (including one with regular nested
  *      dotfiles) writes an empty macro and succeeds;
  *   9. copying the hidden-directory entries into an app directory makes it whole,
@@ -276,7 +276,7 @@ function drop(...roots) {
 
 // 7. the macro the installer includes: only hidden directories and their contents
 // go into RestoreDotfiles; regular dotfiles in normal directories ship natively in
-// mygo v1.0.0-beta.13 and must not be double-packed.
+// mygo v1.0.0-beta.18 and must not be double-packed.
 {
   const payload = makePayload({ dotEntries: true });
   const out = temp('windows-dotfiles-');

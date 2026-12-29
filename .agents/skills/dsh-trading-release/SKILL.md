@@ -57,7 +57,7 @@ pnpm i18n:check
 
 1. `check-version`：校验家族版本与 tag。
 2. `npm-publish`：install/build/test 后按 NPM_PUBLISH_ENABLED 门控发布，与桌面构建并行。因此 **Release 尚未创建不表示 npm 未发布**。
-3. `build-desktop-mac` / `build-desktop-win`：基于 `mygo`（`v1.0.0-beta.13`）壳并传入 `--version "${{ github.ref_name }}"` 在 macOS（`darwin/arm64`、`darwin/amd64` `.dmg`）与 Windows（`windows/amd64` 中英双语 NSIS 安装器 `dsh-trading-setup-<ver>-amd64.exe`）构建 `dsh-trading` 桌面应用，同步产出 `trading-update-<tag>.zip`、`updates-manifest-v2-<tag>.json` 与三平台 `runtime-update-<tag>-<platform>.tar.gz`。
+3. `build-desktop-mac` / `build-desktop-win`：基于 `mygo`（`v1.0.0-beta.18`）壳并传入 `--version "${{ github.ref_name }}"` 在 macOS（`darwin/arm64`、`darwin/amd64` `.dmg`）与 Windows（`windows/amd64` 中英双语 NSIS 安装器 `dsh-trading-setup-<ver>-amd64.exe`）构建 `dsh-trading` 桌面应用，同步产出 `trading-update-<tag>.zip`、`updates-manifest-v2-<tag>.json` 与三平台 `runtime-update-<tag>-<platform>.tar.gz`。
 4. `github-release`：合并三平台运行时清单并校验 SHA-256，汇总全部资产与 `SHA256SUMS.txt`，由 `scripts/build-release-notes.mjs` 生成更新说明，创建 GitHub Release。
 
 用 `gh run list --workflow=desktop-release.yml` 定位本次 SHA 的 run，再 `gh run watch <run-id>`，不把“最新 run”误认作本次。

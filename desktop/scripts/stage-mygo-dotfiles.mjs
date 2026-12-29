@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-/** Stage hidden directories omitted by mygo v1.0.0-beta.13 into NSIS RestoreDotfiles macro and/or Windows app dir. */
+/** Stage hidden directories omitted by mygo v1.0.0-beta.18 into NSIS RestoreDotfiles macro and/or Windows app dir. */
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -10,8 +10,8 @@ import { errMsg, human, isEntryPoint, sha256File } from './_lib.mjs';
 function hiddenEntries(source, prefix) {
   const dirs = [], files = [];
   const installed = (rel) => (prefix === '' ? rel : prefix + '/' + rel);
-  // mygo v1.0.0-beta.13 ships nested dotfiles in normal directories natively
-  // (cmd/mygo/resources.go:507,685,955), while still omitting hidden directories
+  // mygo v1.0.0-beta.18 ships nested dotfiles in normal directories natively
+  // (cmd/mygo/resources.go:511,683,960), while still omitting hidden directories
   // (directories whose name starts with '.') and everything inside them.
   const walk = (dir, relative, inHiddenDir) => {
     for (const name of fs.readdirSync(dir).sort()) {
