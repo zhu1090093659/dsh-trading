@@ -8,7 +8,7 @@ import { createElement, useSyncExternalStore } from 'react'
 import { createRoot } from 'react-dom/client'
 import '../../dsh-i18n/src/ui/tokens.css'
 import '../src/client/shell-pad.css'
-import { GlobalPanelHost, type GlobalPanelInfoSnapshot } from '../src/client/GlobalPanelHost.tsx'
+import { GlobalPanelHost, type GlobalPanelEntry, type GlobalPanelInfoSnapshot } from '../src/client/GlobalPanelHost.tsx'
 import { zh } from '../src/client/locales.ts'
 import type { MarketLocaleKey } from '../src/client/contract.ts'
 
@@ -24,8 +24,11 @@ const setActivePanel = (id: string | null): void => {
 const usePanelState = <T,>(sel: (value: GlobalPanelInfoSnapshot) => T): T =>
   sel(useSyncExternalStore((fn) => { panelListeners.add(fn); return () => { panelListeners.delete(fn) } }, () => panelState))
 
-const labels: Readonly<Record<string, string>> = { plugins: '插件' }
-const usePanelLabels = <T,>(sel: (value: Readonly<Record<string, string>>) => T): T => sel(labels)
+const entries: readonly GlobalPanelEntry[] = [
+  { id: 'plugins', label: '插件', order: 10 },
+  { id: 'im-bots', label: 'IM 机器人', order: 20 },
+]
+const usePanelEntries = <T,>(sel: (value: readonly GlobalPanelEntry[]) => T): T => sel(entries)
 
 document.body.style.margin = '0'
 document.body.style.height = '100vh'
@@ -55,16 +58,16 @@ function FakeHostFrame() {
           createElement(
             'div',
             { style: { padding: '24px 32px', display: 'flex', flexDirection: 'column', gap: '16px', overflow: 'auto', flex: 1 } },
-            createElement('h2', { style: { margin: 0, fontSize: '20px', color: 'var(--dsw-futu-text-primary)' } }, '插件'),
-            createElement('p', { style: { margin: 0, fontSize: '13px', color: 'var(--dsw-futu-text-secondary)' } }, '安装、启用和配置插件'),
+            createElement('h2', { style: { margin: 0, fontSize: '20px', color: 'var(--dsw-futu-text-primary)' } }, active === 'im-bots' ? 'IM 机器人' : '插件'),
+            createElement('p', { style: { margin: 0, fontSize: '13px', color: 'var(--dsw-futu-text-secondary)' } }, active === 'im-bots' ? '管理飞书/Lark 与 QQ 机器人' : '安装、启用和配置插件'),
             createElement(
               'div',
               { style: { display: 'flex', flexDirection: 'column', gap: '10px' } },
-              ['@dshtrading/base', '@dshtrading/gui', '@dshtrading/cn'].map((pkg) =>
+              (active === 'im-bots' ? ['飞书 / Lark 机器人', 'QQ 机器人'] : ['内置', '连接器', '实验性']).map((item) =>
                 createElement(
                   'div',
                   {
-                    key: pkg,
+                    key: item,
                     style: {
                       padding: '12px 14px',
                       border: '1px solid var(--dsw-futu-border-default)',
@@ -74,7 +77,7 @@ function FakeHostFrame() {
                       fontSize: '13px',
                     },
                   },
-                  pkg,
+                  item,
                 ),
               ),
             ),
@@ -103,7 +106,8 @@ function FakeHostFrame() {
       createElement(GlobalPanelHost as never, {
         t,
         usePanelState,
-        usePanelLabels,
+        usePanelEntries,
+        selectPanel: setActivePanel,
         closePanel: () => setActivePanel(null),
       }),
     ),
@@ -137,28 +141,32 @@ const applyTheme = (dark: boolean): void => {
       expect: `(() => {
         const panel = document.querySelector('[data-global-panel]');
         const header = document.querySelector('[data-dshtrading-global-panel-chrome]');
+        const tabs = document.querySelectorAll('[data-global-panel-tab]');
         const pRect = panel?.getBoundingClientRect();
         const hRect = header?.getBoundingClientRect();
         const aligned = pRect && hRect && Math.abs(pRect.left - hRect.left) <= 1 && Math.abs(pRect.width - hRect.width) <= 1 && Math.abs(pRect.top - hRect.bottom) <= 1;
         return {
-          ok: document.body.dataset.dshtradingChatFolded === 'on' && document.body.dataset.dshtradingGlobalPanel === 'on' && Boolean(pRect && pRect.width >= 800 && pRect.height >= 400 && aligned),
-          detail: 'panel=' + (pRect ? Math.round(pRect.width) + 'x' + Math.round(pRect.height) : 'none') + ' aligned=' + aligned,
+          ok: document.body.dataset.dshtradingChatFolded === 'on' && document.body.dataset.dshtradingGlobalPanel === 'on' && tabs.length === 2 && Boolean(pRect && pRect.width >= 1000 && pRect.height >= 400 && aligned),
+          detail: 'panel=' + (pRect ? Math.round(pRect.width) + 'x' + Math.round(pRect.height) : 'none') + ' aligned=' + aligned + ' tabs=' + tabs.length,
         };
       })()`,
     },
     {
-      name: '02-plugins-overlay-tasks-dark',
+      name: '02-switch-to-im-bots-dark',
       run: `(() => {
         __gp.applyTheme(true);
         __gp.setTasksOpen(true);
+        const imTab = document.querySelector('[data-global-panel-tab="im-bots"]');
+        imTab?.click();
         return new Promise((r) => setTimeout(r, 40));
       })()`,
       expect: `(() => {
         const panel = document.querySelector('[data-global-panel]');
+        const imTab = document.querySelector('[data-global-panel-tab="im-bots"]');
         const pRect = panel?.getBoundingClientRect();
         return {
-          ok: document.body.dataset.dshtradingTasksOpen === 'on' && Boolean(pRect && pRect.width >= 800 && pRect.height >= 400),
-          detail: 'tasksOpen=' + document.body.dataset.dshtradingTasksOpen + ' panel=' + (pRect ? Math.round(pRect.width) + 'x' + Math.round(pRect.height) : 'none'),
+          ok: document.body.dataset.dshtradingTasksOpen === 'on' && imTab?.getAttribute('aria-selected') === 'true' && Boolean(panel?.textContent?.includes('飞书 / Lark 机器人')) && Boolean(pRect && pRect.width >= 1000 && pRect.height >= 400),
+          detail: 'tasksOpen=' + document.body.dataset.dshtradingTasksOpen + ' imSelected=' + imTab?.getAttribute('aria-selected') + ' panel=' + (pRect ? Math.round(pRect.width) + 'x' + Math.round(pRect.height) : 'none'),
         };
       })()`,
     },
@@ -166,7 +174,7 @@ const applyTheme = (dark: boolean): void => {
       name: '03-close-restores-trading',
       run: `(() => {
         __gp.applyTheme(false);
-        const btn = document.querySelector('[data-dshtrading-global-panel-chrome] button');
+        const btn = document.querySelector('[data-dshtrading-global-panel-chrome] button[aria-label="关闭"]');
         btn?.click();
         return new Promise((r) => setTimeout(r, 40));
       })()`,

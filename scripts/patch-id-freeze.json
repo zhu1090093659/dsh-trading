@@ -241,9 +241,6 @@
     "auxiliary-model-auto-review": [
       "bundle:base"
     ],
-    "cli-account": [
-      "bundle:base"
-    ],
     "client-ui-action-cards": [
       "bundle:gui"
     ],
@@ -293,9 +290,6 @@
       "bundle:base"
     ],
     "harness-dev-context": [
-      "bundle:gui"
-    ],
-    "mcp-account": [
       "bundle:gui"
     ],
     "message-feedback": [
@@ -361,9 +355,6 @@
     "ui-brand-official": [
       "bundle:gui"
     ],
-    "ui-connector-account": [
-      "bundle:gui"
-    ],
     "ui-cordis": [
       "bundle:gui"
     ],
@@ -402,9 +393,6 @@
     ],
     "ui-user-questions": [
       "bundle:gui"
-    ],
-    "upstream-skills": [
-      "bundle:base"
     ],
     "user-questions": [
       "bundle:base"

@@ -57,6 +57,8 @@ export const IconRefresh = makeIcon(12, <><path d="M13.5 8a5.5 5.5 0 1 1-1.35-3.
 export const IconCrosshair = makeIcon(12, <><circle cx="8" cy="8" r="3" /><path d="M8 2v2.5M8 11.5V14M2 8h2.5M11.5 8H14" /></>, 1.4)
 export const IconChevronLeft = makeIcon(11, <path d="M7.5 2.5 4 6l3.5 3.5" />, 1.6, '0 0 12 12')
 export const IconReport = makeIcon(14, <><path d="M3.5 2.5h6l3 3v8a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-10a1 1 0 0 1 1-1z" /><path d="M9.5 2.5v3h3M5.5 8h5M5.5 10.75h3.5" /></>)
+export const IconPlugins = makeIcon(16, <><rect x="2.25" y="2.25" width="4.5" height="4.5" rx="1" /><rect x="9.25" y="2.25" width="4.5" height="4.5" rx="1" /><rect x="2.25" y="9.25" width="4.5" height="4.5" rx="1" /><path d="M11.5 9.25v4.5M9.25 11.5h4.5" /></>)
+export const IconImBot = makeIcon(16, <><rect x="2.5" y="4.5" width="11" height="8" rx="2" /><path d="M8 2.25v2.25M5.75 8.5h.01M10.25 8.5h.01M6 10.6h4" /><path d="M1 8.5h1.5M13.5 8.5H15" /></>)
 
 export function IconPin({ size = 14, pressed = false }: { size?: number; pressed?: boolean }): ReactElement {
   return (

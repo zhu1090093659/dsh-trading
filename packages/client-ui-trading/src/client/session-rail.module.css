@@ -23,6 +23,7 @@
   outline: 2px solid var(--dsw-futu-border-active); outline-offset: 1px;
 }
 .divider { width: 24px; height: 1px; margin: 4px 0; flex: none; background: var(--dsw-futu-border-default); }
+.bottomGroup { margin-top: auto; display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; }
 
 .tasksPanel {
   position: fixed; top: 0; right: var(--dshtrading-sidebar-w, 44px); bottom: 0;

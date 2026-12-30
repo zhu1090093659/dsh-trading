@@ -75,6 +75,22 @@
 - **③ 检测点**：**「不用」本身就是可检测的事实**——本清单记录零引用，且 §D 的复核节奏要求换 cohort 时重跑这条 grep。若将来要引（自研 backend 走 `ctx.storage.backend.register()`），必须先过三问并把检测点写进本文件。
 - **判定**：**满足**（依赖的是「不依赖」）。
 
+### A8 官方连接器管理界面与账号行（`@deepseek-ai/dsh-client-ui-connectors`）
+
+- **依赖点**：`packages/gui/cordis.patch.yml` 沿用官方行 id `client-ui-connectors` 插入 `@deepseek-ai/dsh-client-ui-connectors`（`disabled: !!js "!ctx.get('profileContext')"`），并恢复 `cli-account` / `upstream-skills`（`packages/base/cordis.patch.yml`）与 `mcp-account` / `ui-connector-account`（`packages/gui/cordis.patch.yml`）；`packages/base/src/builtin-policy.ts` 将 `@deepseek-ai/dsh-client-ui-connectors` 与 7 个官方办公连接器移出 `EXCLUDED_OFFICIAL_BUNDLES`，仅在无 `names` 全量枚举中隐藏 `client-ui-connectors`。
+- **① 契约**：官方宿主 `@deepseek-ai/dsh@0.4.1-alpha.1` 内置组合包，通过 `ctx.pluginSections` 向 `PluginManagerPage` 注册「连接器」分区（自定义 MCP 服务器添加/导入 + 7 个按需官方办公连接器）。
+- **② 响亮程度：中等**。若宿主移除或改名包/行 id，`dsh-trading --profile trading-web --dump-config` 与 `builtin-policy.test.ts` 可直接暴露异常；`prune-mygo-payload.mjs` 静态表移除该 5 包后桌面构建与运行保持一致。
+- **③ 检测点**：`packages/base/test/builtin-policy.test.ts`（校验 `client-ui-connectors` 挂载、4 个账号/技能行未被禁用、连接器不被拦截与全量隐藏）、`desktop/scripts/verify-prune-mygo-payload.mjs`（校验 5 个包不在 `UNUSED_DSH_BUILTIN_PACKAGES`）、实时 `trading-web` CDP 验收「连接器」分区与 `+` 添加/导入 MCP 菜单。
+- **判定**：**满足**。
+
+### A9 官方 IM 机器人组合包（`@deepseek-ai/dsh-im-bundle@0.4.1-alpha.1`）
+
+- **依赖点**：独立官方 npm 组合包，在 `desktop/scripts/build-runtime.mjs` 的 `REGISTRY_DEPENDENCIES`、`PROFILE_BUNDLES` 与 `PROFILE_MIN_RELEASE_AGE_EXCLUDE` 声明（随 GUI profile 与桌面种子分发，不进入 `packages/base` 或 `packages/bot-api`）；浏览器半经 `sidebar.panellist` 注册 `im-bots` 全局面板，由 `GlobalPanelHost` 顶栏切换栏与 `SessionRail` 底部动态入口承载。
+- **① 契约**：官方发布的同 cohort bundle（`dsh.bundle.patch` 含 9 条 `im-*` 行，使用 `isolate: { http: im }`），其派发会话仍受宿主平面 `dsh-trading-base-gate` 统一审批闸门约束。
+- **② 响亮程度：中等**。若缺失 `minimumReleaseAgeExclude` 导致 pnpm 冷却期回退或解析失败，`build-runtime.mjs` 安装步骤与 `assertRuntimeEntrypoints()`（校验 `dsh-im-bundle/cordis.patch.yml` 存在）直接失败。
+- **③ 检测点**：`desktop/scripts/build-runtime.mjs` 的 `assertRuntimeEntrypoints()`、`packages/client-ui-trading/test/global-panel-host.test.tsx` 与 `session-rail-global-panels.test.tsx`、`trading-web --dump-config` 校验 9 条 `im-*` 行零告警。
+- **判定**：**满足**。
+
 ---
 
 ## B. 已排除项（我们依赖的是「不依赖」，同样要能看见「其实依赖了」）
@@ -99,8 +115,8 @@
 
 ### B4 experimental bundle
 
-- **①**：experimental bundle 不在已发布 profile 的 bundles 列表里，语义与存活期都不承诺；其中 22 个不适合交易终端的官方可选/按需/连接器组合包现已由 `@dshtrading/base/builtin-policy`（行 `dsh-trading-builtin-policy`）在宿主 `pluginManager` 边界统一过滤并拒绝启用/安装，桌面载荷由 `desktop/scripts/prune-mygo-payload.mjs` 物理裁剪。
-- **②③ 检测点**：`packages/base/test/builtin-policy.test.ts` 验证 22 个官方组合包的列表过滤、详情拒绝与启停/安装拦截，profile bundles 白名单见 §C-4。**判定：部分满足**。
+- **①**：experimental bundle 不在已发布 profile 的 bundles 列表里，语义与存活期都不承诺；其中 14 个不适合交易终端的官方可选/按需组合包由 `@dshtrading/base/builtin-policy`（行 `dsh-trading-builtin-policy`）在宿主 `pluginManager` 边界统一过滤并拒绝启用/安装（同时在无 `names` 全量枚举中隐藏 11 个系统核心/内嵌界面组合包并禁止禁用或卸载 10 个核心 `@dshtrading/*` 包），桌面载荷由 `desktop/scripts/prune-mygo-payload.mjs` 物理裁剪 81 个无关内置包。
+- **②③ 检测点**：`packages/base/test/builtin-policy.test.ts` 验证 14 个官方组合包的列表过滤、详情拒绝、启停/安装拦截及系统核心包隐藏与保护，profile bundles 白名单见 §C-4。**判定：部分满足**。
 
 ### B5 未发货的 SQLite backend
 

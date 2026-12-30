@@ -264,13 +264,18 @@ console.log('prune-mygo-payload: fixture cases');
     check('keep-all removes nothing', report.totals.entries === 0);
     check('keep-all leaves the foreign packages in place', fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/libreoffice-kit-win32-x64')));
     check('keep-all still maps the payload', report.kept.filter((item) => item.platform !== null).length === 11, String(report.kept.length));
-    check('unused DSH builtin table stays unique and excludes statically imported packages',
+    check('unused DSH builtin table stays unique and excludes statically imported and connector packages',
       new Set(UNUSED_DSH_BUILTIN_PACKAGES).size === UNUSED_DSH_BUILTIN_PACKAGES.length
       && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-device-hub')
       && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-schedule')
       && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-user-questions')
       && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-ptc-runtime-node')
-      && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-computer-use'));
+      && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-computer-use')
+      && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-cli-account')
+      && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-upstream-skills')
+      && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-mcp-account')
+      && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-client-ui-connector-account')
+      && !UNUSED_DSH_BUILTIN_PACKAGES.includes('@deepseek-ai/dsh-client-ui-connectors'));
   } finally {
     dropFixture(root);
   }
@@ -351,7 +356,7 @@ console.log('prune-mygo-payload: fixture cases');
     const reportFile = path.join(root, 'prune-report.json');
     const dry = spawnSync(process.execPath, [modulePath, '--platform', 'darwin-arm64', '--root', root, '--dry-run', '--report', reportFile], { encoding: 'utf8' });
     check('--dry-run exits 0', dry.status === 0, dry.stderr);
-    check('--dry-run says what it would remove', /platform packages: 41 mapped, 7 removed/.test(dry.stdout) && /unused DSH builtins: 86 mapped, 3 removed/.test(dry.stdout), dry.stdout);
+    check('--dry-run says what it would remove', /platform packages: 41 mapped, 7 removed/.test(dry.stdout) && /unused DSH builtins: 81 mapped, 3 removed/.test(dry.stdout), dry.stdout);
     check('--dry-run announces it removed nothing', /dry run: nothing was removed/.test(dry.stdout));
     check('--dry-run writes the report', JSON.parse(fs.readFileSync(reportFile, 'utf8')).totals.entries === 11);
     check('--dry-run leaves the payload alone', fs.existsSync(path.join(root, 'host/node_modules/@deepseek-ai/libreoffice-kit-win32-x64')));

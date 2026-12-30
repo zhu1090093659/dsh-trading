@@ -30,17 +30,48 @@ export const SATELLITE_OWNED_PACKAGES = new Set(['@dshtrading/bot', '@dshtrading
 const SATELLITE_BUNDLES = new Set(['@dshtrading/bot']);
 
 export const REGISTRY_DEPENDENCIES = {
+  '@deepseek-ai/dsh-im-bundle': '0.4.1-alpha.1',
   '@deepseek-ai/dsh-tools': '0.4.1-alpha.1',
   '@deepseek-ai/dsh-agent-preset-registry': '0.4.1-alpha.1',
   '@deepseek-ai/dsh-computer-use': '0.4.1-alpha.1',
   '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native': '0.4.1-alpha.1',
 };
 export const PROFILE_BUNDLES = [
-  '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app',
+  '@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-im-bundle',
   '@dshtrading/base', '@dshtrading/gui', '@dshtrading/bot-api',
   '@dshtrading/crypto', '@dshtrading/us', '@dshtrading/cn',
   '@dshtrading/hk', '@dshtrading/futures', '@dshtrading/global',
 ];
+export const PROFILE_MIN_RELEASE_AGE_EXCLUDE = Object.freeze([
+  '@deepseek-ai/cordis@4.3.1-alpha.1',
+  '@deepseek-ai/cordis-element@0.4.1-alpha.1',
+  '@deepseek-ai/cordis-fetch-file@1.1.1-alpha.1',
+  '@deepseek-ai/cordis-plugin-http@1.7.1-alpha.1',
+  '@deepseek-ai/cordis-plugin-im-adapter-lark@4.1.1-alpha.1',
+  '@deepseek-ai/cordis-plugin-im-adapter-qq@4.1.1-alpha.1',
+  '@deepseek-ai/cordis-plugin-im-core@5.1.1-alpha.1',
+  '@deepseek-ai/cordis-plugin-im-markdown@4.1.1-alpha.1',
+  '@deepseek-ai/cosmokit@1.11.1-alpha.1',
+  '@deepseek-ai/dsh-agent-preset-registry@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-atomic-write@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-brand@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-client-ui-im-connector@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-computer-use@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-config-editor@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-error@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-experimental-computer-use-cua-driver-native@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-im@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-im-bundle@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-im-connector@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-im-connector-lark@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-im-connector-qq@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-im-session-commands@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-tools@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-typert-protocol@0.4.1-alpha.1',
+  '@deepseek-ai/dsh-util-values@0.4.1-alpha.1',
+  '@deepseek-ai/satori-element@4.1.1-alpha.1',
+  '@deepseek-ai/schemastery@3.21.1-alpha.1',
+]);
 export const HOST_PACKAGE = '@deepseek-ai/dsh';
 const HOST_FILES = ['package.json', 'pnpm-workspace.yaml', 'pnpm-lock.yaml', 'node_modules'];
 
@@ -111,6 +142,8 @@ export function writeProfileManifest(profileDir, tarballs) {
     'supportedArchitectures:', '  os:', '    - darwin', '    - win32', '  cpu:', '    - x64', '    - arm64', '',
     'overrides:',
     ...Object.entries(overrides).map(([name, spec]) => `  '${name}': '${spec}'`), '',
+    'minimumReleaseAgeExclude:',
+    ...PROFILE_MIN_RELEASE_AGE_EXCLUDE.map((spec) => `  - '${spec}'`), '',
   ].join('\n'));
 }
 
@@ -167,7 +200,7 @@ export function assertSeedPatchRowsResolve(profileDir = path.join(stagingRoot, '
 function assertRuntimeEntrypoints() {
   const hostBin = path.join(stagingRoot, 'host', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js');
   if (!fs.existsSync(hostBin)) throw new Error('staged host is missing ' + path.relative(desktopDir, hostBin));
-  for (const bundle of PROFILE_BUNDLES.filter((n) => n.startsWith('@dshtrading/'))) {
+  for (const bundle of PROFILE_BUNDLES.filter((n) => n === '@deepseek-ai/dsh-im-bundle' || n.startsWith('@dshtrading/'))) {
     const patch = path.join(stagingRoot, 'profile-trading', 'node_modules', ...bundle.split('/'), 'cordis.patch.yml');
     if (!fs.existsSync(patch)) throw new Error('staged profile is missing the ' + bundle + ' bundle patch');
   }

@@ -78,6 +78,12 @@
     # S3 坑 3 同款）。
     - id: dsh-trading-client-ui-updater
       name: '@dshtrading/client-ui-updater'
+    # 官方连接器管理界面（MCP 服务器 + 7 个官方办公连接器）：沿用官方行 id
+    # client-ui-connectors，由宿主安装树解析（同 base 的 skill-office）；
+    # 仅在含 profileContext 的 GUI profile 启用，避免 headless 启动告警。
+    - id: client-ui-connectors
+      name: '@deepseek-ai/dsh-client-ui-connectors'
+      disabled: !!js "!ctx.get('profileContext')"
 
     # 会话归纳 / 使用统计（@linxin666/dsh-session-archive、@linxin666/dsh-usage）
     # 2026-09-23 随 0.1.7 cohort 移除：二者客户端半硬注入已删的 ctx.settingsScope
@@ -95,9 +101,9 @@
   config:
     installationDirectory: !!js "ctx.get('profileContext')?.name === 'trading-web' && process.env.DSH_DESKTOP_INSTALLATION_DIRECTORY ? process.env.DSH_DESKTOP_INSTALLATION_DIRECTORY : undefined"
 
-# ── 裁减 dsh-web-app 不适合交易终端的 44 条默认内置行（2026-12-30 对齐 0.4.1-alpha.1） ──────────
+# ── 裁减 dsh-web-app 不适合交易终端的 42 条默认内置行（2026-12-30 对齐 0.4.1-alpha.1） ──────────
 # 本层只挂在含 @deepseek-ai/dsh-web-app 的 GUI profile，不进入 headless/bot，
-# 因此全部 44 条上游行均精确命中、零告警。
+# 因此全部 42 条上游行均精确命中、零告警。
 #
 # 1) 已被自建替代、冲突或污染上下文
 - id: schedule
@@ -168,7 +174,7 @@
   disabled: true
 - id: ui-user-questions
   disabled: true
-# 4) 官方反馈 / 日志上传 UI、局域网扫码配对、连接器账号与官方 Electron Desktop 专属行
+# 4) 官方反馈 / 日志上传 UI、局域网扫码配对与官方 Electron Desktop 专属行
 - id: message-feedback
   disabled: true
 - id: ui-message-feedback
@@ -180,10 +186,6 @@
 - id: device-hub
   disabled: true
 - id: ui-device-info
-  disabled: true
-- id: mcp-account
-  disabled: true
-- id: ui-connector-account
   disabled: true
 - id: desktop-product-telemetry
   disabled: true

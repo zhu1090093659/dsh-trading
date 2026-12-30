@@ -20,7 +20,7 @@ import { QuotePane } from './QuotePane.tsx'
 import { HomeHistory } from './HomeHistory.tsx'
 import { SessionRail } from './SessionRail.tsx'
 import { ChatResizeHandle } from './ChatResizeHandle.tsx'
-import { GlobalPanelHost, type GlobalPanelInfoSnapshot } from './GlobalPanelHost.tsx'
+import { GlobalPanelHost, type GlobalPanelEntry, type GlobalPanelInfoSnapshot } from './GlobalPanelHost.tsx'
 import { KdasDayDot } from './QuoteStage.tsx'
 import {
   KDAS_ACTION_ADD, KDAS_ACTION_MOUNT, KDAS_ACTION_REMOVE_ANCHOR, KDAS_ID, KDAS_MENU_DAY_ICON,
@@ -160,10 +160,69 @@ export function apply(ctx: ClientContext): void {
     }),
   } as never, HomeHistory as never))
 
+  let panelSnapshot: GlobalPanelInfoSnapshot = { activePanelId: null }
+  const panelStateListeners = new Set<() => void>()
+  const setPanelSnapshot = (next: GlobalPanelInfoSnapshot): void => {
+    if (next.activePanelId === panelSnapshot.activePanelId) return
+    panelSnapshot = next
+    for (const listener of panelStateListeners) listener()
+  }
+  const panelState = {
+    getSnapshot: (): GlobalPanelInfoSnapshot => panelSnapshot,
+    subscribe: (listener: () => void): (() => void) => {
+      panelStateListeners.add(listener)
+      return () => { panelStateListeners.delete(listener) }
+    },
+  }
+  let activeLayout: LayoutPanelFace | undefined
+  const selectGlobalPanel = (panelId: string | null): void => { activeLayout?.selectPanel(panelId) }
+
+  let entriesVersion = -1
+  let entriesRevision = -1
+  let entriesCache: readonly GlobalPanelEntry[] = []
+  const panelEntries = {
+    getSnapshot: (): readonly GlobalPanelEntry[] => {
+      const version = ctx.slots.getVersion('sidebar.panellist')
+      const revision = ctx.locale.getSnapshot().revision
+      if (version !== entriesVersion || revision !== entriesRevision) {
+        entriesVersion = version
+        entriesRevision = revision
+        const collected: Array<GlobalPanelEntry & { readonly index: number }> = []
+        const seen = new Set<string>()
+        const raw = ctx.slots.entries('sidebar.panellist')
+        for (let i = 0; i < raw.length; i += 1) {
+          const opts = raw[i]!.options as { id?: unknown; label?: unknown; order?: unknown }
+          const id = typeof opts.id === 'string' ? opts.id : ''
+          if (!id || seen.has(id)) continue
+          seen.add(id)
+          const label = resolveSlotLabel(opts.label) || id
+          const order = typeof opts.order === 'number' ? opts.order : 0
+          collected.push({ id, label, order, index: i })
+        }
+        collected.sort((a, b) => a.order - b.order || a.index - b.index)
+        entriesCache = collected.map(({ id, label, order }) => ({ id, label, order }))
+      }
+      return entriesCache
+    },
+    subscribe: (listener: () => void): (() => void) => {
+      const offLedger = ctx.slots.subscribe('sidebar.panellist', listener)
+      const offLocale = ctx.locale.subscribe(listener)
+      return () => { offLedger(); offLocale() }
+    },
+  }
+
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay', id: 'dshtrading-session-rail', order: 60, locale: NS,
-    inject: () => ({ startNewSession, toggleFold, openSession, openFilesPanel, collapseRightbar, hooks: { folded: chatFolded, rightbar } }),
-  }, SessionRail))
+    inject: () => ({
+      startNewSession,
+      toggleFold,
+      openSession,
+      openFilesPanel,
+      collapseRightbar,
+      selectGlobalPanel,
+      hooks: { folded: chatFolded, rightbar, panelState, panelEntries },
+    }),
+  }, SessionRail as never))
 
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay', id: 'dshtrading-chat-resize-handle', order: 61, locale: NS,
@@ -173,40 +232,25 @@ export function apply(ctx: ClientContext): void {
   ctx.inject(['layout', 'slots'] as never, scope => {
     const layout = (scope as unknown as { layout: LayoutPanelFace }).layout
     const scopeSlots = (scope as unknown as { slots: typeof ctx.slots }).slots
-    let labelsVersion = -1
-    let labelsRevision = -1
-    let labels: Readonly<Record<string, string>> = {}
-    const panelLabels = {
-      getSnapshot: (): Readonly<Record<string, string>> => {
-        const version = ctx.slots.getVersion('sidebar.panellist')
-        const revision = ctx.locale.getSnapshot().revision
-        if (version !== labelsVersion || revision !== labelsRevision) {
-          labelsVersion = version
-          labelsRevision = revision
-          const next: Record<string, string> = {}
-          for (const entry of ctx.slots.entries('sidebar.panellist')) {
-            const id = entry.options.id
-            const label = resolveSlotLabel(entry.options.label)
-            if (id && label) next[id] = label
-          }
-          labels = next
-        }
-        return labels
-      },
-      subscribe: (listener: () => void): (() => void) => {
-        const offLedger = ctx.slots.subscribe('sidebar.panellist', listener)
-        const offLocale = ctx.locale.subscribe(listener)
-        return () => { offLedger(); offLocale() }
-      },
-    }
+    scope.effect(() => {
+      activeLayout = layout
+      setPanelSnapshot(layout.panelInfo.getSnapshot())
+      const off = layout.panelInfo.subscribe(() => { setPanelSnapshot(layout.panelInfo.getSnapshot()) })
+      return () => {
+        off()
+        if (activeLayout === layout) activeLayout = undefined
+        setPanelSnapshot({ activePanelId: null })
+      }
+    }, 'dsh-trading-market: layout panel bridge')
     scopeSlots.inject('shell.overlay', () => scopeSlots.register({
       name: 'shell.overlay',
       id: 'dshtrading-global-panel-host',
       order: 85,
       locale: NS,
       inject: () => ({
-        hooks: { panelState: layout.panelInfo, panelLabels },
-        closePanel: () => { layout.selectPanel(null) },
+        hooks: { panelState, panelEntries },
+        selectPanel: selectGlobalPanel,
+        closePanel: () => { selectGlobalPanel(null) },
       }),
     }, GlobalPanelHost as never))
   })

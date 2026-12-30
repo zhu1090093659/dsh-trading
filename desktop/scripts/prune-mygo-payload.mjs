@@ -68,10 +68,6 @@ export const UNUSED_DSH_BUILTIN_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-plugin-package-inventory-deepseek',
   '@deepseek-ai/dsh-client-remote-connection',
   '@deepseek-ai/dsh-client-ui-device-info',
-  '@deepseek-ai/dsh-cli-account',
-  '@deepseek-ai/dsh-upstream-skills',
-  '@deepseek-ai/dsh-mcp-account',
-  '@deepseek-ai/dsh-client-ui-connector-account',
   '@deepseek-ai/dsh-host-product-telemetry-otel',
   '@deepseek-ai/dsh-client-product-analytics',
   '@deepseek-ai/dsh-client-ui-sidebar-browser',
@@ -110,7 +106,6 @@ export const UNUSED_DSH_BUILTIN_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-experimental-plugin-market-bundle',
   '@deepseek-ai/dsh-plugin-market',
   '@deepseek-ai/dsh-client-ui-plugin-market',
-  '@deepseek-ai/dsh-client-ui-connectors',
   '@deepseek-ai/dsh-client-ui-exec-host',
 ]);
 const UNUSED_DSH_BUILTIN_SET = new Set(UNUSED_DSH_BUILTIN_PACKAGES);

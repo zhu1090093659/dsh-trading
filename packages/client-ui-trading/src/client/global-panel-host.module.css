@@ -14,27 +14,72 @@
   z-index: 851;
   top: var(--dshtrading-gp-top, 24px);
   left: var(--dshtrading-gp-left, 24px);
-  width: var(--dshtrading-gp-w, min(1000px, calc(100vw - 48px)));
+  width: var(--dshtrading-gp-w, min(1140px, calc(100vw - 48px)));
   height: var(--dshtrading-gp-header-h, 44px);
   box-sizing: border-box;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 12px 0 18px;
+  padding: 0 12px 0 14px;
   border-radius: var(--dsw-radius-panel, 16px) var(--dsw-radius-panel, 16px) 0 0;
   border: 1px solid var(--dsw-alias-border-l2, var(--dsw-futu-border-default));
   border-bottom: 1px solid var(--dsw-alias-border-l3, var(--dsw-futu-border-subtle));
-  background: var(--dsw-alias-bg-base, var(--dsw-futu-bg-base));
+  background: var(--dsw-alias-bg-layer-1, var(--dsw-futu-bg-surface));
   color: var(--dsw-alias-label-primary, var(--dsw-futu-text-primary));
 }
 
 .title {
+  padding-left: 4px;
   font-size: 14px;
   font-weight: 600;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+.tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--dsw-alias-label-secondary, var(--dsw-futu-text-secondary));
+  height: 28px;
+  padding: 0 10px;
+  border-radius: var(--dsw-radius-control, 8px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  flex: none;
+  transition: background-color 140ms ease, color 140ms ease, border-color 140ms ease;
+}
+
+.tab:hover {
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-futu-bg-surface-hover));
+  color: var(--dsw-alias-label-primary, var(--dsw-futu-text-primary));
+}
+
+.tab[aria-selected='true'] {
+  background: var(--dsw-alias-bg-base, var(--dsw-futu-bg-base));
+  color: var(--dsw-alias-label-primary, var(--dsw-futu-text-primary));
+  border-color: var(--dsw-alias-border-l3, var(--dsw-futu-border-subtle));
+  font-weight: 600;
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-business-primary, var(--dsw-futu-border-active));
+  outline-offset: 1px;
 }
 
 .close {
@@ -66,5 +111,5 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .close { transition: none; }
+  .close, .tab { transition: none; }
 }

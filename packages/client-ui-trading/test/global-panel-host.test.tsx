@@ -5,31 +5,37 @@
  */
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
-import { GlobalPanelHost, type GlobalPanelInfoSnapshot } from '../src/client/GlobalPanelHost.tsx'
+import { GlobalPanelHost, type GlobalPanelEntry, type GlobalPanelInfoSnapshot } from '../src/client/GlobalPanelHost.tsx'
 import type { MarketLocaleKey } from '../src/client/contract.ts'
 
 const t = (key: MarketLocaleKey): string => key
 
 function renderHost(
   activePanelId: string | null,
-  options: { labels?: Record<string, string>; onClose?: () => void } = {},
+  options: { entries?: GlobalPanelEntry[]; onClose?: () => void; onSelect?: (id: string | null) => void } = {},
 ) {
   let closes = 0
+  const selected: Array<string | null> = []
   const closePanel = (): void => {
     closes += 1
     options.onClose?.()
   }
+  const selectPanel = (id: string | null): void => {
+    selected.push(id)
+    options.onSelect?.(id)
+  }
   const panelState: GlobalPanelInfoSnapshot = { activePanelId }
-  const labels = options.labels ?? {}
+  const entries = options.entries ?? []
   const view = render(
     <GlobalPanelHost
       t={t}
       usePanelState={<T,>(sel: (v: GlobalPanelInfoSnapshot) => T): T => sel(panelState)}
-      usePanelLabels={<T,>(sel: (v: Readonly<Record<string, string>>) => T): T => sel(labels)}
+      usePanelEntries={<T,>(sel: (v: readonly GlobalPanelEntry[]) => T): T => sel(entries)}
+      selectPanel={selectPanel}
       closePanel={closePanel}
     />,
   )
-  return { view, getCloses: () => closes }
+  return { view, getCloses: () => closes, selected }
 }
 
 afterEach(() => {
@@ -99,5 +105,45 @@ describe('GlobalPanelHost 全局面板浮层承载', () => {
     // Then: 不挂载任何浮层且显形标志为 off
     expect(flag).toBe('off')
     expect(chrome).toBeNull()
+  })
+
+  it('用户面对多个全局面板时看到顶栏切换标签并可一键切换面板', () => {
+    // Given: 宿主同时注册插件管理与 IM 机器人两个全局面板，当前打开插件管理
+    const { selected } = renderHost('plugins', {
+      entries: [
+        { id: 'plugins', label: '插件', order: 10 },
+        { id: 'im-bots', label: 'IM 机器人', order: 20 },
+        { id: 'im-bots', label: '重复项', order: 30 },
+      ],
+    })
+
+    // When: 读取 tablist 并点击 IM 机器人标签
+    const tablist = screen.getByRole('tablist', { name: 'globalPanel.switcher' })
+    const tabs = screen.getAllByRole('tab')
+    const pluginsTab = screen.getByRole('tab', { name: 'globalPanel.pluginsTitle' })
+    const imTab = screen.getByRole('tab', { name: 'IM 机器人' })
+    fireEvent.click(imTab)
+
+    // Then: 重复项被去重、当前项标记 aria-selected=true、点击另一项触发 selectPanel
+    expect(tablist).not.toBeNull()
+    expect(tabs).toHaveLength(2)
+    expect(pluginsTab.getAttribute('aria-selected')).toBe('true')
+    expect(imTab.getAttribute('aria-selected')).toBe('false')
+    expect(selected).toEqual(['im-bots'])
+  })
+
+  it('用户面对单个全局面板时顶栏只展示标题而不渲染切换标签', () => {
+    // Given: 宿主仅注册插件管理一个全局面板
+    renderHost('plugins', {
+      entries: [{ id: 'plugins', label: '插件', order: 10 }],
+    })
+
+    // When: 检查是否存在 tablist 与单标题文本
+    const tablist = screen.queryByRole('tablist')
+    const chrome = document.body.querySelector('[data-dshtrading-global-panel-chrome]')
+
+    // Then: 不渲染切换标签且保留插件管理标题
+    expect(tablist).toBeNull()
+    expect(chrome?.textContent).toContain('globalPanel.pluginsTitle')
   })
 })

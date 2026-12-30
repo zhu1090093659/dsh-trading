@@ -260,9 +260,9 @@ body[data-dshtrading-global-panel='on'] [data-dshtrading-global-panel-chrome],
 body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) > [data-global-panel] {
   --dshtrading-gp-top: max(24px, var(--dsh-frame-overlay-top, 24px));
   --dshtrading-gp-header-h: 44px;
-  --dshtrading-gp-w: min(1000px, calc(100vw - 48px));
-  --dshtrading-gp-left: max(24px, calc((100vw - 1000px) / 2));
-  --dshtrading-gp-h: min(820px, calc(100vh - 2 * max(24px, var(--dsh-frame-overlay-top, 24px))));
+  --dshtrading-gp-w: min(1140px, calc(100vw - 48px));
+  --dshtrading-gp-left: max(24px, calc((100vw - 1140px) / 2));
+  --dshtrading-gp-h: min(860px, calc(100vh - 2 * max(24px, var(--dsh-frame-overlay-top, 24px))));
 }
 
 body[data-dshtrading-global-panel='on'] div:has(> [data-shell-overlay]) > div:nth-child(2) {

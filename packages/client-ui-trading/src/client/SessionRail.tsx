@@ -6,8 +6,10 @@ import { useEffect, useState, useSyncExternalStore, type ReactElement } from 're
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { FoldStore } from './fold-store.ts'
 import type { RightbarStore } from './rightbar-store.ts'
+import type { Observable } from './store.ts'
+import type { GlobalPanelEntry, GlobalPanelInfoSnapshot } from './GlobalPanelHost.tsx'
 import { holdingsPanelStore, setHoldingsPanelOpen } from './holdings-store.ts'
-import { IconClock, IconFlash, IconFolder, IconFoldPanel, IconGlobe, IconNewSession, IconPrediction, IconWallet } from './icons.tsx'
+import { IconClock, IconFlash, IconFolder, IconFoldPanel, IconGlobe, IconImBot, IconNewSession, IconPlugins, IconPrediction, IconWallet } from './icons.tsx'
 import { ScheduledTasksPanel } from './ScheduledTasksPanel.tsx'
 import { HoldingsPanel } from './HoldingsPanel.tsx'
 import { FlashPanel } from './FlashPanel.tsx'
@@ -25,7 +27,24 @@ export interface SessionRailInjected {
   hooks: { folded: FoldStore; rightbar: RightbarStore }
 }
 
-export type SessionRailProps = PropsRuntime<'shell.overlay'> & PropsLocale<'dshtrading.market'> & InjectFace<SessionRailInjected>
+export interface SessionRailGlobalPanelInjected {
+  hooks: {
+    panelState: Observable<GlobalPanelInfoSnapshot>
+    panelEntries: Observable<readonly GlobalPanelEntry[]>
+  }
+  selectGlobalPanel(panelId: string | null): void
+}
+
+export type SessionRailProps =
+  PropsRuntime<'shell.overlay'>
+  & PropsLocale<'dshtrading.market'>
+  & InjectFace<SessionRailInjected>
+  & Partial<InjectFace<SessionRailGlobalPanelInjected>>
+
+const DEFAULT_PANEL_STATE: GlobalPanelInfoSnapshot = { activePanelId: null }
+const DEFAULT_PANEL_ENTRIES: readonly GlobalPanelEntry[] = []
+const defaultUsePanelState = <T,>(sel: (value: GlobalPanelInfoSnapshot) => T): T => sel(DEFAULT_PANEL_STATE)
+const defaultUsePanelEntries = <T,>(sel: (value: readonly GlobalPanelEntry[]) => T): T => sel(DEFAULT_PANEL_ENTRIES)
 
 type LocalTab = 'tasks' | 'flash' | 'macro' | 'prediction'
 
@@ -36,11 +55,27 @@ function useBodyFlag(key: string, on: boolean): void {
   }, [key, on])
 }
 
-export function SessionRail({ t, useFolded, useRightbar, startNewSession, toggleFold, openSession, openFilesPanel, collapseRightbar }: SessionRailProps) {
+export function SessionRail({
+  t,
+  useFolded,
+  useRightbar,
+  usePanelState = defaultUsePanelState,
+  usePanelEntries = defaultUsePanelEntries,
+  selectGlobalPanel,
+  startNewSession,
+  toggleFold,
+  openSession,
+  openFilesPanel,
+  collapseRightbar,
+}: SessionRailProps) {
   const folded = useFolded(v => v)
   const filesOpen = useRightbar(v => v)
+  const activePanelId = usePanelState(info => info.activePanelId)
+  const panelEntries = usePanelEntries(entries => entries)
   const holdingsOpen = useSyncExternalStore(holdingsPanelStore.subscribe, holdingsPanelStore.getSnapshot)
   const [localTab, setLocalTab] = useState<LocalTab | null>(null)
+  const imEntry = panelEntries.find(e => e.id === 'im-bots')
+  const imLabel = imEntry?.label || t('globalPanel.imBotsTitle')
 
   const tasksOpen = localTab === 'tasks'
   const flashOpen = localTab === 'flash'
@@ -93,6 +128,35 @@ export function SessionRail({ t, useFolded, useRightbar, startNewSession, toggle
           {tab.icon}
         </button>
       ))}
+      {selectGlobalPanel !== undefined && (
+        <div className={css.bottomGroup}>
+          <div className={css.divider} aria-hidden="true" />
+          <button
+            type="button"
+            className={css.button}
+            data-dshtrading-rail-panel="plugins"
+            data-active={activePanelId === 'plugins' ? 'true' : undefined}
+            aria-label={t('globalPanel.pluginsTitle')}
+            title={t('globalPanel.pluginsTitle')}
+            onClick={() => selectGlobalPanel(activePanelId === 'plugins' ? null : 'plugins')}
+          >
+            <IconPlugins size={16} />
+          </button>
+          {imEntry !== undefined && (
+            <button
+              type="button"
+              className={css.button}
+              data-dshtrading-rail-panel="im-bots"
+              data-active={activePanelId === 'im-bots' ? 'true' : undefined}
+              aria-label={imLabel}
+              title={imLabel}
+              onClick={() => selectGlobalPanel(activePanelId === 'im-bots' ? null : 'im-bots')}
+            >
+              <IconImBot size={16} />
+            </button>
+          )}
+        </div>
+      )}
       {tasksOpen && <ScheduledTasksPanel t={t} openSession={sid => { setLocalTab(null); if (folded) toggleFold(); openSession(sid) }} close={() => setLocalTab(null)} />}
       {holdingsOpen && <HoldingsPanel t={t} onClose={() => setHoldingsPanelOpen(false)} />}
       {flashOpen && <FlashPanel t={t} onClose={() => setLocalTab(null)} />}

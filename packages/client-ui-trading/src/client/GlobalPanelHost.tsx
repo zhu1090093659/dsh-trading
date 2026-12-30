@@ -11,18 +11,25 @@ import { useEffect } from 'react'
 import { createPortal } from 'react-dom'
 import type { InjectFace, PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { Observable } from './store.ts'
-import { IconClose } from './icons.tsx'
+import { IconClose, IconImBot, IconPlugins } from './icons.tsx'
 import css from './global-panel-host.module.css'
 
 export interface GlobalPanelInfoSnapshot {
   readonly activePanelId: string | null
 }
 
+export interface GlobalPanelEntry {
+  readonly id: string
+  readonly label: string
+  readonly order: number
+}
+
 export interface GlobalPanelHostInjected {
   hooks: {
     panelState: Observable<GlobalPanelInfoSnapshot>
-    panelLabels: Observable<Readonly<Record<string, string>>>
+    panelEntries: Observable<readonly GlobalPanelEntry[]>
   }
+  selectPanel(panelId: string | null): void
   closePanel(): void
 }
 
@@ -31,15 +38,42 @@ export type GlobalPanelHostProps =
   & PropsLocale<'dshtrading.market'>
   & InjectFace<GlobalPanelHostInjected>
 
+export function globalPanelTitle(
+  id: string,
+  entries: readonly GlobalPanelEntry[],
+  t: GlobalPanelHostProps['t'],
+): string {
+  if (id === 'plugins') return t('globalPanel.pluginsTitle')
+  if (id === 'im-bots') return entries.find(e => e.id === 'im-bots')?.label || t('globalPanel.imBotsTitle')
+  return entries.find(e => e.id === id)?.label || id
+}
+
+function panelIcon(id: string) {
+  if (id === 'plugins') return <IconPlugins size={14} />
+  if (id === 'im-bots') return <IconImBot size={14} />
+  return null
+}
+
+function uniqueEntries(entries: readonly GlobalPanelEntry[]): GlobalPanelEntry[] {
+  const seen = new Set<string>()
+  const out: GlobalPanelEntry[] = []
+  for (const entry of entries) {
+    if (!entry.id || seen.has(entry.id)) continue
+    seen.add(entry.id)
+    out.push(entry)
+  }
+  return out
+}
+
 function hasNestedOverlay(): boolean {
   return document.querySelector(
     '[role="dialog"]:not([data-dshtrading-global-panel-chrome]), [role="alertdialog"], [role="menu"]',
   ) !== null
 }
 
-export function GlobalPanelHost({ t, usePanelState, usePanelLabels, closePanel }: GlobalPanelHostProps) {
+export function GlobalPanelHost({ t, usePanelState, usePanelEntries, selectPanel, closePanel }: GlobalPanelHostProps) {
   const activePanelId = usePanelState(info => info.activePanelId)
-  const panelLabels = usePanelLabels(labels => labels)
+  const rawEntries = usePanelEntries(entries => entries)
   const open = activePanelId !== null
 
   useEffect(() => {
@@ -62,15 +96,35 @@ export function GlobalPanelHost({ t, usePanelState, usePanelLabels, closePanel }
 
   if (!open || typeof document === 'undefined') return null
 
-  const title = activePanelId === 'plugins'
-    ? t('globalPanel.pluginsTitle')
-    : (panelLabels[activePanelId] || activePanelId)
+  const tabs = uniqueEntries(rawEntries)
 
   return createPortal(
     <>
       <div className={css.mask} data-dshtrading-global-panel-mask="true" aria-hidden="true" onClick={closePanel} />
       <div className={css.header} data-dshtrading-global-panel-chrome="true">
-        <span className={css.title}>{title}</span>
+        {tabs.length > 1 ? (
+          <div className={css.tabs} role="tablist" aria-label={t('globalPanel.switcher')}>
+            {tabs.map(entry => {
+              const selected = entry.id === activePanelId
+              return (
+                <button
+                  key={entry.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  data-global-panel-tab={entry.id}
+                  className={css.tab}
+                  onClick={() => { selectPanel(entry.id) }}
+                >
+                  {panelIcon(entry.id)}
+                  <span>{globalPanelTitle(entry.id, tabs, t)}</span>
+                </button>
+              )
+            })}
+          </div>
+        ) : (
+          <span className={css.title}>{globalPanelTitle(activePanelId, tabs, t)}</span>
+        )}
         <button
           type="button"
           className={css.close}
