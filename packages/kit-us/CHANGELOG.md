@@ -1,5 +1,15 @@
 # @dshtrading/kit-us
 
+## 0.14.0
+
+### Patch Changes
+
+- Updated dependencies
+  - @dshtrading/base@0.14.0
+  - @dshtrading/api@0.14.0
+  - @dshtrading/indicators@0.14.0
+  - @dshtrading/knowledge@0.14.0
+
 ## 0.13.5
 
 ### Patch Changes

@@ -1,5 +1,27 @@
 # @dshtrading/base
 
+## 0.14.0
+
+### Minor Changes
+
+- **优化内置插件管理界面与系统核心包治理**：拓宽全局面板居中浮层至 `1140×860` 以展示插件详情双列布局，顶栏改用分层底色并在多全局面板并存时提供一键切换标签栏；右缘 `SessionRail` 底部新增「插件管理」与动态「机器人」快捷入口；在 `pluginManager` 服务边界默认隐藏 11 个系统核心/内嵌界面组合包并禁止禁用或卸载 10 个核心 `@dshtrading/*` 系统包（显式 `names` 查询与诊断仍保留）。
+- **接入官方 MCP 连接器管理能力**：恢复 `cli-account`、`upstream-skills`、`mcp-account` 与 `ui-connector-account` 宿主行并在 GUI 层挂载 `@deepseek-ai/dsh-client-ui-connectors`，开箱开放「连接器」分区（支持添加/导入自定义 MCP 服务器与按需安装飞书、企业微信、钉钉、腾讯会议、Notion、腾讯文档、Linear 等 7 个官方连接器），同步调整桌面端载荷裁剪清单（`86 → 81`）。
+- **接入官方 IM 机器人插件**：在桌面 `profile-trading` 种子与 GUI profile 接入 `@deepseek-ai/dsh-im-bundle@0.4.1-alpha.1`（支持飞书/Lark 与 QQ 机器人，会话统一经宿主审批闸门风控，且保持无 GUI 的 bot 安装闭包隔离）。
+
+### Patch Changes
+
+- @dshtrading/api@0.14.0
+- @dshtrading/connector-jin10@0.14.0
+- @dshtrading/connector-polymarket@0.14.0
+- @dshtrading/dsh-home@0.14.0
+- @dshtrading/eventbus@0.14.0
+- @dshtrading/holdings@0.14.0
+- @dshtrading/indicators@0.14.0
+- @dshtrading/knowledge@0.14.0
+- @dshtrading/router@0.14.0
+- @dshtrading/strategies@0.14.0
+- @dshtrading/watchlist@0.14.0
+
 ## 0.13.5
 
 ### Patch Changes
