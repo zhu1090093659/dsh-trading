@@ -5,13 +5,13 @@
   flex-direction: column;
   gap: 16px;
   font-size: 13px;
-  --upd-text-primary: var(--dsw-alias-text-primary, var(--dsw-futu-text-primary));
-  --upd-text-secondary: var(--dsw-alias-text-secondary, var(--dsw-futu-text-secondary));
-  --upd-text-muted: var(--dsw-alias-text-muted, var(--dsw-futu-text-muted));
+  --upd-text-primary: var(--dsw-alias-label-primary, var(--dsw-futu-text-primary));
+  --upd-text-secondary: var(--dsw-alias-label-secondary, var(--dsw-futu-text-secondary));
+  --upd-text-muted: var(--dsw-alias-label-tertiary, var(--dsw-futu-text-muted));
   --upd-border: var(--dsw-alias-border-l2, var(--dsw-futu-border-default));
-  --upd-bg-hover: var(--dsw-alias-fill-hover, var(--dsw-futu-bg-surface-hover));
-  --upd-bg-active: var(--dsw-alias-primary-bg, var(--dsw-futu-accent-subtle));
-  --upd-primary: var(--dsw-alias-primary, var(--dsw-futu-border-active));
+  --upd-bg-hover: var(--dsw-alias-interactive-bg-hover, var(--dsw-futu-bg-surface-hover));
+  --upd-bg-active: var(--dsw-alias-interactive-bg-active, var(--dsw-futu-accent-subtle));
+  --upd-primary: var(--dsw-alias-state-business-primary, var(--dsw-futu-border-active));
   --upd-ok: var(--dsw-futu-down);
   --upd-danger: var(--dsw-futu-up);
   color: var(--upd-text-primary);
@@ -35,6 +35,7 @@
   flex-shrink: 0;
   border: none;
   border-radius: 10px;
+  corner-shape: round;
   background: var(--dsw-futu-border-default);
   cursor: pointer;
   transition: background-color 160ms ease;
@@ -47,6 +48,7 @@
   width: 16px;
   height: 16px;
   border-radius: 8px;
+  corner-shape: round;
   background: var(--dsw-futu-text-inverse);
   box-shadow: var(--dsw-futu-shadow-sm);
   transition: transform 160ms ease;

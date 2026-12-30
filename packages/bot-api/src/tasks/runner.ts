@@ -110,8 +110,18 @@ export class TasksRunner {
     return gw.invoke({ namespace, method, args: invokeWireArgs(namespace, method, request), ...(signal === undefined ? {} : { signal }), ...(peer === undefined ? {} : { peer }) })
   }
 
+  private async fetchPresetRoster(): Promise<{
+    presets?: readonly { id: string; broken?: string }[]
+    unavailable?: Readonly<Record<string, { id?: string; broken?: string }>>
+  }> {
+    return await this.invoke(this.session(), 'agentPresets', 'list', {}) as {
+      presets?: readonly { id: string; broken?: string }[]
+      unavailable?: Readonly<Record<string, { id?: string; broken?: string }>>
+    }
+  }
+
   async listAgentPresets(): Promise<readonly { id: string; broken?: string }[]> {
-    const res = await this.invoke(this.session(), 'agentPresets', 'list', {}) as { presets?: readonly { id: string; broken?: string }[] }
+    const res = await this.fetchPresetRoster()
     return res.presets ?? []
   }
 
@@ -140,7 +150,11 @@ export class TasksRunner {
       if (roster === 'unknown') console.warn('[trading-tasks] workspace roster is unavailable; launching without roster validation:', task.workspaceId)
     }
     if (task.agentPreset !== undefined) {
-      const preset = (await this.listAgentPresets()).find(i => i.id === task.agentPreset)
+      const roster = await this.fetchPresetRoster()
+      const preset = (roster.presets ?? []).find(i => i.id === task.agentPreset)
+        ?? (roster.unavailable !== undefined && Object.hasOwn(roster.unavailable, task.agentPreset)
+          ? roster.unavailable[task.agentPreset]
+          : undefined)
       if (preset === undefined) throw new Error('agent preset not found: ' + task.agentPreset)
       if (preset.broken !== undefined) throw new Error('agent preset is unavailable: ' + preset.broken)
     }

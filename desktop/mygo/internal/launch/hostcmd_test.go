@@ -188,3 +188,19 @@ func TestEnvForWindowsKeepsTheHomeAndTheShellPID(t *testing.T) {
 		}
 	}
 }
+
+func TestEnvInjectsInstallationDirectoryOnlyOnWindowsWhenSet(t *testing.T) {
+	host := spec(t, nil)
+	if _, ok := lookupEnv(host.envFor("windows"), InstallationDirectoryEnv); ok {
+		t.Error("windows env must omit installation directory when empty")
+	}
+	host.InstallationDirectory = `C:\Users\zcl\AppData\Local\Programs\dsh-trading`
+	if got, ok := lookupEnv(host.envFor("windows"), InstallationDirectoryEnv); !ok || got != host.InstallationDirectory {
+		t.Errorf("windows env %s = %q (ok=%v), want %q", InstallationDirectoryEnv, got, ok, host.InstallationDirectory)
+	}
+	for _, goos := range []string{"darwin", "linux"} {
+		if got, ok := lookupEnv(host.envFor(goos), InstallationDirectoryEnv); ok {
+			t.Errorf("%s env unexpectedly set %s=%q", goos, InstallationDirectoryEnv, got)
+		}
+	}
+}

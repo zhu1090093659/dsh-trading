@@ -1,13 +1,13 @@
 /* MarketProviderPanel layout & local styles on shared tokens.css + primitives.module.css */
 
 .panel {
-  --p-bg: var(--dsw-alias-bg-l1, var(--dsw-futu-bg-base));
-  --p-hover: var(--dsw-alias-fill-hover, var(--dsw-futu-bg-surface-hover));
+  --p-bg: var(--dsw-alias-bg-layer-1, var(--dsw-futu-bg-base));
+  --p-hover: var(--dsw-alias-interactive-bg-hover, var(--dsw-futu-bg-surface-hover));
   --p-border: var(--dsw-alias-border-l2, var(--dsw-futu-border-default));
-  --p-primary: var(--dsw-alias-primary, var(--dsw-futu-accent));
-  --p-text: var(--dsw-alias-text-primary, var(--dsw-futu-text-primary));
-  --p-secondary: var(--dsw-alias-text-secondary, var(--dsw-futu-text-secondary));
-  --p-muted: var(--dsw-alias-text-muted, var(--dsw-futu-text-muted));
+  --p-primary: var(--dsw-alias-state-business-primary, var(--dsw-futu-accent));
+  --p-text: var(--dsw-alias-label-primary, var(--dsw-futu-text-primary));
+  --p-secondary: var(--dsw-alias-label-secondary, var(--dsw-futu-text-secondary));
+  --p-muted: var(--dsw-alias-label-tertiary, var(--dsw-futu-text-muted));
   display: flex;
   flex-direction: column;
   gap: 18px;
@@ -20,7 +20,7 @@
 .subTitle { font-size: 13px; font-weight: 600; color: var(--p-text); margin: 0; }
 .subHint { font-size: 12.5px; color: var(--p-secondary); margin: 0; line-height: 1.55; max-width: 720px; }
 .currentBox { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; font-size: 12.5px; color: var(--p-secondary); white-space: nowrap; }
-.defaultTag { font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 999px; border: 1px dashed var(--p-border); color: var(--p-muted); }
+.defaultTag { font-size: 11px; line-height: 1; padding: 3px 6px; border-radius: 999px; corner-shape: round; border: 1px dashed var(--p-border); color: var(--p-muted); }
 
 .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; align-items: start; }
 .card {
@@ -62,7 +62,7 @@
 .credentialBlock { display: flex; flex-direction: column; gap: 4px; padding-top: 8px; border-top: 1px dashed var(--p-border); cursor: auto; }
 .credentialHeader { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .credentialStatus { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--p-muted); }
-.statusDot { width: 7px; height: 7px; border-radius: 50%; background: currentColor; opacity: 0.55; }
+.statusDot { width: 7px; height: 7px; border-radius: 50%; corner-shape: round; background: currentColor; opacity: 0.55; }
 .credentialStatus[data-configured='true'] { color: var(--dsw-futu-down); font-weight: 500; }
 .credentialStatus[data-configured='true'] .statusDot { opacity: 1; }
 

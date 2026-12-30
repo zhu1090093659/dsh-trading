@@ -142,13 +142,20 @@ it('composes all 16 installed-market subsets deterministically as registry defin
           expect(delegate!.name).toBe('@deepseek-ai/dsh-tool-subagent')
           const config = delegate!.config as Record<string, unknown>
           expect(config.provider).toBe('spawn') // agentPreset is spawn-only; fork providers reject it
-          expect(config.backgroundMode).toBe('one-shot')
+          expect(config.backgroundMode).toBeUndefined() // removed dead key in 0.4.1-alpha.1
+          expect(config.modelSelection).toBe(true)
+          expect(config.modelDiscovery).toBe(tool === 'researcher_subagent' ? true : undefined)
           // 新世代 tool-subagent 删除了 persona/toolFilter（配置里出现即抛错），角色内容改由 Agent Preset 承担
           expect(config.persona).toBeUndefined()
           expect(config.toolFilter).toBeUndefined()
           expect(DELEGATE_IDS).toContain(config.agentPreset) // 委派行指向专用委派 preset，不再是角色 preset
         }
         expect(preset.plugins.find(row => row.name === '@deepseek-ai/dsh-tool-jobs')).toBeTruthy() // background one-shot delegates need a job controller
+        expect(preset.plugins).toContainEqual({
+          id: 'dsh-trading-master-subagent-control',
+          name: '@deepseek-ai/dsh-tool-subagent-control',
+          config: { interrupt: false },
+        })
         const delegateTargets = preset.plugins
           .filter(row => row.name === '@deepseek-ai/dsh-tool-subagent')
           .map(row => (row.config as Record<string, unknown>).agentPreset)
@@ -169,6 +176,7 @@ it('composes all 16 installed-market subsets deterministically as registry defin
       } else {
         expect(preset.plugins.find(row => row.name === '@deepseek-ai/dsh-tool-subagent')).toBeUndefined()
         expect(preset.plugins.find(row => row.name === '@deepseek-ai/dsh-tool-jobs')).toBeUndefined() // no delegation, no background jobs
+        expect(preset.plugins.find(row => row.name === '@deepseek-ai/dsh-tool-subagent-control')).toBeUndefined()
         const shell = preset.plugins.find(row => row.name === '@deepseek-ai/dsh-tool-bash')
         if (role === 'instrument-researcher') {
           // 两阶段 bootstrap 的 shellTools 必须命中本预设真实挂上的 shell（2026-10-21
@@ -182,10 +190,13 @@ it('composes all 16 installed-market subsets deterministically as registry defin
       // without these the persona's skill names are dead references — 2026-09-07).
       expect(preset.plugins).toContainEqual({ id: 'dsh-trading-skill-filesystem', name: '@deepseek-ai/dsh-skill-filesystem' })
       expect(preset.plugins).toContainEqual({ id: 'dsh-trading-tool-skill', name: '@deepseek-ai/dsh-tool-skill' })
-      // Media tool surface: the Web bundle disables the host-plane `tool-fs` row, so every
-      // role must carry it on the preset plane or `read_image` does not exist in any trading
-      // session (2026-10-13).
+      // Preset-plane built-in tool surface: fs, fs-search, web, document and todo.
       expect(preset.plugins).toContainEqual({ id: 'dsh-trading-tool-fs', name: '@deepseek-ai/dsh-tool-fs' })
+      expect(preset.plugins).toContainEqual({ id: 'dsh-trading-tool-fs-search', name: '@deepseek-ai/dsh-tool-fs-search', config: { sampleOverCapGlobResults: false } })
+      expect(preset.plugins).toContainEqual({ id: 'dsh-trading-tool-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true, searchTimeoutMs: 60000 } })
+      expect(preset.plugins).toContainEqual({ id: 'dsh-trading-tool-document', name: '@deepseek-ai/dsh-tool-document' })
+      expect(preset.plugins).toContainEqual({ id: 'dsh-trading-tool-todo', name: '@deepseek-ai/dsh-tool-todo', config: { allowParallelInProgress: true } })
+      expect(preset.availability).toBe(DELEGATE_IDS.includes(preset.id) ? 'hidden' : undefined)
       // Role skill distribution (#70): the mounted base-skill row follows the persona discipline.
       const roleSkills = preset.plugins.find(row => row.id === 'dsh-trading-role-skills')
       if (role === 'master') {
@@ -263,12 +274,15 @@ it('admin：每个委派 preset 复用角色装配并携带委派纪律', async 
     ]) expect(extra).toContain(clause)
     // 角色预设里没有这段纪律，否则普通会话会把自己当成一次性子代理。
     expect(personaOf(role)).not.toContain('one-shot delegate')
-    // registry 没有可见性开关，名册靠文案与顺序表达用途。
+    // 委派 preset 标记 availability: 'hidden' 从选择器隐藏，同时保留文案与顺序自证用途。
+    expect(preset.availability).toBe('hidden')
+    expect(role.availability).toBeUndefined()
     expect(preset.name).toBe(`${role.name}（委派）`)
     expect(preset.description).toContain('仅供 Master 委派启动')
     expect(preset.order!).toBeGreaterThan(role.order!)
-    // 委派不再委派：自身不挂子代理与后台作业行。
+    // 委派不再委派：自身不挂子代理、控制工具与后台作业行。
     expect(preset.plugins.some(row => row.name === '@deepseek-ai/dsh-tool-subagent')).toBe(false)
+    expect(preset.plugins.some(row => row.name === '@deepseek-ai/dsh-tool-subagent-control')).toBe(false)
     expect(preset.plugins.some(row => row.name === '@deepseek-ai/dsh-tool-jobs')).toBe(false)
   }
 })

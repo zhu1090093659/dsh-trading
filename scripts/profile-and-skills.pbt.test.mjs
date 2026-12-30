@@ -198,7 +198,7 @@ describe('scripts profile, home guard, and skills property-based tests (A-BATCH-
         'dsh-agent-preset-registry', 'dsh-brand', 'dsh-util-values', 'dsh-settings',
         'dsh-skill', 'dsh-tool-cordis', 'dsh-llm', 'dsh-scope', 'dsh-timeout',
         'dsh-typert-protocol', 'dsh-util-crypto', 'dsh-app-boot', 'dsh-atomic-write',
-        'dsh-config-editor', 'dsh-package-manifest', 'cordis',
+        'dsh-config-editor', 'dsh-package-manifest', 'cordis', 'cordis-plugin-loader',
       ]
       for (const pkg of allCore) {
         const dir = join(fakeHostRoot, pkg)
@@ -229,6 +229,8 @@ describe('scripts profile, home guard, and skills property-based tests (A-BATCH-
           '#!/usr/bin/env bash',
           `echo "PNPM:$*" >> ${JSON.stringify(logFile)}`,
           `mkdir -p node_modules/@deepseek-ai/dsh-tools`,
+          `mkdir -p node_modules/@deepseek-ai/cordis`,
+          `mkdir -p node_modules/@deepseek-ai/cordis-plugin-loader`,
           `mkdir -p node_modules/@dshtrading/router/node_modules/@deepseek-ai/${nestedPkg}`,
           `mkdir -p node_modules/@deepseek-ai`,
           `rm -rf node_modules/@deepseek-ai/${staleLinkPkg}`,
@@ -259,10 +261,12 @@ describe('scripts profile, home guard, and skills property-based tests (A-BATCH-
       expect(logText).toContain('PNPM:install')
       expect(logText).not.toContain('DSH:plugin')
 
-      // BUG-045: top-level directory shadow copy relinked to HOST_ROOT
-      const topShadow = join(profileDir, 'node_modules', '@deepseek-ai', 'dsh-tools')
-      expect(lstatSync(topShadow).isSymbolicLink()).toBe(true)
-      expect(readlinkSync(topShadow)).toBe(join(fakeHostRoot, 'dsh-tools'))
+      // BUG-045: top-level directory shadow copy relinked to HOST_ROOT (including dynamically discovered cordis packages)
+      for (const topPkg of ['dsh-tools', 'cordis', 'cordis-plugin-loader']) {
+        const topShadow = join(profileDir, 'node_modules', '@deepseek-ai', topPkg)
+        expect(lstatSync(topShadow).isSymbolicLink()).toBe(true)
+        expect(readlinkSync(topShadow)).toBe(join(fakeHostRoot, topPkg))
+      }
 
       // BUG-052: nested alpha.2/rc.2 core shadow copy relinked to HOST_ROOT
       const nestedShadow = join(profileDir, 'node_modules', '@dshtrading', 'router', 'node_modules', '@deepseek-ai', nestedPkg)

@@ -411,6 +411,9 @@
     ],
     "workspace-changes": [
       "bundle:gui"
+    ],
+    "workspace-controller": [
+      "bundle:gui"
     ]
   }
 }

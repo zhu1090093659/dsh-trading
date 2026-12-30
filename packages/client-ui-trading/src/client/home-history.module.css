@@ -99,7 +99,7 @@
 .wsAction:disabled { opacity: 0.45; cursor: default; }
 .wsAction:hover:not(:disabled) { background: var(--dsw-futu-bg-surface-hover); }
 .wsDanger { color: var(--dsw-futu-up); }
-.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--dsw-futu-border-default); }
+.dot { flex: none; width: 7px; height: 7px; border-radius: 50%; corner-shape: round; background: var(--dsw-futu-border-default); }
 .dot[data-running='true'] { background: var(--dsw-futu-down); }
 .title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .panel button:focus-visible, .menu button:focus-visible { outline: 2px solid var(--dsw-futu-border-active); outline-offset: 1px; }

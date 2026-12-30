@@ -38,18 +38,8 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 DEFAULT_HOST_ROOT="/opt/homebrew/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai"
-# 与宿主 CLI 树重叠、必须保持单一模块实例的核心包（模块级状态/Symbol 载体）。
-# 2026-09-02 扩充：profile-cohort-check 查出 router 构建产物内嵌 0.1.2-alpha.2 残留
-# 拷贝（dsh-llm/dsh-scope/dsh-timeout/dsh-typert-protocol/dsh-util-crypto，仓库
-# lockfile 混代遗留）及三份同版实体拷贝（dsh-settings/dsh-skill/dsh-tool-cordis），
-# 全部并入 symlink 归一，消除模块实例割裂类 FAIL/WARN。
-# 2026-09-29 0.2.0-rc.2 cohort：dsh-agent-presets 官方改名 dsh-agent-preset-registry
-# （两个名字都留，兼容旧 profile）；并按同代 profile-cohort-check 的 WARN 清单补入
-# dsh-app-boot / dsh-atomic-write / dsh-config-editor / dsh-package-manifest。
-CORE_PKGS=(dsh-web-app dsh-tools cosmokit schemastery dsh-agent-presets dsh-agent-preset-registry \
-  dsh-brand dsh-util-values dsh-settings dsh-skill dsh-tool-cordis dsh-llm dsh-scope dsh-timeout \
-  dsh-typert-protocol dsh-util-crypto dsh-app-boot dsh-atomic-write dsh-config-editor \
-  dsh-package-manifest)
+# 核心包单一实例归一改为运行期动态扫描（与 desktop/mygo/internal/cohort/cohort.go 同契约），
+# 不再维护静态 CORE_PKGS 列表，自动覆盖 cordis、cordis-plugin-loader 与后续新增宿主包。
 
 usage() {
   cat <<'USAGE'
@@ -168,22 +158,66 @@ for p in "${PROFILES[@]}"; do
 done
 
 echo "== 恢复宿主核心包单一实例 symlink（pnpm install 会重新物化影子拷贝，必须重挂）=="
-# 递归处理：包括嵌套 node_modules 里的残留拷贝（如 @dshtrading/knowledge 下的 dsh-tools）。
-# -type d -o -type l：桌面壳 normalizeProfileCohort 把核心包归一为指向自带 runtime 的
-# symlink，只匹配目录会漏掉这些链接。两类都要重挂到宿主。
+# 动态递归扫描（最大深度 6，不跟随非 @deepseek-ai 符号链接，对齐 desktop/mygo/internal/cohort/cohort.go）：
+# 凡宿主 $HOST_ROOT/<pkg>/package.json 存在的 @deepseek-ai/* 实体目录或陈旧 symlink 一律重挂。
 for p in "${PROFILES[@]}"; do
   PROFILE="$DSH_HOME/profiles/$p"
-  for pkg in "${CORE_PKGS[@]}"; do
-    if [ ! -e "$HOST_ROOT/$pkg" ]; then
-      continue
-    fi
-    while IFS= read -r shadow; do
-      rm -rf "$shadow"
-      ln -s "$HOST_ROOT/$pkg" "$shadow"
-      echo "  linked: [$p] ${shadow#"$PROFILE"/node_modules/} -> host/$pkg"
-    done < <(find "$PROFILE/node_modules" \( -type d -o -type l \) -path "*/@deepseek-ai/$pkg" \
-               -not -path "$HOST_ROOT/*" 2>/dev/null)
-  done
+  node -e '
+    const fs = require("node:fs");
+    const path = require("node:path");
+    const [profileName, profileDir, hostRoot] = process.argv.slice(1);
+    const SCOPE = "@deepseek-ai";
+    const MAX_DEPTH = 6;
+    const nmRoot = path.join(profileDir, "node_modules");
+    if (!fs.existsSync(nmRoot) || !fs.existsSync(hostRoot)) process.exit(0);
+    let realHostRoot;
+    try { realHostRoot = fs.realpathSync(hostRoot); } catch { process.exit(0); }
+    const isFile = p => { try { return fs.statSync(p).isFile(); } catch { return false; } };
+    const isDir = p => { try { return fs.statSync(p).isDirectory(); } catch { return false; } };
+    const sameResolved = (a, b) => {
+      try { return fs.realpathSync(a) === fs.realpathSync(b); } catch { return false; }
+    };
+    const walk = (root, depth) => {
+      if (depth > MAX_DEPTH) return;
+      let realRoot;
+      try { realRoot = fs.realpathSync(root); } catch { return; }
+      if (realRoot === realHostRoot || realRoot.startsWith(realHostRoot + path.sep)) return;
+      let entries;
+      try { entries = fs.readdirSync(root, { withFileTypes: true }); } catch { return; }
+      for (const entry of entries) {
+        const full = path.join(root, entry.name);
+        if (entry.name === SCOPE) {
+          let pkgs;
+          try { pkgs = fs.readdirSync(full, { withFileTypes: true }); } catch { continue; }
+          for (const pkg of pkgs) {
+            if (!pkg.isDirectory() && !pkg.isSymbolicLink()) continue;
+            const shadow = path.join(full, pkg.name);
+            const target = path.join(hostRoot, pkg.name);
+            if (!isFile(path.join(target, "package.json")) || sameResolved(shadow, target)) continue;
+            fs.rmSync(shadow, { recursive: true, force: true });
+            fs.symlinkSync(target, shadow);
+            console.log(`  linked: [${profileName}] ${path.relative(nmRoot, shadow)} -> host/${pkg.name}`);
+          }
+          continue;
+        }
+        if (entry.isSymbolicLink() || !entry.isDirectory()) continue;
+        if (entry.name.startsWith("@")) {
+          let scoped;
+          try { scoped = fs.readdirSync(full, { withFileTypes: true }); } catch { continue; }
+          for (const child of scoped) {
+            if (child.isDirectory() && !child.isSymbolicLink()) {
+              const nested = path.join(full, child.name, "node_modules");
+              if (isDir(nested)) walk(nested, depth + 1);
+            }
+          }
+          continue;
+        }
+        const nested = path.join(full, "node_modules");
+        if (isDir(nested)) walk(nested, depth + 1);
+      }
+    };
+    walk(nmRoot, 0);
+  ' "$p" "$PROFILE" "$HOST_ROOT"
 done
 
 echo "== 完成（共 ${#PROFILES[@]} 个 profile：${PROFILES[*]}）=="

@@ -46,7 +46,7 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .calRegion, .affect, .rateRegion {
-  font-size: 10.5px; padding: 1px 6px; border-radius: var(--dsw-futu-radius-pill);
+  font-size: 10.5px; padding: 1px 6px; border-radius: var(--dsw-futu-radius-pill); corner-shape: round;
   background: var(--dsw-futu-bg-surface-active); color: var(--dsw-futu-text-secondary); flex: none;
 }
 .calValues, .rateMeta {

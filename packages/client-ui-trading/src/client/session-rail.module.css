@@ -54,12 +54,12 @@
 .taskTitle { flex: 1; font-size: 12.5px; font-weight: 600; color: var(--dsw-futu-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .taskToggle {
   appearance: none; border: 1px solid var(--dsw-futu-border-default); background: transparent;
-  color: var(--dsw-futu-text-secondary); font-size: 10.5px; padding: 1px 8px; border-radius: var(--dsw-futu-radius-pill); cursor: pointer; flex: none;
+  color: var(--dsw-futu-text-secondary); font-size: 10.5px; padding: 1px 8px; border-radius: var(--dsw-futu-radius-pill); corner-shape: round; cursor: pointer; flex: none;
 }
 .taskToggle[data-on='true'] { border-color: var(--dsw-futu-accent); color: var(--dsw-futu-accent); background: var(--dsw-futu-accent-subtle); }
 .taskMeta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin-top: 5px; font-size: 11px; color: var(--dsw-futu-text-secondary); }
 .taskChip { font-family: var(--dsw-futu-font-mono); font-size: 10.5px; padding: 1px 6px; border-radius: var(--dsw-futu-radius-sm); background: var(--dsw-futu-accent-subtle); color: var(--dsw-futu-accent); }
-.badgePending, .badgeRunning, .badgeOk, .badgeFail { font-size: 10px; padding: 1px 6px; border-radius: var(--dsw-futu-radius-pill); flex: none; }
+.badgePending, .badgeRunning, .badgeOk, .badgeFail { font-size: 10px; padding: 1px 6px; border-radius: var(--dsw-futu-radius-pill); corner-shape: round; flex: none; }
 .badgePending { background: var(--dsw-futu-warn-bg); color: var(--dsw-futu-warn); max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .badgeRunning { background: var(--dsw-futu-accent-subtle); color: var(--dsw-futu-accent); }
 .badgeOk { background: var(--dsw-futu-down-bg); color: var(--dsw-futu-down); }

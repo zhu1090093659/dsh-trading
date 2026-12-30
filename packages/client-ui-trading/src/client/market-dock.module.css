@@ -19,7 +19,7 @@
 .railUpdate { margin-top: auto; position: relative; flex: none; }
 .railSettings { flex: none; }
 .badgeDot {
-  position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%;
+  position: absolute; top: 5px; right: 5px; width: 7px; height: 7px; border-radius: 50%; corner-shape: round;
   background: var(--dsw-futu-up); box-shadow: 0 0 0 2px var(--dsw-futu-bg-surface); pointer-events: none;
 }
 .badgeDot[data-status='updating'] { background: var(--dsw-futu-accent); }

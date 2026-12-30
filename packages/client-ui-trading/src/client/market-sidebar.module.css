@@ -22,7 +22,7 @@
 .tabs::-webkit-scrollbar { display: none; }
 .tabs[data-muted='true'] { opacity: 0.5; }
 .tab {
-  appearance: none; border: none; background: transparent; padding: 3px 9px; border-radius: var(--dsw-futu-radius-pill);
+  appearance: none; border: none; background: transparent; padding: 3px 9px; border-radius: var(--dsw-futu-radius-pill); corner-shape: round;
   font-size: 11.5px; color: var(--dsw-futu-text-secondary); cursor: pointer; white-space: nowrap;
 }
 .tab[data-active='true'] { color: var(--dsw-futu-text-primary); font-weight: 600; background: var(--dsw-futu-bg-surface-active); }

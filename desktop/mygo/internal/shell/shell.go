@@ -288,10 +288,20 @@ func (s *Shell) runBoot(paths launch.RuntimePaths, home, appVersion string, port
 		proxyLine += " http=" + proxy.RedactURL(proxyPlan.HTTPProxy)
 	}
 	s.logf("%s", proxyLine)
+	var installDir string
+	if runtime.GOOS == "windows" {
+		if exe, err := os.Executable(); err == nil {
+			if abs, err := filepath.Abs(exe); err == nil {
+				installDir = filepath.Dir(abs)
+			} else {
+				installDir = filepath.Dir(exe)
+			}
+		}
+	}
 	spec := launch.HostSpec{
 		Paths: paths, Hooks: hooks, Port: port, Home: home,
 		ShellPID: os.Getpid(), ParentEnv: os.Environ(), ExtraEnv: proxyPlan.EnvOverlay, PrimaryRuntime: primary.Path,
-		RuntimeOverlayDir: overlay.RootDir(home), ShellKind: "mygo", ShellVersion: appVersion,
+		RuntimeOverlayDir: overlay.RootDir(home), InstallationDirectory: installDir, ShellKind: "mygo", ShellVersion: appVersion,
 	}
 	s.tokens.Reset()
 	s.SetStatus("Starting the dsh host…")

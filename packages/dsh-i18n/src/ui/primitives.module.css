@@ -249,6 +249,7 @@
   gap: 4px;
   padding: 3px 10px;
   border-radius: var(--dsw-futu-radius-pill);
+  corner-shape: round;
   border: 1px solid var(--dsw-futu-border-subtle);
   background: var(--dsw-futu-bg-surface);
   color: var(--dsw-futu-text-secondary);
@@ -345,6 +346,7 @@
   gap: 4px;
   padding: 1px 7px;
   border-radius: var(--dsw-futu-radius-pill);
+  corner-shape: round;
   border: 1px solid var(--dsw-futu-border-default);
   background: var(--dsw-futu-flat-bg);
   color: var(--dsw-futu-text-secondary);

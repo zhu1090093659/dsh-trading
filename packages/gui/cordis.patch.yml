@@ -88,6 +88,13 @@
     # 不再随包内置，九渠道 IM 面随行退出安装闭包、设置分区与 profile 种子。
     # 详见 .agents/notes/implemented/process/2026-11-06-remove-third-party-im-plugin.md。
 
+# ── 保护 Windows MyGo 安装目录（对齐 dsh-web-app/cordis.patch.yml:190）──────────
+# 上游条件硬编码 profileContext?.name === 'desktop'，本产品运行在 trading-web；
+# 仅在 Windows MyGo 注入 DSH_DESKTOP_INSTALLATION_DIRECTORY 时启用保护。
+- id: workspace-controller
+  config:
+    installationDirectory: !!js "ctx.get('profileContext')?.name === 'trading-web' && process.env.DSH_DESKTOP_INSTALLATION_DIRECTORY ? process.env.DSH_DESKTOP_INSTALLATION_DIRECTORY : undefined"
+
 # ── 裁减 dsh-web-app 不适合交易终端的 44 条默认内置行（2026-12-30 对齐 0.4.1-alpha.1） ──────────
 # 本层只挂在含 @deepseek-ai/dsh-web-app 的 GUI profile，不进入 headless/bot，
 # 因此全部 44 条上游行均精确命中、零告警。

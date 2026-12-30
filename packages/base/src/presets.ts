@@ -60,9 +60,10 @@ const ROSTER_ORDER = { master: 90, trader: 100, 'instrument-researcher': 110, 'r
 // 普通会话。因此每个委派各配一个专用 preset（角色 persona + 本规则 + 角色工具面），委派行的
 // agentPreset 指向它。硬闸门不受影响：下单仍要过 base 的审批闸门。
 const DELEGATE_RULE = 'You are a one-shot delegate: deliver analysis and advice text only — do not place or cancel orders, do not modify accounts, do not create or borrow dynamic plugins or scripts to bypass trading gates; execution happens in the "Master" session through the approval gate. Write your reply in the language of the task brief.'
-/** 三个委派专用 preset。registry 契约没有可见性字段、GUI 选择器渲染全部健康预设
- *  （dsh-client-ui-agent-preset 只按 broken 过滤），所以它们会出现在名册里：用
- * 「（委派）」后缀与排在四角色之后的 order 让用途自明，而不是假装能隐藏。 */
+/** 三个委派专用 preset。0.4.1-alpha.1 起 registry 支持 `availability: 'hidden'`，
+ *  选择器与 `agentPresets/list.presets` 均不再展示它们，而 `tool-subagent`（`retain(id)`）、
+ *  历史任务与标签解析（`unavailable`）继续按 id 正常工作；保留「（委派）」后缀与靠后的
+ *  order 以便诊断或日志里用途自明。 */
 export const DELEGATE_PRESETS = [
   { id: 'dsh-trading-delegate-instrument-researcher', row: 'dsh-trading-master-delegate-research', tool: 'researcher_subagent', role: 'instrument-researcher' as const, order: 190 },
   { id: 'dsh-trading-delegate-trader', row: 'dsh-trading-master-delegate-trader', tool: 'trader_subagent', role: 'trader' as const, order: 200 },
@@ -140,15 +141,22 @@ export function composePresets(contributions: readonly MarketContribution[]): Pr
     // refuses owners whose composition mounts no job controller, so the master
     // must load @deepseek-ai/dsh-tool-jobs — it also provides job_output /
     // job_list / job_kill for collecting and stopping background delegates.
+    // 0.4.1-alpha.1: enable per-provider subagent model selection on all three
+    // delegates, expose `list_subagent_models` once (first delegate only to avoid
+    // duplicate tool registration), drop the removed `backgroundMode` dead key,
+    // and mount `dsh-tool-subagent-control` (`{ interrupt: false }`) so Master
+    // has `send_message` / child discovery referenced by `dsh-tool-subagent`.
     const delegation: PresetRow[] = id !== 'master' ? [] : [
       { id: 'dsh-trading-master-jobs', name: '@deepseek-ai/dsh-tool-jobs' },
-      ...DELEGATE_PRESETS.map(d => ({
+      { id: 'dsh-trading-master-subagent-control', name: '@deepseek-ai/dsh-tool-subagent-control', config: { interrupt: false } },
+      ...DELEGATE_PRESETS.map((d, index) => ({
         id: d.row,
         name: '@deepseek-ai/dsh-tool-subagent',
         config: {
           provider: 'spawn',
           toolName: d.tool,
-          backgroundMode: 'one-shot',
+          modelSelection: true,
+          ...(index === 0 ? { modelDiscovery: true } : {}),
           agentPreset: d.id,
         },
       })),
@@ -240,12 +248,15 @@ export function composePresets(contributions: readonly MarketContribution[]): Pr
     const bootstrapRow: PresetRow[] = bootstrap === null || bootstrap === undefined
       ? []
       : [{ id: `dsh-trading-${id}-bootstrap`, name: '@dshtrading/base/tool-bootstrap', config: bootstrap }]
-    // Media tool surface (owner 2026-10-13「图片需要你亲自过一遍」→「都要用 read_image」):
-    // the Web bundle disables the host-plane `tool-fs` row, so the session tool surface is
-    // assembled here — without this row NO trading session has `read_image` (nor read / write
-    // / edit). Every role carries it.
+    // Preset-plane built-in tool surface: the Web bundle disables host-plane `tool-fs`,
+    // `tool-fs-search`, `tool-web` and `tool-todo` rows so presets own them; `tool-document`
+    // loads on demand with zero idle token cost. Every role carries the same baseline tools.
     const toolRows: PresetRow[] = [
       { id: 'dsh-trading-tool-fs', name: '@deepseek-ai/dsh-tool-fs' },
+      { id: 'dsh-trading-tool-fs-search', name: '@deepseek-ai/dsh-tool-fs-search', config: { sampleOverCapGlobResults: false } },
+      { id: 'dsh-trading-tool-web', name: '@deepseek-ai/dsh-tool-web', config: { fetch: true, searchTimeoutMs: 60000 } },
+      { id: 'dsh-trading-tool-document', name: '@deepseek-ai/dsh-tool-document' },
+      { id: 'dsh-trading-tool-todo', name: '@deepseek-ai/dsh-tool-todo', config: { allowParallelInProgress: true } },
     ]
     // Shell for master and the instrument researcher: content-insight and similar
     // session skills drive python/uv pipelines from scripts; ordering tools already
@@ -319,13 +330,14 @@ export function composePresets(contributions: readonly MarketContribution[]): Pr
   }
   const roles = PRESET_IDS.map(id => composeRole(id))
   // 委派 preset 复用角色的整套行（工具面/技能/市场 kit 与角色完全一致），只在 persona 尾部
-  // 追加委派纪律，并用带（委派）后缀的名册文案与靠后的 order 标出用途。
+  // 追加委派纪律，通过 availability: 'hidden' 从选择器隐藏，并保留（委派）后缀与靠后 order。
   const delegates = DELEGATE_PRESETS.map(d => ({
     ...composeRole(d.role, ` ${DELEGATE_RULE}`),
     id: d.id,
     name: `${ROLES[d.role].name}（委派）`,
     description: `${ROLES[d.role].description}仅供 Master 委派启动的一次性子代理使用，附加委派纪律：只交付文字结论，不下单、不改账户、不绕过交易闸门。`,
     order: d.order,
+    availability: 'hidden' as const,
   }))
   return [...roles, ...delegates]
 }

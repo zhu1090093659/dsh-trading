@@ -6,7 +6,7 @@
 .head { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; min-width: 0; }
 .title { font-size: 13px; font-weight: 600; color: var(--dsw-futu-text-primary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chip {
-  font-size: 11px; line-height: 16px; padding: 0 7px; border-radius: var(--dsw-futu-radius-pill);
+  font-size: 11px; line-height: 16px; padding: 0 7px; border-radius: var(--dsw-futu-radius-pill); corner-shape: round;
   background: var(--dsw-futu-bg-surface-hover); color: var(--dsw-futu-text-muted); flex: none;
 }
 .meta { font-size: 11px; color: var(--dsw-futu-text-muted); }

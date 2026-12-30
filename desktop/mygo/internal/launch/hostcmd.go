@@ -9,28 +9,30 @@ import (
 )
 
 const (
-	profileName          = "trading-web"
-	hostBindAddress      = "127.0.0.1"
-	HomeEnv              = "DSH_HOME"
-	ShellPIDEnv          = "DSH_DESKTOP_SHELL_PID"
-	RuntimeOverlayEnv    = "DSH_DESKTOP_RUNTIME_OVERLAY"
-	RuntimeOverlayDirEnv = "DSH_DESKTOP_RUNTIME_OVERLAY_DIR"
-	ShellKindEnv         = "DSH_DESKTOP_SHELL_KIND"
-	ShellVersionEnv      = "DSH_DESKTOP_SHELL_VERSION"
+	profileName              = "trading-web"
+	hostBindAddress          = "127.0.0.1"
+	HomeEnv                  = "DSH_HOME"
+	ShellPIDEnv              = "DSH_DESKTOP_SHELL_PID"
+	RuntimeOverlayEnv        = "DSH_DESKTOP_RUNTIME_OVERLAY"
+	RuntimeOverlayDirEnv     = "DSH_DESKTOP_RUNTIME_OVERLAY_DIR"
+	InstallationDirectoryEnv = "DSH_DESKTOP_INSTALLATION_DIRECTORY"
+	ShellKindEnv             = "DSH_DESKTOP_SHELL_KIND"
+	ShellVersionEnv          = "DSH_DESKTOP_SHELL_VERSION"
 )
 
 type HostSpec struct {
-	Paths             RuntimePaths
-	Hooks             []string
-	Port              int
-	Home              string
-	ShellPID          int
-	ParentEnv         []string
-	ExtraEnv          map[string]string
-	PrimaryRuntime    string
-	RuntimeOverlayDir string
-	ShellKind         string
-	ShellVersion      string
+	Paths                 RuntimePaths
+	Hooks                 []string
+	Port                  int
+	Home                  string
+	ShellPID              int
+	ParentEnv             []string
+	ExtraEnv              map[string]string
+	PrimaryRuntime        string
+	RuntimeOverlayDir     string
+	InstallationDirectory string
+	ShellKind             string
+	ShellVersion          string
 }
 
 func (s HostSpec) Args() []string {
@@ -55,6 +57,9 @@ func (s HostSpec) envFor(goos string) []string {
 	}
 	if s.RuntimeOverlayDir != "" {
 		env = setEnv(setEnv(env, RuntimeOverlayEnv, "1"), RuntimeOverlayDirEnv, s.RuntimeOverlayDir)
+	}
+	if goos == "windows" && s.InstallationDirectory != "" {
+		env = setEnv(env, InstallationDirectoryEnv, s.InstallationDirectory)
 	}
 	if s.ShellKind != "" {
 		env = setEnv(env, ShellKindEnv, s.ShellKind)

@@ -26,7 +26,7 @@
   border: 1px solid var(--dsw-alias-border-l2, var(--dsw-futu-border-default));
   border-bottom: 1px solid var(--dsw-alias-border-l3, var(--dsw-futu-border-subtle));
   background: var(--dsw-alias-bg-base, var(--dsw-futu-bg-base));
-  color: var(--dsw-alias-text-primary, var(--dsw-futu-text-primary));
+  color: var(--dsw-alias-label-primary, var(--dsw-futu-text-primary));
 }
 
 .title {
@@ -41,11 +41,12 @@
   appearance: none;
   border: none;
   background: transparent;
-  color: var(--dsw-alias-text-secondary, var(--dsw-futu-text-secondary));
+  color: var(--dsw-alias-label-secondary, var(--dsw-futu-text-secondary));
   width: 28px;
   height: 28px;
   padding: 0;
   border-radius: 50%;
+  corner-shape: round;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -55,12 +56,12 @@
 }
 
 .close:hover {
-  background: var(--dsw-alias-fill-hover, var(--dsw-futu-bg-surface-hover));
-  color: var(--dsw-alias-text-primary, var(--dsw-futu-text-primary));
+  background: var(--dsw-alias-interactive-bg-hover, var(--dsw-futu-bg-surface-hover));
+  color: var(--dsw-alias-label-primary, var(--dsw-futu-text-primary));
 }
 
 .close:focus-visible {
-  outline: 2px solid var(--dsw-alias-primary, var(--dsw-futu-border-active));
+  outline: 2px solid var(--dsw-alias-state-business-primary, var(--dsw-futu-border-active));
   outline-offset: 2px;
 }
 

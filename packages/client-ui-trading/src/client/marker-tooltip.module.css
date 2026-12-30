@@ -6,7 +6,7 @@
   pointer-events: none; opacity: 1; transform: translateY(0); transition: opacity 0.15s ease, transform 0.15s ease;
 }
 .header { display: flex; align-items: center; gap: 6px; font-weight: 600; margin-bottom: 6px; }
-.indicatorDot { width: 8px; height: 8px; border-radius: 50%; flex: none; display: inline-block; }
+.indicatorDot { width: 8px; height: 8px; border-radius: 50%; corner-shape: round; flex: none; display: inline-block; }
 .indicatorSub { font-weight: 500; color: var(--dsw-futu-text-secondary); }
 .headerEntry, .profit { color: var(--dsw-futu-down); }
 .headerExit, .loss { color: var(--dsw-futu-up); }

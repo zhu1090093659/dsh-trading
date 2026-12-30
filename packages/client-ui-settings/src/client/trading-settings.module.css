@@ -1,14 +1,14 @@
 /* TradingSettingsSection layout & local overrides on shared tokens.css + primitives.module.css */
 
 .root {
-  --sec-text-primary: var(--dsw-alias-text-primary, var(--dsw-futu-text-primary));
-  --sec-text-secondary: var(--dsw-alias-text-secondary, var(--dsw-futu-text-secondary));
-  --sec-text-muted: var(--dsw-alias-text-muted, var(--dsw-futu-text-muted));
+  --sec-text-primary: var(--dsw-alias-label-primary, var(--dsw-futu-text-primary));
+  --sec-text-secondary: var(--dsw-alias-label-secondary, var(--dsw-futu-text-secondary));
+  --sec-text-muted: var(--dsw-alias-label-tertiary, var(--dsw-futu-text-muted));
   --sec-border: var(--dsw-alias-border-l2, var(--dsw-futu-border-default));
-  --sec-bg-card: var(--dsw-alias-bg-l1, var(--dsw-futu-bg-base));
-  --sec-bg-hover: var(--dsw-alias-fill-hover, var(--dsw-futu-bg-surface-hover));
-  --sec-bg-active: var(--dsw-alias-primary-bg, var(--dsw-futu-accent-subtle));
-  --sec-primary: var(--dsw-alias-primary, var(--dsw-futu-border-active));
+  --sec-bg-card: var(--dsw-alias-bg-layer-1, var(--dsw-futu-bg-base));
+  --sec-bg-hover: var(--dsw-alias-interactive-bg-hover, var(--dsw-futu-bg-surface-hover));
+  --sec-bg-active: var(--dsw-alias-interactive-bg-active, var(--dsw-futu-accent-subtle));
+  --sec-primary: var(--dsw-alias-state-business-primary, var(--dsw-futu-border-active));
   display: flex;
   flex-direction: column;
   gap: 24px;
