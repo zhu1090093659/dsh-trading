@@ -178,4 +178,53 @@ describe('build-release-notes', () => {
     expect(markdown).toContain('DV-ZScore')
     expect(markdown.indexOf('<!-- dsh-release-notes:end -->')).toBeLessThan(markdown.indexOf('<!-- dsh-install-notes:start -->'))
   })
+
+  it('operator 多份重叠 changeset 在不同包内产生交错条目时按顶层条目去重并保留缩进子行', () => {
+    // Given three packages carrying overlapping combinations of A, B (with indented sub-line), and C
+    const fixture = makePackagesFixture({
+      base: `# @dshtrading/base
+
+## 0.13.5
+
+### Patch Changes
+
+- 条目 A：升级底座。
+- 条目 B：补齐工具面。
+  - 子项 B1：补充示例。
+`,
+      'bot-api': `# @dshtrading/bot-api
+
+## 0.13.5
+
+### Patch Changes
+
+- 条目 A：升级底座。
+`,
+      gui: `# @dshtrading/gui
+
+## 0.13.5
+
+### Patch Changes
+
+- 条目 B：补齐工具面。
+  - 子项 B1：补充示例。
+- 条目 C：主题与圆角修复。
+`,
+    })
+
+    // When building release notes for v0.13.5 since v0.13.4
+    const markdown = buildReleaseNotes({
+      tag: 'v0.13.5',
+      prevTag: 'v0.13.4',
+      packagesDir: fixture.packagesDir,
+      preambleFile: fixture.preambleFile,
+    })
+
+    // Then A, B (with sub-line B1), and C each appear exactly once
+    expect(markdown.match(/条目 A：升级底座。/g)).toHaveLength(1)
+    expect(markdown.match(/条目 B：补齐工具面。/g)).toHaveLength(1)
+    expect(markdown.match(/子项 B1：补充示例。/g)).toHaveLength(1)
+    expect(markdown.match(/条目 C：主题与圆角修复。/g)).toHaveLength(1)
+    expect(markdown).toContain('- 条目 B：补齐工具面。\n  - 子项 B1：补充示例。')
+  })
 })

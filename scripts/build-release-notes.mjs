@@ -103,6 +103,51 @@ function cleanVersionBody(rawBody) {
   return escapeOrgMentions(kept.join('\n').replace(/\n{3,}/g, '\n\n').trim())
 }
 
+/** Split cleaned changelog text into top-level list items while keeping fenced blocks and indented continuations intact. */
+function splitTopLevelItems(cleaned) {
+  const lines = cleaned.split('\n')
+  const items = []
+  let current = []
+  let inFence = false
+  const flush = () => {
+    const joined = current.join('\n').trim()
+    if (joined !== '') items.push(joined)
+    current = []
+  }
+  for (const line of lines) {
+    if (/^```/.test(line.trim())) {
+      inFence = !inFence
+      current.push(line)
+      continue
+    }
+    if (!inFence && /^[-*]\s+/.test(line)) {
+      flush()
+      current.push(line)
+      continue
+    }
+    if (!inFence && line.trim() === '') {
+      if (current.length > 0) current.push('')
+      continue
+    }
+    current.push(line)
+  }
+  flush()
+  return items
+}
+
+/** Join deduplicated items tightly for adjacent single-line bullets and with blank lines otherwise. */
+function joinItems(items) {
+  if (items.length === 0) return ''
+  let out = items[0]
+  for (let i = 1; i < items.length; i += 1) {
+    const prev = items[i - 1]
+    const curr = items[i]
+    const sep = /^[-*]\s+[^\n]+$/.test(prev) && /^[-*]\s+/.test(curr) ? '\n' : '\n\n'
+    out += sep + curr
+  }
+  return out
+}
+
 /**
  * Extract deduplicated changeset prose per version from `packages/*\/CHANGELOG.md`
  * within `(prevVersion, targetVersion]`, ordered newest to oldest.
@@ -139,7 +184,7 @@ export function extractChangelogSections(packagesDir, prevVersion, targetVersion
         set = new Set()
         blocksByVersion.set(version, set)
       }
-      set.add(cleaned)
+      for (const item of splitTopLevelItems(cleaned)) set.add(item)
     }
   }
 
@@ -147,7 +192,7 @@ export function extractChangelogSections(packagesDir, prevVersion, targetVersion
     .sort(([a], [b]) => compareSemver(b, a))
     .map(([version, blocks]) => ({
       version,
-      body: [...blocks].join('\n\n'),
+      body: joinItems([...blocks]),
     }))
 }
 
