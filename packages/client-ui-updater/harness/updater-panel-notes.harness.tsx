@@ -26,7 +26,7 @@ const MULTI_VERSION_NOTES_100 = [
 let activeSnapshot: UpdaterSnapshot = {
   environment: {
     familyVersion: '0.8.0',
-    hostVersion: '0.4.0-rc.2',
+    hostVersion: '0.4.1-alpha.1',
     appVersion: '0.8.0',
     profileRoot: '/Users/demo/.dsh-trading/profiles/trading-web',
     supported: true,
@@ -48,7 +48,7 @@ let activeSnapshot: UpdaterSnapshot = {
       publishedAt: '2026-12-01T21:00:00.000Z',
       payloadAvailable: true,
       hostUpgradeRequired: false,
-      requiredHostVersion: '0.4.0-rc.2',
+      requiredHostVersion: '0.4.1-alpha.1',
       changelog: [
         {
           version: '0.10.4',
@@ -206,7 +206,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   setHostUpgradeScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.4.0-rc.2' },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.4.1-alpha.1' },
       settings: { autoInstall: true },
       check: {
         ...activeSnapshot.check,
@@ -249,7 +249,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   setReadyRestartScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.4.0-rc.2', appVersion: '0.10.1' },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.4.1-alpha.1', appVersion: '0.10.1' },
       settings: { autoInstall: true },
       check: {
         ...activeSnapshot.check,
@@ -263,7 +263,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
           publishedAt: '2026-12-01T17:10:00.000Z',
           payloadAvailable: true,
           hostUpgradeRequired: false,
-          requiredHostVersion: '0.4.0-rc.2',
+          requiredHostVersion: '0.4.1-alpha.1',
           changelog: [
             {
               version: '0.10.3',
@@ -299,7 +299,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   setRuntimeUpgradeAvailableScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.12.5', hostVersion: '0.4.0-rc.2', appVersion: '0.12.5', runtimeOverlaySupported: true },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.12.5', hostVersion: '0.4.1-alpha.1', appVersion: '0.12.5', runtimeOverlaySupported: true },
       settings: { autoInstall: false },
       check: {
         ...activeSnapshot.check,
@@ -346,7 +346,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   setRuntimeDownloadingScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.12.5', hostVersion: '0.4.0-rc.2', appVersion: '0.12.5', runtimeOverlaySupported: true },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.12.5', hostVersion: '0.4.1-alpha.1', appVersion: '0.12.5', runtimeOverlaySupported: true },
       settings: { autoInstall: true },
       check: {
         ...activeSnapshot.check,
@@ -398,7 +398,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   setShellUnsupportedDirectInstallerScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.12.4', hostVersion: '0.4.0-rc.2', appVersion: '0.12.4', runtimeOverlaySupported: false },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.12.4', hostVersion: '0.4.1-alpha.1', appVersion: '0.12.4', runtimeOverlaySupported: false },
       settings: { autoInstall: true },
       check: {
         ...activeSnapshot.check,
@@ -446,7 +446,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
   setUpToDateScenario: () => {
     activeSnapshot = {
       ...activeSnapshot,
-      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.4.0-rc.2', appVersion: '0.10.1' },
+      environment: { ...activeSnapshot.environment, familyVersion: '0.10.1', hostVersion: '0.4.1-alpha.1', appVersion: '0.10.1' },
       settings: { autoInstall: true },
       check: {
         ...activeSnapshot.check,
@@ -460,7 +460,7 @@ const clickCheckNow = () => new Promise<void>((resolve) => {
           publishedAt: '2026-12-01T14:00:00.000Z',
           payloadAvailable: false,
           hostUpgradeRequired: false,
-          requiredHostVersion: '0.4.0-rc.2',
+          requiredHostVersion: '0.4.1-alpha.1',
           changelog: [],
         },
       },

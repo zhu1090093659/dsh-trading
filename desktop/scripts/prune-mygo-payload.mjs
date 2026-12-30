@@ -77,6 +77,7 @@ export const UNUSED_DSH_BUILTIN_PACKAGES = Object.freeze([
   '@deepseek-ai/dsh-client-ui-sidebar-browser',
   // Category 2: excluded official optional bundles & dedicated subpackages
   '@deepseek-ai/dsh-cua',
+  '@deepseek-ai/dsh-tool-cua',
   '@deepseek-ai/dsh-cua-macos',
   '@deepseek-ai/dsh-cua-windows',
   '@deepseek-ai/dsh-cua-animations',

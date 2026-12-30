@@ -1,7 +1,7 @@
 /**
  * @dshtrading/base/builtin-policy — 裁减 DSH 本体不适合交易终端的内置官方组合包。
  *
- * 第一类（默认随 dsh-base / dsh-web-app 启用的 61 条行）在 base/gui 的 cordis.patch.yml
+ * 第一类（默认随 dsh-base / dsh-web-app 启用的 60 条行）在 base/gui 的 cordis.patch.yml
  * 里以同 id `disabled: true` 静态关闭；第二类（随 @deepseek-ai/dsh 附带、默认关闭但会
  * 由 @deepseek-ai/dsh-official-bundles 暴露在「插件管理」页的 22 个官方可选/按需/连接器
  * 组合包）因列表硬编码在宿主安装包内，无法通过 patch 行关闭，由本插件在宿主 `pluginManager`
@@ -54,7 +54,7 @@ export const DISABLED_DSH_BASE_ROWS: readonly string[] = Object.freeze([
 ])
 
 /**
- * 在 packages/gui/cordis.patch.yml 中静态禁用的 45 条 dsh-web-app 专属内置行。
+ * 在 packages/gui/cordis.patch.yml 中静态禁用的 44 条 dsh-web-app 专属内置行。
  * 仅在挂载 dsh-web-app 的 GUI profile 生效，保持 headless/bot 启动零告警。
  */
 export const DISABLED_DSH_WEB_ROWS: readonly string[] = Object.freeze([
@@ -65,7 +65,6 @@ export const DISABLED_DSH_WEB_ROWS: readonly string[] = Object.freeze([
   'preset-chat',
   'preset-ptc',
   'preset-minimal',
-  'preset-cordis',
   'action-cards',
   'client-ui-action-cards',
   'creation-recommendations',

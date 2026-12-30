@@ -319,9 +319,6 @@
     "preset-chat": [
       "bundle:gui"
     ],
-    "preset-cordis": [
-      "bundle:gui"
-    ],
     "preset-minimal": [
       "bundle:gui"
     ],

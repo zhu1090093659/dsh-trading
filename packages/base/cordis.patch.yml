@@ -185,9 +185,9 @@
   config:
     default: master
 
-# ── 裁减 dsh-base 不适合交易终端的 16 条默认内置行（2026-12-29 对齐 0.4.0-rc.2） ──────────
+# ── 裁减 dsh-base 不适合交易终端的 16 条默认内置行（2026-12-30 对齐 0.4.1-alpha.1） ──────────
 # 仅覆盖 @deepseek-ai/dsh-base 自身插入的行（Web 与 headless 宿主均存在，零告警）；
-# 仅属于 dsh-web-app 的 45 条行归 @dshtrading/gui 裁减，避免 headless 启动打印未命中告警。
+# 仅属于 dsh-web-app 的 44 条行归 @dshtrading/gui 裁减，避免 headless 启动打印未命中告警。
 # 注：ptc-runtime（@deepseek-ai/dsh-ptc-runtime-node）保留，供 7 个交易预设挂载的
 # dsh-trading-tool-batch（trading_batch 批量工具编排）消费。
 #

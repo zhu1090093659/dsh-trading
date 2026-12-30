@@ -66,10 +66,10 @@ interface TestHarness {
 
 async function bootGatewayHarness(): Promise<TestHarness> {
   const ctx = new Context()
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt)
+  await ctx.use(ToolRuntime)
 
   const tracker: GatewayCallTracker = {
     liveOrderCalls: 0,
@@ -180,7 +180,7 @@ async function bootGatewayHarness(): Promise<TestHarness> {
   const createScope = await loadCreateScope()
   const masterScope = createScope(ctx, scopeKey)
   let scopedToolsCtx: Context | undefined
-  masterScope.ctx.plugin({
+  masterScope.ctx.use({
     inject: ['tools'],
     apply(scoped) {
       scopedToolsCtx = scoped

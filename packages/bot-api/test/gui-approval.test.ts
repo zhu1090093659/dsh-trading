@@ -75,17 +75,17 @@ interface GuiRuntime {
 /** 真宿主 runtime：官方四件套（session/agent/loop/审批）+ 它们要求的官方服务。 */
 async function bootRuntime(sessionId: string = SESSION_ID): Promise<GuiRuntime> {
   const ctx = new Context()
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(SessionStore)
-  await ctx.plugin(AgentRegistry)
-  await ctx.plugin(LlmRuntime)
-  await ctx.plugin(ToolRuntime)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt)
+  await ctx.use(SessionStore)
+  await ctx.use(AgentRegistry)
+  await ctx.use(LlmRuntime)
+  await ctx.use(ToolRuntime)
   // 0.2.3 起工具执行拆成按作用域选择的根注册表，组合里必须显式挂载 NativeToolRegistry。
   ctx.tools.setRoot(new NativeToolRegistry())
-  await ctx.plugin(ApprovalService, { policy: 'ask' })
-  await ctx.plugin(AgentLoop)
+  await ctx.use(ApprovalService, { policy: 'ask' })
+  await ctx.use(AgentLoop)
   // 0.2.2 起 loop 在 pre-step 之前固定本步模型，取不到 provider/model 直接抛错、根本不进
   // waterfall；生产宿主总有模型选择，这里给测试组合钉一条占位路由。
   const handle = await ctx.agents.create({ sessionId: SessionId(sessionId), agentOptions: { provider: 'test-provider', model: 'test-model' } })

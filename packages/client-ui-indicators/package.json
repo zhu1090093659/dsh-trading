@@ -27,7 +27,7 @@
     "@dshtrading/indicators": "workspace:^"
   },
   "peerDependencies": {
-    "@deepseek-ai/cordis": ">=4.3.0"
+    "@deepseek-ai/cordis": ">=4.3.1-alpha.1"
   },
   "devDependencies": {
     "tsdown": "^0.22.0",

@@ -37,10 +37,10 @@ const TEST_TOKEN = 'c'.repeat(64)
 
 async function bootMcpHarness() {
   const ctx = new Context()
-  await ctx.plugin(PersistedSessionDataService)
-  await ctx.plugin(SessionProjectionRegistry)
-  await ctx.plugin(SystemPrompt)
-  await ctx.plugin(ToolRuntime)
+  await ctx.use(PersistedSessionDataService)
+  await ctx.use(SessionProjectionRegistry)
+  await ctx.use(SystemPrompt)
+  await ctx.use(ToolRuntime)
 
   let toolsCtx: Context = ctx
   ctx.inject(['tools'], (c) => {
@@ -90,7 +90,7 @@ async function bootMcpHarness() {
   const createScope = await loadCreateScope()
   const masterScope = createScope(ctx, scopeKey)
   let scopedToolsCtx: Context | undefined
-  masterScope.ctx.plugin({
+  masterScope.ctx.use({
     inject: ['tools'],
     apply(scoped) { scopedToolsCtx = scoped },
   })

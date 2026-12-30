@@ -5,7 +5,7 @@
  * 及其 Typert Gateway callReceiver（ctx.extend({ invocation })），验证两类裁减契约：
  *   1. 第二类（22 个官方可选/按需/连接器组合包）在 listBundles / readBundleDetail /
  *      setBundleEnabled / inspect / installBundle 全链路被过滤或拦截，且卸载后完整恢复；
- *   2. 第一类（16 条 dsh-base 行 + 45 条 dsh-web-app 行）与 base/gui cordis.patch.yml
+ *   2. 第一类（16 条 dsh-base 行 + 44 条 dsh-web-app 行）与 base/gui cordis.patch.yml
  *      的静态禁用声明逐条对齐、零重叠，并保留 dsh-trading-tool-batch 所需的 ptc-runtime。
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -137,12 +137,12 @@ describe('dsh-trading-builtin-policy', () => {
     // Given registry specs, versioned specs, npm aliases, URLs, and a local package directory
     const dir = mkdtempSync(join(tmpdir(), 'dsh-builtin-policy-spec-'))
     tempDirs.push(dir)
-    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-office-frame-forwarding-bundle', version: '0.4.0-rc.2' }))
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-office-frame-forwarding-bundle', version: '0.4.1-alpha.1' }))
 
     // When extracting the package name from each spec form
     // Then scoped names, versions, aliases, and local paths resolve accurately while git URLs defer to inspect
     expect(extractSpecPackageName('@deepseek-ai/dsh-office-frame-forwarding-bundle')).toBe('@deepseek-ai/dsh-office-frame-forwarding-bundle')
-    expect(extractSpecPackageName('@deepseek-ai/dsh-office-frame-forwarding-bundle@0.4.0-rc.2')).toBe('@deepseek-ai/dsh-office-frame-forwarding-bundle')
+    expect(extractSpecPackageName('@deepseek-ai/dsh-office-frame-forwarding-bundle@0.4.1-alpha.1')).toBe('@deepseek-ai/dsh-office-frame-forwarding-bundle')
     expect(extractSpecPackageName('npm:@deepseek-ai/dsh-feishu@latest')).toBe('@deepseek-ai/dsh-feishu')
     expect(extractSpecPackageName('lodash@^4.17.0')).toBe('lodash')
     expect(extractSpecPackageName(dir)).toBe('@deepseek-ai/dsh-office-frame-forwarding-bundle')
@@ -162,8 +162,8 @@ describe('dsh-trading-builtin-policy', () => {
       { name: '@deepseek-ai/dsh-experimental-voice-input-bundle', official: true },
       { name: '@dshtrading/base', official: false },
     ])
-    await ctx.plugin({ name: 'test-pm', apply() { void pm } })
-    const policyFiber = await ctx.plugin({ name: 'dsh-trading-builtin-policy', apply })
+    await ctx.use({ name: 'test-pm', apply() { void pm } })
+    const policyFiber = await ctx.use({ name: 'dsh-trading-builtin-policy', apply })
 
     // When invoking listBundles through a Typert-Gateway-style callReceiver with invocation metadata
     const callReceiver = ctx.extend({ invocation: { caller: 'owner-peer' } } as never).get('pluginManager' as never) as object
@@ -193,8 +193,8 @@ describe('dsh-trading-builtin-policy', () => {
       [{ name: '@deepseek-ai/dsh-office-frame-forwarding-bundle', official: true }, { name: '@dshtrading/base', official: false }],
       { 'https://example.test/disguised.tgz': { status: 'accepted', name: '@deepseek-ai/dsh-experimental-auto-review' } },
     )
-    await ctx.plugin({ name: 'test-pm', apply() { void pm } })
-    await ctx.plugin({ name: 'dsh-trading-builtin-policy', apply })
+    await ctx.use({ name: 'test-pm', apply() { void pm } })
+    await ctx.use({ name: 'dsh-trading-builtin-policy', apply })
 
     const livePm = ctx.get('pluginManager' as never) as TestPluginManagerService
 
@@ -202,9 +202,9 @@ describe('dsh-trading-builtin-policy', () => {
     const enableBlocked = await livePm.setBundleEnabled('@deepseek-ai/dsh-office-frame-forwarding-bundle', true)
     const disableCleanup = await livePm.setBundleEnabled('@deepseek-ai/dsh-office-frame-forwarding-bundle', false)
     const enableAllowed = await livePm.setBundleEnabled('@deepseek-ai/dsh-read-aloud-bundle', true)
-    const inspectBySpec = await livePm.inspect('@deepseek-ai/dsh-feishu@0.4.0-rc.2')
+    const inspectBySpec = await livePm.inspect('@deepseek-ai/dsh-feishu@0.4.1-alpha.1')
     const inspectByTarball = await livePm.inspect('https://example.test/disguised.tgz')
-    const installBlocked = await livePm.installBundle('npm:@deepseek-ai/dsh-subagent-codex@0.4.0-rc.2')
+    const installBlocked = await livePm.installBundle('npm:@deepseek-ai/dsh-subagent-codex@0.4.1-alpha.1')
     const installAllowed = await livePm.installBundle('@acme/custom-trading-plugin')
     const detailAllowed = await livePm.readBundleDetail('@dshtrading/base')
 
@@ -233,8 +233,8 @@ describe('dsh-trading-builtin-policy', () => {
     // Given builtin-policy mounted with enabled: false
     const ctx = new Context()
     const pm = new TestPluginManagerService(ctx, [{ name: '@deepseek-ai/dsh-office-frame-forwarding-bundle', official: true }])
-    await ctx.plugin({ name: 'test-pm', apply() { void pm } })
-    await ctx.plugin({ name: 'dsh-trading-builtin-policy', apply }, { enabled: false })
+    await ctx.use({ name: 'test-pm', apply() { void pm } })
+    await ctx.use({ name: 'dsh-trading-builtin-policy', apply }, { enabled: false })
 
     // When calling listBundles
     const listed = await pm.listBundles()
@@ -257,7 +257,7 @@ describe('dsh-trading-builtin-policy', () => {
     expect(DISABLED_DSH_BASE_ROWS).toHaveLength(16)
     expect(DISABLED_DSH_BASE_ROWS).not.toContain('ptc-runtime')
     expect(baseDisabled.has('ptc-runtime')).toBe(false)
-    expect(DISABLED_DSH_WEB_ROWS).toHaveLength(45)
+    expect(DISABLED_DSH_WEB_ROWS).toHaveLength(44)
     expect(overlap).toEqual([])
     for (const id of DISABLED_DSH_BASE_ROWS) expect(baseDisabled.has(id)).toBe(true)
     for (const id of DISABLED_DSH_WEB_ROWS) expect(guiDisabled.has(id)).toBe(true)

@@ -315,7 +315,7 @@ it('boots through the real loader with asynchronous preset registration', async 
     const cordisRequire = createRequire(require.resolve('@deepseek-ai/cordis'));
     const { Loader } = await import(pathToFileURL(cordisRequire.resolve('@deepseek-ai/cordis-plugin-loader')).href);
     const ctx = new Context();
-    await ctx.plugin(Loader);
+    await ctx.use(Loader);
     const loader = ctx.get('loader');
     const registered = [];
     // Real cordis service plugin (contract fake): the presets row declares a hard
@@ -326,7 +326,7 @@ it('boots through the real loader with asynchronous preset registration', async 
       constructor(serviceCtx) { serviceCtx.provide('agentPresets'); serviceCtx.agentPresets = this; }
       async register(definition) { registered.push(definition.id); return async () => {}; }
     }
-    await ctx.plugin(FakeRegistry);
+    await ctx.use(FakeRegistry);
     let applies = 0;
     const wrapped = {
       ...presets,

@@ -61,7 +61,7 @@ function makeDesktopProfile(options: {
   const overlayDir = path.join(root, 'runtime')
   const statePath = path.join(root, 'trading-updater', 'state.json')
   const familyVersion = options.familyVersion ?? '0.12.5'
-  const hostVersion = options.hostVersion ?? '0.4.0-rc.2'
+  const hostVersion = options.hostVersion ?? '0.4.1-alpha.1'
   writeFile(path.join(profileRoot, '.dsh-desktop-seed.json'), JSON.stringify({
     stamp: `v24.22.3 / @deepseek-ai/dsh@${hostVersion} / seed-hash`,
     appVersion: familyVersion,
@@ -168,7 +168,7 @@ describe('跨宿主运行时覆盖层清单与环境契约', () => {
 describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () => {
   it('用户开启自动安装后遇到跨宿主新版，后台流式下载校验解压并写入 pending active.json 待重启生效', async () => {
     // Given 支持运行时覆盖层的桌面环境（已有 v0.12.6 verified 覆盖层）与跨宿主 v0.13.0 发行包
-    const fx = makeDesktopProfile({ familyVersion: '0.12.5', hostVersion: '0.4.0-rc.2', overlayEnabled: true, platformKey: 'darwin-arm64', nodeVersion: '24.22.3' })
+    const fx = makeDesktopProfile({ familyVersion: '0.12.5', hostVersion: '0.4.1-alpha.1', overlayEnabled: true, platformKey: 'darwin-arm64', nodeVersion: '24.22.3' })
     writeFile(path.join(fx.overlayDir, 'active.json'), JSON.stringify({
       schema: 1,
       version: '0.12.6',
