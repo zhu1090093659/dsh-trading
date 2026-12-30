@@ -1,5 +1,12 @@
 # @dshtrading/knowledge
 
+## 0.13.4
+
+### Patch Changes
+
+- @dshtrading/api@0.13.4
+- @dshtrading/dsh-home@0.13.4
+
 ## 0.13.3
 
 ### Patch Changes

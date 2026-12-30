@@ -1,5 +1,24 @@
 # @dshtrading/base
 
+## 0.13.4
+
+### Patch Changes
+
+- **升级 DSH 宿主与 SDK 世代至 `0.4.0-rc.2`**：全家族 `@deepseek-ai/*` 依赖闭包与桌面运行时同步升级至 `0.4.0-rc.2`，同步获得上游 POSIX 新建文本文件 `0644` 权限与已完成轮次分叉按钮恢复等修复。
+- **收紧桌面壳样式重算边界（F.2）**：将 `shell-pad.css` 的 `contain: layout style` 与 macOS 顶部留白重置收敛到独立 `[data-global-panel]` 规则，隔离全局面板重排并消除 macOS 额外前置留白。
+- **完善首页历史会话检索与 0.4.0 输入框视觉适配**：`HomeHistory` 检索接入 `searchStream` 500 码元裁剪、增量分页与索引重建中自动续查提示；补齐 0.4.0 无边框 `InputBar` 场景下 `--dsw-elevation-stroke-color` 融合边框取色与浅色模式退化色，消除历史会话面板与搜索框的黑色硬边。
+  - @dshtrading/api@0.13.4
+  - @dshtrading/connector-jin10@0.13.4
+  - @dshtrading/connector-polymarket@0.13.4
+  - @dshtrading/dsh-home@0.13.4
+  - @dshtrading/eventbus@0.13.4
+  - @dshtrading/holdings@0.13.4
+  - @dshtrading/indicators@0.13.4
+  - @dshtrading/knowledge@0.13.4
+  - @dshtrading/router@0.13.4
+  - @dshtrading/strategies@0.13.4
+  - @dshtrading/watchlist@0.13.4
+
 ## 0.13.3
 
 ### Patch Changes
