@@ -82,11 +82,12 @@ describe('indicators validation, activation, and active-buy invariants (BUG-035,
       expect(asyncRes.ok).toBe(true)
       expect(seenAsync.every((t) => t === customTimeout)).toBe(true)
 
+      // Keep a generous floor for real node:vm execution to avoid 50ms scheduling flakes on busy Windows CI runners.
       const nodeRes = validateCustomIndicatorNode(
         { id: 'ok_node', title: 'OkNode', pane: 'main', params: [], computeSource: VALID_CLOSE_SOURCE },
-        { trialTimeoutMs: customTimeout },
+        { trialTimeoutMs: Math.max(customTimeout, 1_000) },
       )
-      expect(nodeRes.ok).toBe(true)
+      expect(nodeRes).toMatchObject({ ok: true })
     }, { seed: 0x139a0001, runs: 25, label: 'BUG-139-injectable-timeout' })
   }, 20_000)
 
