@@ -1,5 +1,13 @@
 # @dshtrading/client-ui-updater
 
+## 0.13.5
+
+### Patch Changes
+
+- **升级 DSH 宿主与 SDK 世代至 `0.4.1-alpha.1`**：全家族 `@deepseek-ai/*` 依赖闭包与桌面运行时对齐 `0.4.1-alpha.1`，移除上游已删除的 `preset-cordis` 覆盖，裁剪未挂载的 `@deepseek-ai/dsh-tool-cua`，完成 `ctx.use()` 迁移并适配「会话模式」设置入口。
+- **完善 Windows 安装目录保护与 0.4.1 主题圆角适配**：Windows MyGo 壳向宿主注入 `DSH_DESKTOP_INSTALLATION_DIRECTORY` 并在 `workspace-controller` 覆盖中匹配 `trading-web` profile；修复 5 个样式模块中的 7 个幻影 `--dsw-alias-*` 令牌，并为 15 个样式模块的 32 处圆形、胶囊与开关规则补齐 `corner-shape: round`。
+  - @dshtrading/dsh-home@0.13.5
+
 ## 0.13.4
 
 ### Patch Changes

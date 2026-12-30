@@ -1,5 +1,23 @@
 # @dshtrading/bot-api
 
+## 0.13.5
+
+### Patch Changes
+
+- **补齐 0.4.1 预设子智能体与内置工具能力**：Master 委派启用 `modelSelection` 与单一 `modelDiscovery`、挂载 `@deepseek-ai/dsh-tool-subagent-control` 并移除废弃的 `backgroundMode` 键；为全部交易角色补挂 `fs-search`、`web`、`document`、`todo` 四个预设平面工具；3 个委派专用预设声明 `availability: 'hidden'` 从选择器隐藏，同时保留定时任务 runner 对历史隐藏预设任务的兼容放行。
+  - @dshtrading/kit-cn@0.13.5
+  - @dshtrading/kit-hk@0.13.5
+  - @dshtrading/kit-us@0.13.5
+  - @dshtrading/api@0.13.5
+  - @dshtrading/dsh-home@0.13.5
+  - @dshtrading/eventbus@0.13.5
+  - @dshtrading/holdings@0.13.5
+  - @dshtrading/indicators@0.13.5
+  - @dshtrading/kit-crypto@0.13.5
+  - @dshtrading/knowledge@0.13.5
+  - @dshtrading/strategies@0.13.5
+  - @dshtrading/watchlist@0.13.5
+
 ## 0.13.4
 
 ### Patch Changes

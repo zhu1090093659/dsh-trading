@@ -1,5 +1,23 @@
 # @dshtrading/base
 
+## 0.13.5
+
+### Patch Changes
+
+- **补齐 0.4.1 预设子智能体与内置工具能力**：Master 委派启用 `modelSelection` 与单一 `modelDiscovery`、挂载 `@deepseek-ai/dsh-tool-subagent-control` 并移除废弃的 `backgroundMode` 键；为全部交易角色补挂 `fs-search`、`web`、`document`、`todo` 四个预设平面工具；3 个委派专用预设声明 `availability: 'hidden'` 从选择器隐藏，同时保留定时任务 runner 对历史隐藏预设任务的兼容放行。
+- **升级 DSH 宿主与 SDK 世代至 `0.4.1-alpha.1`**：全家族 `@deepseek-ai/*` 依赖闭包与桌面运行时对齐 `0.4.1-alpha.1`，移除上游已删除的 `preset-cordis` 覆盖，裁剪未挂载的 `@deepseek-ai/dsh-tool-cua`，完成 `ctx.use()` 迁移并适配「会话模式」设置入口。
+  - @dshtrading/api@0.13.5
+  - @dshtrading/connector-jin10@0.13.5
+  - @dshtrading/connector-polymarket@0.13.5
+  - @dshtrading/dsh-home@0.13.5
+  - @dshtrading/eventbus@0.13.5
+  - @dshtrading/holdings@0.13.5
+  - @dshtrading/indicators@0.13.5
+  - @dshtrading/knowledge@0.13.5
+  - @dshtrading/router@0.13.5
+  - @dshtrading/strategies@0.13.5
+  - @dshtrading/watchlist@0.13.5
+
 ## 0.13.4
 
 ### Patch Changes

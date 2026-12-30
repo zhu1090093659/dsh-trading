@@ -1,5 +1,13 @@
 # @dshtrading/kit-global
 
+## 0.13.5
+
+### Patch Changes
+
+- Updated dependencies
+- Updated dependencies
+  - @dshtrading/base@0.13.5
+
 ## 0.13.4
 
 ### Patch Changes
