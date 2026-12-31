@@ -54,7 +54,7 @@ describe('base kit-helpers skill kit and context wiring', () => {
     // Then kit exposes only its declared market skills, strips frontmatter, enforces whitelist, and empty kit rejects get
     expect(all.map((s) => s.name)).toEqual(['alpha-skill', 'beta-skill'])
     expect(loaded.content).toBe('# body for alpha-skill/SKILL.md')
-    expect(loaded.path?.endsWith('alpha-skill/SKILL.md')).toBe(true)
+    expect(loaded.path?.endsWith('alpha-skill/SKILL.md') || loaded.path?.endsWith('alpha-skill\\SKILL.md')).toBe(true)
     expect(fallback.name).toBe('alpha-skill')
     expect(restrictedList.map((s) => s.name)).toEqual(['alpha-skill'])
     expect(() => kit.providerForSkills(['does-not-exist'])).toThrow(/unknown skills/)
