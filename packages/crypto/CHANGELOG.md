@@ -1,5 +1,16 @@
 # @dshtrading/crypto
 
+## 0.14.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @dshtrading/kit-crypto@0.14.1
+  - @dshtrading/connector-binance@0.14.1
+  - @dshtrading/connector-bybit@0.14.1
+  - @dshtrading/connector-ccxt@0.14.1
+  - @dshtrading/connector-okx@0.14.1
+
 ## 0.14.0
 
 ### Patch Changes

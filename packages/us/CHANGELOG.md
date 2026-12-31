@@ -1,5 +1,18 @@
 # @dshtrading/us
 
+## 0.14.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @dshtrading/kit-us@0.14.1
+  - @dshtrading/connector-alpaca@0.14.1
+  - @dshtrading/connector-finnhub@0.14.1
+  - @dshtrading/connector-fmp@0.14.1
+  - @dshtrading/connector-ibkr@0.14.1
+  - @dshtrading/connector-polygon@0.14.1
+  - @dshtrading/connector-yahoo@0.14.1
+
 ## 0.14.0
 
 ### Patch Changes

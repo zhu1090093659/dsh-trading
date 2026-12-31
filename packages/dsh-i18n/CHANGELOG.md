@@ -1,5 +1,16 @@
 # @dshtrading/dsh-i18n
 
+## 0.14.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @dshtrading/client-ui-trading@0.14.1
+  - @dshtrading/client-ui-updater@0.14.1
+  - @dshtrading/client-ui-knowledge@0.14.1
+  - @dshtrading/client-ui-settings@0.14.1
+  - @dshtrading/client-ui-strategies@0.14.1
+
 ## 0.14.0
 
 ### Patch Changes

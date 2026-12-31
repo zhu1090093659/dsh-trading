@@ -1,5 +1,17 @@
 # @dshtrading/hk
 
+## 0.14.1
+
+### Patch Changes
+
+- Updated dependencies
+  - @dshtrading/kit-hk@0.14.1
+  - @dshtrading/connector-eastmoney@0.14.1
+  - @dshtrading/connector-futu@0.14.1
+  - @dshtrading/connector-longbridge@0.14.1
+  - @dshtrading/connector-tencent@0.14.1
+  - @dshtrading/connector-tiger@0.14.1
+
 ## 0.14.0
 
 ### Patch Changes

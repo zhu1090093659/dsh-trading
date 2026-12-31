@@ -1,5 +1,11 @@
 # @dshtrading/connector-akshare
 
+## 0.14.1
+
+### Patch Changes
+
+- @dshtrading/api@0.14.1
+
 ## 0.14.0
 
 ### Patch Changes

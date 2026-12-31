@@ -1,7 +1,7 @@
 {
   "name": "@dshtrading/kit-global",
   "description": "Global instruments toolkit plugin for dsh-trading: retained preset row placeholder (global risk checklist merged into @dshtrading/base/role-skills trading-risk-checklist)",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "type": "module",
   "main": "lib/index.js",
   "types": "./lib/index.d.ts",

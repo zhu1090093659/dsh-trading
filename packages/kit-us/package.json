@@ -1,7 +1,7 @@
 {
   "name": "@dshtrading/kit-us",
   "description": "US market toolkit plugin for dsh-trading: US news, fundamentals, and indicators tools (shared skills live in @dshtrading/base/role-skills)",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "type": "module",
   "main": "lib/index.js",
   "types": "./lib/index.d.ts",
