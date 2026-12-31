@@ -16,7 +16,7 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { prune } from '../desktop/scripts/prune-mygo-payload.mjs'
+import { prune, UNUSED_DSH_BUILTIN_PACKAGES } from '../desktop/scripts/prune-mygo-payload.mjs'
 import { resolveBundledHost } from './pack-update-payload.mjs'
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url))
@@ -28,7 +28,7 @@ const TAG_RE = /^v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)$/
 const NODE_VER_RE = /^v?(\d+)\.(\d+)\.(\d+)/
 
 const require = createRequire(import.meta.url)
-const { profileSeedFingerprint } = require('../desktop/src/runtime.cjs')
+const { computeRuntimeCompat, profileSeedFingerprint } = require('../desktop/src/runtime.cjs')
 
 const tarSpawnOptions = {
   env: { ...process.env, COPYFILE_DISABLE: '1' },
@@ -163,11 +163,24 @@ export function packRuntimePayload(options = {}) {
       assertNoSymlinks(stagedHost)
       assertNoSymlinks(stagedProfile)
 
+      const runtimeCompat = computeRuntimeCompat({
+        host,
+        profileDir: stagedProfile,
+        prunedBuiltins: UNUSED_DSH_BUILTIN_PACKAGES,
+      })
+      if (typeof sourceStamp?.runtimeCompat === 'string' && sourceStamp.runtimeCompat.trim() !== '') {
+        const expectedCompat = sourceStamp.runtimeCompat.trim().toLowerCase()
+        if (expectedCompat !== runtimeCompat) {
+          throw new Error(`runtime VERSION.json runtimeCompat drift: ${expectedCompat} != ${runtimeCompat}`)
+        }
+      }
+
       const minNode = options.minNode ?? deriveMinNode(stagedHost, nodeInfo.nodeMajor, nodeInfo.minNode)
       const nextStamp = {
         ...sourceStamp,
         node: nodeInfo.nodeVersion,
         host,
+        runtimeCompat,
         profileHash: profileSeedFingerprint(stagedProfile),
       }
       fs.writeFileSync(path.join(staging, 'VERSION.json'), JSON.stringify(nextStamp, null, 2) + '\n')
@@ -183,6 +196,7 @@ export function packRuntimePayload(options = {}) {
         version,
         tag,
         host,
+        runtimeCompat,
         platform,
         nodeVersion: nodeInfo.nodeVersion,
         nodeMajor: nodeInfo.nodeMajor,

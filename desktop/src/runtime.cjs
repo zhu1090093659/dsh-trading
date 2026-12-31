@@ -96,6 +96,65 @@ function profileSeedFingerprint(seedDir) {
   return hash.digest('hex');
 }
 
+function compareStrings(a, b) {
+  return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function collectExternalDeps(manifest) {
+  const deps = [];
+  for (const [kind, field] of [['dep', 'dependencies'], ['opt', 'optionalDependencies']]) {
+    const table = manifest?.[field];
+    if (!table || typeof table !== 'object' || Array.isArray(table)) continue;
+    for (const [depName, depSpec] of Object.entries(table)) {
+      if (!depName.startsWith('@dshtrading/')) deps.push([kind, depName, String(depSpec)]);
+    }
+  }
+  return deps.sort((a, b) => compareStrings(a[0], b[0]) || compareStrings(a[1], b[1]));
+}
+
+function computeRuntimeCompat({ host, profileDir, prunedBuiltins }) {
+  if (typeof host !== 'string' || host.trim() === '') {
+    throw new Error('computeRuntimeCompat requires a non-empty host specifier');
+  }
+  const profilePkg = JSON.parse(fs.readFileSync(path.join(profileDir, 'package.json'), 'utf8'));
+  const profileBundles = Array.isArray(profilePkg?.dsh?.profile?.bundles)
+    ? profilePkg.dsh.profile.bundles.map((b) => String(b).trim()).filter(Boolean)
+    : [];
+  const profileExternalDeps = Object.entries(profilePkg?.dependencies ?? {})
+    .filter(([name]) => !name.startsWith('@dshtrading/'))
+    .map(([name, spec]) => [name, String(spec)])
+    .sort((a, b) => compareStrings(a[0], b[0]));
+
+  const tradingExternalDeps = [];
+  const scopeDir = path.join(profileDir, 'node_modules', '@dshtrading');
+  if (fs.existsSync(scopeDir)) {
+    for (const entry of fs.readdirSync(scopeDir, { withFileTypes: true }).sort((a, b) => compareStrings(a.name, b.name))) {
+      if (!entry.isDirectory()) continue;
+      const manifestPath = path.join(scopeDir, entry.name, 'package.json');
+      if (!fs.existsSync(manifestPath)) continue;
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const pkgName = typeof manifest.name === 'string' && manifest.name.trim() !== ''
+        ? manifest.name.trim()
+        : '@dshtrading/' + entry.name;
+      const deps = collectExternalDeps(manifest);
+      if (deps.length > 0) tradingExternalDeps.push([pkgName, deps]);
+    }
+    tradingExternalDeps.sort((a, b) => compareStrings(a[0], b[0]));
+  }
+
+  const normalizedPruned = [...new Set((prunedBuiltins ?? []).map((p) => String(p).trim()).filter(Boolean))].sort();
+  return createHash('sha256')
+    .update(JSON.stringify({
+      schema: 1,
+      host: host.trim(),
+      prunedBuiltins: normalizedPruned,
+      profileBundles,
+      profileExternalDeps,
+      tradingExternalDeps,
+    }))
+    .digest('hex');
+}
+
 const runtimeSeedStamp = (s) => (s === undefined ? 'unknown' : [s.node, s.host, s.profileHash ?? s.webAll].join(' / '));
 
 function profileAction(profileDir, stamp) {
@@ -301,7 +360,7 @@ module.exports = {
   RENDERER_LOG_LEVELS, RENDERER_LOG_LINE_MAX, RENDERER_LOG_SOURCE_MAX,
   shortenRendererSource, normalizeRendererLevel, consoleMessageArgsToEntry, rendererLogLine,
   resolvePrimaryRuntime, readStampFile, PROFILE_SEED_FILES, PROFILE_SEED_BUILD_HOST_STATE,
-  pruneProfileSeedBuildHostState, assertProfileSeedSelfContained, profileSeedFingerprint,
+  pruneProfileSeedBuildHostState, assertProfileSeedSelfContained, profileSeedFingerprint, computeRuntimeCompat,
   runtimeSeedStamp, profileAction, applyProfileSeed, probeGui, findFreePort,
   waitForGui, waitForTokenUrl, parseTokenUrlLine, parseShasums,
   formatHostExitDiagnostic, formatHostExitLine, planHostRecovery,

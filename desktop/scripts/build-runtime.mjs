@@ -8,10 +8,11 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
 import { desktopDir, repoRoot, runtimeRoot as stagingRoot, isEntryPoint, readJson, spawnOptionsFor } from './_lib.mjs';
+import { UNUSED_DSH_BUILTIN_PACKAGES } from './prune-mygo-payload.mjs';
 
 const require = createRequire(import.meta.url);
 const {
-  profileSeedFingerprint, PROFILE_SEED_FILES,
+  computeRuntimeCompat, profileSeedFingerprint, PROFILE_SEED_FILES,
   pruneProfileSeedBuildHostState, assertProfileSeedSelfContained,
 } = require('../src/runtime.cjs');
 
@@ -254,9 +255,15 @@ function main() {
   console.log('[build-runtime] pruned build-host pnpm state from the profile seed: ' + (pruned.join(', ') || 'none'));
   stage(path.join(runtimeSrc, 'host'), path.join(stagingRoot, 'host'), HOST_FILES);
   assertRuntimeEntrypoints();
+  const hostSpec = HOST_PACKAGE + '@' + hostVersion;
+  const runtimeCompat = computeRuntimeCompat({
+    host: hostSpec,
+    profileDir: profileSeed,
+    prunedBuiltins: UNUSED_DSH_BUILTIN_PACKAGES,
+  });
   const stamp = {
     node: 'see .node-version markers under node-<os>-<cpu>', pnpm: readBundledPnpmVersion(),
-    host: HOST_PACKAGE + '@' + hostVersion, trading: DIRECT_TRADING_PACKAGES.join(', '),
+    host: hostSpec, runtimeCompat, trading: DIRECT_TRADING_PACKAGES.join(', '),
     profileHash: profileSeedFingerprint(profileSeed), builtAt: new Date().toISOString(),
   };
   fs.mkdirSync(stagingRoot, { recursive: true });

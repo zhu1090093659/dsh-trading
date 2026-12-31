@@ -168,6 +168,19 @@ arm64+x64、win nsis/zip x64）→ GitHub Release 附全部安装包 + SHA256SUM
      - 仅在旧壳缺握手、Node 跨主版本升级或无平台目标时退回人工完整包，并根据平台匹配精准安装包直链（`dsh-trading-<ver>-{arm64,amd64}.dmg` / `dsh-trading-setup-<ver>-amd64.exe`）。
 - **验证**：`desktop/mygo/internal/overlay/overlay_test.go` + `launch/hostcmd_test.go`（含 Go 交叉编译 `darwin/arm64`、`darwin/amd64` 与 `windows/amd64`）、`scripts/pack-runtime-payload.test.mjs`、`packages/client-ui-updater/test/runtime-overlay-updater.test.ts` 与 `harness/updater-panel-notes.harness.tsx`（10 态 CDP 实渲含跨宿主可更新、运行时流式下载字节进度、旧壳精准直链回退三态，并经独立视觉逐图核验）全部通过。
 
+### D14：同宿主运行时兼容性指纹（`runtimeCompat`）与同版本运行时自愈（2026-12-31）
+
+- **问题根因**：`v0.13.5` 与 `v0.14.0` 打包的 `@deepseek-ai/dsh` 版本号同为 `0.4.1-alpha.1`，但 `v0.14.0`（`fdff237c`）移出了 5 个宿主裁剪包（`dsh-client-ui-connectors`、`dsh-mcp-account`、`dsh-client-ui-connector-account`、`dsh-cli-account`、`dsh-upstream-skills`）并在 `profile-trading` 新增了 `@deepseek-ai/dsh-im-bundle`。更新器此前仅凭 `manifest.host === env.hostVersion` 判断通道，导致 `v0.13.5 → v0.14.0` 走轻量 `plugins` 通道（仅替换 `@dshtrading/*`），漏补宿主包与 `dsh-im-bundle`，用户在插件管理页看不到「连接器」分组与「IM 机器人」。
+- **平台无关兼容性指纹（`computeRuntimeCompat`）**：
+  - `desktop/src/runtime.cjs` 导出 `computeRuntimeCompat({ host, profileDir, prunedBuiltins })`，对 `{ schema: 1, host, prunedBuiltins, profileBundles, profileExternalDeps, tradingExternalDeps }`（剔除 `@dshtrading/*` 自身版本、源码与内部互引，仅覆盖宿主版本号、排序去重的物理裁剪清单、`dsh.profile.bundles`、`profile-trading` 非 `@dshtrading/*` 依赖及各 `@dshtrading/*` 包的非 `@dshtrading/*` `dependencies` / `optionalDependencies`）做 SHA-256，与构建平台和 `@dshtrading/*` 代码迭代解耦。
+  - `desktop/scripts/build-runtime.mjs` 将 `runtimeCompat` 写入 `VERSION.json`（随 `stage-mygo-payload.mjs` 原样带入安装包，不改 Go 壳二进制，旧壳 `json.Unmarshal` 自动忽略未知字段）；`scripts/pack-update-payload.mjs` 维持 `schema: 2`（DP-23 增量演进）写入可选 `runtimeCompat`；`scripts/pack-runtime-payload.mjs` 在按平台裁剪后重算并校验 `sourceStamp.runtimeCompat` 零漂移，写入包内 `VERSION.json` 与 `runtime-meta-*.json`；`scripts/merge-runtime-manifests.mjs` 保持零外部依赖，强校验三平台 `runtimeCompat` 一致且与基础清单匹配后再合入 `updates-manifest-v2-<tag>.json`。
+- **更新器判定、防覆盖守卫与同版本自愈（`packages/client-ui-updater`）**：
+  - `discoverEnvironmentFrom` 经 `hostEntrypoint`（缺省 `process.argv[1]`，同时断言目录含 `VERSION.json` 与 `host/node_modules/@deepseek-ai/dsh/lib/bin.js`）解析运行中 `runtimeCompat`，并从 `DSH_DESKTOP_SHELL_VERSION` 或 `.dsh-desktop-seed.json` 提取 `shellVersion`。
+  - `parseUpdateManifest` 校验可选 64 位十六进制 `runtimeCompat`；`extractAndVerifyRuntimeArchive` 在清单携带 `runtimeCompat` 时复核压缩包内 `VERSION.json` 一致性，`activateStagedRuntimeOverlay` 将 `runtimeCompat` 持久化到 `active.json`（含 `previous`）。
+  - `UpdaterService.runtimeCompatibility` 同时要求 `host` 与 `runtimeCompat`（当清单声明时）一致才允许走 `plugins` 通道；否则切换 `updateMode: 'runtime'` 或 fail-closed 降级人工引导（区分 `host_upgrade`、`runtime_upgrade`、`shell_unsupported`、`node_upgrade`）。
+  - `canOverlayVersion` 对齐 `desktop/mygo/internal/overlay/overlay.go` 的 `bundled >= active` 覆盖规则：目标版本不高于 `shellVersion` 时不暂存会被启动即丢弃的覆盖层。
+  - **同版本自愈与旧 TTL 一次性绕过**：`v0.13.5` 壳已通过旧增量更新把 `@dshtrading/*` 升到新版但 `VERSION.json` 仍缺 `runtimeCompat` 时，`checkFresh()` 在 `env.runtimeCompat === undefined && latest.runtimeCompatChecked !== true && canOverlayVersion(latest.version)` 下一次性绕过旧 TTL 重查；`availabilityOf` 与 `pendingRestartVersion` 支持 `runtimeUpgradeRequired === true && latest.version === installed && shellVersion < latest.version` 的同版本覆盖层自动修复、重启前 `pendingOverlaySatisfies` 防重复下载，以及重启进入 verified 新运行时后清零状态收敛；`UpdaterPanel` 新增 `runtimeRepairAvailable`、`runtimeChangeNotice`、`runtimeUpgradeRequired`、`runtimeShellUnsupported` 四条 `zh`/`en`（及 `zh-CN`）文案。
+
 ### D7：i18n 与门禁
 
 - 新命名空间 dshtrading.updater：本包 locales.ts zh/en 单一来源（typed register）；

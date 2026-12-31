@@ -49,6 +49,15 @@ function manualNoticeText(
     }
     return t('hostUpgradeRequired', { host: latest.requiredHostVersion })
   }
+  if (latest.runtimeUpgradeRequired) {
+    if (latest.manualReason === 'shell_unsupported') {
+      return t('runtimeShellUnsupported')
+    }
+    if (latest.manualReason === 'node_upgrade' && latest.requiredHostVersion) {
+      return t('hostUpgradeNodeRequired', { host: latest.requiredHostVersion })
+    }
+    return t('runtimeUpgradeRequired')
+  }
   return t('payloadMissing')
 }
 
@@ -250,15 +259,23 @@ export function UpdaterPanel({ t }: UpdaterPanelProps) {
               latest.payloadAvailable && latest.updateMode === 'runtime' && css.availableCardRuntime,
             )}>
               <div className={css.cardHeader}>
-                <p className={css.cardTitle}>{t('available', { version: latest.version })}</p>
+                <p className={css.cardTitle}>
+                  {latest.version === env.familyVersion && latest.runtimeUpgradeRequired
+                    ? t('runtimeRepairAvailable', { version: latest.version })
+                    : t('available', { version: latest.version })}
+                </p>
                 {publishedDay !== '' && <span className={css.meta}>{t('publishedAt', { date: publishedDay })}</span>}
               </div>
-              {latest.payloadAvailable && latest.updateMode === 'runtime' && latest.requiredHostVersion && (
+              {latest.payloadAvailable && latest.updateMode === 'runtime' && (
                 <p className={css.runtimeNotice} role="status">
-                  {t('runtimeUpgradeNotice', {
-                    host: latest.requiredHostVersion,
-                    size: formatMegabytes(latest.runtimePayloadBytes ?? 120 * 1024 * 1024),
-                  })}
+                  {latest.hostUpgradeRequired && latest.requiredHostVersion
+                    ? t('runtimeUpgradeNotice', {
+                        host: latest.requiredHostVersion,
+                        size: formatMegabytes(latest.runtimePayloadBytes ?? 120 * 1024 * 1024),
+                      })
+                    : t('runtimeChangeNotice', {
+                        size: formatMegabytes(latest.runtimePayloadBytes ?? 120 * 1024 * 1024),
+                      })}
                 </p>
               )}
               {!latest.payloadAvailable && (

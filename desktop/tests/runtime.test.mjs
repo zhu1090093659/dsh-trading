@@ -15,6 +15,7 @@ const {
   RENDERER_LOG_LINE_MAX,
   resolvePrimaryRuntime,
   profileSeedFingerprint,
+  computeRuntimeCompat,
   runtimeSeedStamp,
   profileAction,
   applyProfileSeed,
@@ -238,6 +239,114 @@ test('bundled plugin updates reseed managed profiles without changing the host v
   assert.notEqual(runtimeSeedStamp({ ...runtime, profileHash: profileSeedFingerprint(seed) }), updated);
   fs.rmSync(path.join(profile, SEED_MARKER));
   assert.equal(profileAction(profile, initial), 'leave', 'user-managed profiles remain untouched');
+});
+
+test('computeRuntimeCompat tracks runtime inputs and ignores trading package code and version bumps', (t) => {
+  // Given a seeded profile with external host dependencies and pruned built-ins
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-runtime-compat-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const profileDir = path.join(dir, 'profile-trading');
+  const tradingBaseDir = path.join(profileDir, 'node_modules', '@dshtrading', 'base');
+  const tradingGuiDir = path.join(profileDir, 'node_modules', '@dshtrading', 'gui');
+  fs.mkdirSync(tradingBaseDir, { recursive: true });
+  fs.mkdirSync(tradingGuiDir, { recursive: true });
+  fs.writeFileSync(path.join(profileDir, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-trading-web',
+    dependencies: {
+      '@dshtrading/base': 'file:./vendor/dshtrading-base-0.13.5.tgz',
+      '@deepseek-ai/dsh-tools': '0.4.1-alpha.1',
+      '@deepseek-ai/dsh-agent-preset-registry': '0.4.1-alpha.1',
+    },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@dshtrading/base'] } },
+  }));
+  fs.writeFileSync(path.join(tradingBaseDir, 'package.json'), JSON.stringify({
+    name: '@dshtrading/base',
+    version: '0.13.5',
+    dependencies: { zod: '4.0.0', '@dshtrading/api': '0.13.5', yaml: '2.9.0' },
+  }));
+  fs.writeFileSync(path.join(tradingBaseDir, 'index.js'), 'export const v = 1\n');
+  fs.writeFileSync(path.join(tradingGuiDir, 'package.json'), JSON.stringify({
+    name: '@dshtrading/gui',
+    version: '0.13.5',
+    optionalDependencies: { fflate: '0.8.2' },
+  }));
+
+  const host = '@deepseek-ai/dsh@0.4.1-alpha.1';
+  const pruned = ['@deepseek-ai/dsh-client-ui-connectors', '@deepseek-ai/dsh-mcp-account'];
+  const baseCompat = computeRuntimeCompat({ host, profileDir, prunedBuiltins: pruned });
+  assert.match(baseCompat, /^[0-9a-f]{64}$/);
+
+  // When @dshtrading/* versions, JS code, prune list order, or dependency key order change
+  fs.writeFileSync(path.join(profileDir, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-trading-web',
+    dependencies: {
+      '@deepseek-ai/dsh-agent-preset-registry': '0.4.1-alpha.1',
+      '@deepseek-ai/dsh-tools': '0.4.1-alpha.1',
+      '@dshtrading/base': 'file:./vendor/dshtrading-base-0.13.6.tgz',
+    },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@dshtrading/base'] } },
+  }));
+  fs.writeFileSync(path.join(tradingBaseDir, 'package.json'), JSON.stringify({
+    name: '@dshtrading/base',
+    version: '0.13.6',
+    dependencies: { yaml: '2.9.0', '@dshtrading/api': '0.13.6', zod: '4.0.0' },
+  }));
+  fs.writeFileSync(path.join(tradingBaseDir, 'index.js'), 'export const v = 2\n');
+  const reorderedCompat = computeRuntimeCompat({ host, profileDir, prunedBuiltins: [...pruned].reverse() });
+
+  // Then runtimeCompat remains identical
+  assert.equal(reorderedCompat, baseCompat);
+
+  // When host, prunedBuiltins, profile bundles, profile external deps, or @dshtrading external deps change
+  const hostChanged = computeRuntimeCompat({ host: '@deepseek-ai/dsh@0.4.2', profileDir, prunedBuiltins: pruned });
+  const unpruned = computeRuntimeCompat({ host, profileDir, prunedBuiltins: ['@deepseek-ai/dsh-mcp-account'] });
+
+  fs.writeFileSync(path.join(profileDir, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-trading-web',
+    dependencies: {
+      '@deepseek-ai/dsh-agent-preset-registry': '0.4.1-alpha.1',
+      '@deepseek-ai/dsh-tools': '0.4.1-alpha.1',
+      '@dshtrading/base': 'file:./vendor/dshtrading-base-0.14.0.tgz',
+    },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@deepseek-ai/dsh-im-bundle', '@dshtrading/base'] } },
+  }));
+  const bundleChanged = computeRuntimeCompat({ host, profileDir, prunedBuiltins: pruned });
+
+  fs.writeFileSync(path.join(profileDir, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-trading-web',
+    dependencies: {
+      '@deepseek-ai/dsh-agent-preset-registry': '0.4.1-alpha.1',
+      '@deepseek-ai/dsh-tools': '0.4.1-alpha.1',
+      '@deepseek-ai/dsh-im-bundle': '0.4.1-alpha.1',
+      '@dshtrading/base': 'file:./vendor/dshtrading-base-0.14.0.tgz',
+    },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@dshtrading/base'] } },
+  }));
+  const profileDepChanged = computeRuntimeCompat({ host, profileDir, prunedBuiltins: pruned });
+
+  fs.writeFileSync(path.join(profileDir, 'package.json'), JSON.stringify({
+    name: 'dsh-profile-trading-web',
+    dependencies: {
+      '@deepseek-ai/dsh-agent-preset-registry': '0.4.1-alpha.1',
+      '@deepseek-ai/dsh-tools': '0.4.1-alpha.1',
+      '@dshtrading/base': 'file:./vendor/dshtrading-base-0.13.6.tgz',
+    },
+    dsh: { profile: { bundles: ['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app', '@dshtrading/base'] } },
+  }));
+  fs.writeFileSync(path.join(tradingGuiDir, 'package.json'), JSON.stringify({
+    name: '@dshtrading/gui',
+    version: '0.13.6',
+    optionalDependencies: { fflate: '0.9.0' },
+  }));
+  const tradingDepChanged = computeRuntimeCompat({ host, profileDir, prunedBuiltins: pruned });
+
+  // Then every runtime-relevant change yields a distinct fingerprint
+  assert.notEqual(hostChanged, baseCompat);
+  assert.notEqual(unpruned, baseCompat);
+  assert.notEqual(bundleChanged, baseCompat);
+  assert.notEqual(profileDepChanged, baseCompat);
+  assert.notEqual(tradingDepChanged, baseCompat);
+  assert.throws(() => computeRuntimeCompat({ host: '  ', profileDir, prunedBuiltins: pruned }), /non-empty host/);
 });
 
 test('runtimeSeedStamp accepts legacy stamps and upgrades their managed profiles', (t) => {

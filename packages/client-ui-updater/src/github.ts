@@ -52,6 +52,7 @@ export interface UpdateManifest {
   version: string
   tag: string
   host: string
+  runtimeCompat?: string | undefined
   generatedAt: string
   payload: { file: string; sha256: string; bytes: number }
   runtime?: RuntimeManifestBlock | undefined
@@ -261,12 +262,20 @@ export function parseUpdateManifest(text: string): UpdateManifest {
     return { name: e.name, version: e.version }
   })
   if (typeof raw.version !== 'string' || typeof raw.tag !== 'string') throw new Error('updates-manifest version/tag missing')
+  let runtimeCompat: string | undefined
+  if (raw.runtimeCompat !== undefined) {
+    if (typeof raw.runtimeCompat !== 'string' || !SHA256_RE.test(raw.runtimeCompat.trim())) {
+      throw new Error('updates-manifest runtimeCompat malformed')
+    }
+    runtimeCompat = raw.runtimeCompat.trim().toLowerCase()
+  }
   const runtime = raw.runtime === undefined ? undefined : parseRuntimeBlock(raw.runtime)
   return {
     schema: 2,
     version: raw.version,
     tag: raw.tag,
     host: raw.host.trim(),
+    ...(runtimeCompat !== undefined ? { runtimeCompat } : {}),
     generatedAt: typeof raw.generatedAt === 'string' ? raw.generatedAt : '',
     payload,
     ...(runtime !== undefined ? { runtime } : {}),

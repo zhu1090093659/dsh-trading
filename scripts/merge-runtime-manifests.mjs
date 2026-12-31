@@ -10,6 +10,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // Keep zero workspace/third-party imports: github-release runs without `pnpm install`.
+const SHA256_RE = /^[0-9a-f]{64}$/i
+
 function sha256FileSync(filePath) {
   const hash = createHash('sha256')
   const fd = fs.openSync(filePath, 'r')
@@ -42,6 +44,13 @@ export function mergeRuntimeManifests({ dir, tag, requireTargets = [] }) {
   if (manifest.schema !== 2 || manifest.tag !== cleanTag) {
     throw new Error(`unexpected manifest header in ${manifestPath}`)
   }
+  let manifestRuntimeCompat
+  if (manifest.runtimeCompat !== undefined) {
+    if (typeof manifest.runtimeCompat !== 'string' || !SHA256_RE.test(manifest.runtimeCompat.trim())) {
+      throw new Error(`malformed runtimeCompat in ${manifestPath}`)
+    }
+    manifestRuntimeCompat = manifest.runtimeCompat.trim().toLowerCase()
+  }
 
   const metaPrefix = `runtime-meta-${cleanTag}-`
   const metaFiles = fs.readdirSync(distDir)
@@ -52,6 +61,8 @@ export function mergeRuntimeManifests({ dir, tag, requireTargets = [] }) {
   let nodeVersion
   let nodeMajor
   let minNode
+  let runtimeCompat
+  let sawMeta = false
 
   for (const metaName of metaFiles) {
     const metaPath = path.join(distDir, metaName)
@@ -64,6 +75,19 @@ export function mergeRuntimeManifests({ dir, tag, requireTargets = [] }) {
     }
     if (typeof meta.file !== 'string' || !meta.file) {
       throw new Error(`runtime meta missing file in ${metaName}`)
+    }
+    let metaRuntimeCompat
+    if (meta.runtimeCompat !== undefined) {
+      if (typeof meta.runtimeCompat !== 'string' || !SHA256_RE.test(meta.runtimeCompat.trim())) {
+        throw new Error(`malformed runtimeCompat in ${metaName}`)
+      }
+      metaRuntimeCompat = meta.runtimeCompat.trim().toLowerCase()
+    }
+    if (!sawMeta) {
+      runtimeCompat = metaRuntimeCompat
+      sawMeta = true
+    } else if (metaRuntimeCompat !== runtimeCompat) {
+      throw new Error(`runtime target ${meta.platform} runtimeCompat disagrees (${metaRuntimeCompat ?? 'missing'} != ${runtimeCompat ?? 'missing'})`)
     }
     const archivePath = path.join(distDir, meta.file)
     if (!fs.existsSync(archivePath)) {
@@ -98,6 +122,14 @@ export function mergeRuntimeManifests({ dir, tag, requireTargets = [] }) {
 
   if (Object.keys(targets).length === 0) {
     throw new Error(`no runtime-meta-${cleanTag}-*.json files found in ${distDir}`)
+  }
+
+  if (manifestRuntimeCompat !== undefined && runtimeCompat !== undefined && manifestRuntimeCompat !== runtimeCompat) {
+    throw new Error(`runtimeCompat mismatch between base manifest (${manifestRuntimeCompat}) and runtime targets (${runtimeCompat})`)
+  }
+  const mergedRuntimeCompat = runtimeCompat ?? manifestRuntimeCompat
+  if (mergedRuntimeCompat !== undefined) {
+    manifest.runtimeCompat = mergedRuntimeCompat
   }
 
   const orderedTargets = Object.fromEntries(Object.keys(targets).sort().map((k) => [k, targets[k]]))

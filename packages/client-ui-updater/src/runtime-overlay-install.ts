@@ -23,12 +23,19 @@ export interface StoredOverlayEntry {
   version: string
   tag: string
   host: string
+  runtimeCompat?: string | undefined
   nodeMajor: number
   minNode?: string | undefined
   runtimeDir: string
   status: 'pending' | 'verified'
   bootAttempts: number
   installedAt: string
+}
+
+export interface PendingOverlayInfo {
+  version: string
+  host: string
+  runtimeCompat?: string | undefined
 }
 
 export interface ActiveOverlayRecord extends StoredOverlayEntry {
@@ -60,15 +67,26 @@ export function isNodeCompatibleForRuntime(
   return true
 }
 
-export function readPendingOverlayVersion(overlayDir: string | undefined): string | undefined {
+export function readPendingOverlay(overlayDir: string | undefined): PendingOverlayInfo | undefined {
   if (overlayDir === undefined) return undefined
   try {
     const raw = JSON.parse(fs.readFileSync(path.join(overlayDir, OVERLAY_ACTIVE_FILE), 'utf8')) as Partial<ActiveOverlayRecord>
     if (raw.schema === OVERLAY_SCHEMA && raw.status === 'pending' && typeof raw.version === 'string' && parseVersion(raw.version)) {
-      return raw.version
+      const runtimeCompat = typeof raw.runtimeCompat === 'string' && raw.runtimeCompat.trim() !== ''
+        ? raw.runtimeCompat.trim().toLowerCase()
+        : undefined
+      return {
+        version: raw.version,
+        host: typeof raw.host === 'string' ? raw.host : '',
+        ...(runtimeCompat !== undefined ? { runtimeCompat } : {}),
+      }
     }
   } catch {}
   return undefined
+}
+
+export function readPendingOverlayVersion(overlayDir: string | undefined): string | undefined {
+  return readPendingOverlay(overlayDir)?.version
 }
 
 export async function downloadRuntimeArchive(options: {
@@ -161,9 +179,10 @@ export async function extractAndVerifyRuntimeArchive(options: {
   archivePath: string
   stagingDir: string
   expectedHost: string
+  expectedRuntimeCompat?: string | undefined
   makeError: OverlayErrorFactory
 }): Promise<void> {
-  const { archivePath, stagingDir, expectedHost, makeError } = options
+  const { archivePath, stagingDir, expectedHost, expectedRuntimeCompat, makeError } = options
   let listing: string
   try {
     const res = await execFileAsync(tarBinary(), ['-tzf', archivePath], { maxBuffer: 64 * 1024 * 1024 })
@@ -199,13 +218,21 @@ export async function extractAndVerifyRuntimeArchive(options: {
     throw makeError('UPDATER_PAYLOAD_CORRUPT', 'runtime archive missing profile-trading/package.json')
   }
   let stampHost: unknown
+  let stampCompat: unknown
   try {
-    stampHost = (JSON.parse(fs.readFileSync(versionFile, 'utf8')) as { host?: unknown }).host
+    const stamp = JSON.parse(fs.readFileSync(versionFile, 'utf8')) as { host?: unknown; runtimeCompat?: unknown }
+    stampHost = stamp.host
+    stampCompat = stamp.runtimeCompat
   } catch {
     throw makeError('UPDATER_PAYLOAD_CORRUPT', 'runtime archive VERSION.json unreadable')
   }
   if (typeof stampHost !== 'string' || stampHost.trim() !== expectedHost.trim()) {
     throw makeError('UPDATER_PAYLOAD_CORRUPT', `runtime archive host mismatch: ${String(stampHost)} != ${expectedHost}`)
+  }
+  if (expectedRuntimeCompat !== undefined) {
+    if (typeof stampCompat !== 'string' || stampCompat.trim().toLowerCase() !== expectedRuntimeCompat.toLowerCase()) {
+      throw makeError('UPDATER_PAYLOAD_CORRUPT', `runtime archive runtimeCompat mismatch: ${String(stampCompat)} != ${expectedRuntimeCompat}`)
+    }
   }
   for (const tree of ['host', 'profile-trading']) {
     const link = findFirstSymlink(path.join(stagingDir, tree))
@@ -221,11 +248,12 @@ export async function activateStagedRuntimeOverlay(options: {
   version: string
   tag: string
   host: string
+  runtimeCompat?: string | undefined
   runtime: RuntimeManifestBlock
   now: () => number
   renameWithRetry: (from: string, to: string) => Promise<void>
 }): Promise<ActiveOverlayRecord> {
-  const { overlayDir, stagingDir, version, tag, host, runtime, now, renameWithRetry } = options
+  const { overlayDir, stagingDir, version, tag, host, runtimeCompat, runtime, now, renameWithRetry } = options
   const releasesRoot = path.join(overlayDir, OVERLAY_RELEASES_DIR)
   fs.mkdirSync(releasesRoot, { recursive: true })
   const runtimeDir = `${OVERLAY_RELEASES_DIR}/${tag}`
@@ -261,6 +289,9 @@ export async function activateStagedRuntimeOverlay(options: {
         version: existing.version,
         tag: existing.tag,
         host: existing.host,
+        ...(typeof existing.runtimeCompat === 'string' && existing.runtimeCompat.trim() !== ''
+          ? { runtimeCompat: existing.runtimeCompat.trim().toLowerCase() }
+          : {}),
         nodeMajor: existing.nodeMajor,
         ...(typeof existing.minNode === 'string' ? { minNode: existing.minNode } : {}),
         runtimeDir: existing.runtimeDir,
@@ -276,6 +307,7 @@ export async function activateStagedRuntimeOverlay(options: {
     version,
     tag,
     host,
+    ...(runtimeCompat !== undefined ? { runtimeCompat: runtimeCompat.trim().toLowerCase() } : {}),
     nodeMajor: runtime.nodeMajor,
     ...(runtime.minNode !== undefined ? { minNode: runtime.minNode } : {}),
     runtimeDir,

@@ -50,6 +50,21 @@ describe('parseUpdateManifest', () => {
     expect(manifest.payload.sha256).toBe('a'.repeat(64))
   })
 
+  it('operator accepts optional runtimeCompat normalized to lowercase and rejects malformed values', () => {
+    // Given a manifest with valid uppercase runtimeCompat and manifests with missing or malformed values
+    const compat = 'AF'.repeat(32)
+
+    // When parsing each manifest
+    const parsed = parseUpdateManifest(JSON.stringify({ ...valid, runtimeCompat: compat }))
+    const omitted = parseUpdateManifest(JSON.stringify(valid))
+
+    // Then valid values normalize to lowercase, omission stays undefined, and malformed values fail closed
+    expect(parsed.runtimeCompat).toBe(compat.toLowerCase())
+    expect(omitted.runtimeCompat).toBeUndefined()
+    expect(() => parseUpdateManifest(JSON.stringify({ ...valid, runtimeCompat: 'bad' }))).toThrow(/runtimeCompat malformed/)
+    expect(() => parseUpdateManifest(JSON.stringify({ ...valid, runtimeCompat: 123 }))).toThrow(/runtimeCompat malformed/)
+  })
+
   it('rejects unknown schema / malformed blocks', () => {
     expect(() => parseUpdateManifest(JSON.stringify({ ...valid, schema: 1 }))).toThrow()
     expect(() => parseUpdateManifest(JSON.stringify({ ...valid, schema: 3 }))).toThrow()

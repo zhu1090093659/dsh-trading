@@ -76,4 +76,41 @@ describe('pack-update-payload', () => {
     // Then it refuses to emit mismatched incremental update assets
     expect(message).toContain('runtime VERSION.json host drift')
   })
+
+  it('operator propagates valid runtimeCompat into schema-2 manifest and rejects malformed values', () => {
+    // Given a runtime VERSION.json carrying a valid uppercase SHA-256 runtimeCompat fingerprint
+    const compat = 'AB'.repeat(32)
+    const fixture = makeWorkspaceFixture({ hostPin: '0.4.1-alpha.1', pkgVersion: '0.10.2' })
+    writeFileSync(fixture.runtimeVersionFile, JSON.stringify({
+      host: '@deepseek-ai/dsh@0.4.1-alpha.1',
+      runtimeCompat: compat,
+    }))
+
+    // When packUpdatePayload generates the manifest
+    const result = packUpdatePayload({
+      tag: 'v0.10.2',
+      vendorDir: fixture.vendorDir,
+      distDir: fixture.distDir,
+      hostManifest: fixture.hostManifest,
+      runtimeVersionFile: fixture.runtimeVersionFile,
+    })
+
+    // Then runtimeCompat is normalized to lowercase in the manifest
+    const written = JSON.parse(readFileSync(result.manifestPath, 'utf8'))
+    expect(written.schema).toBe(2)
+    expect(written.runtimeCompat).toBe(compat.toLowerCase())
+
+    // And when runtimeCompat is malformed, packUpdatePayload fails closed
+    writeFileSync(fixture.runtimeVersionFile, JSON.stringify({
+      host: '@deepseek-ai/dsh@0.4.1-alpha.1',
+      runtimeCompat: 'not-a-sha256',
+    }))
+    expect(() => packUpdatePayload({
+      tag: 'v0.10.2',
+      vendorDir: fixture.vendorDir,
+      distDir: fixture.distDir,
+      hostManifest: fixture.hostManifest,
+      runtimeVersionFile: fixture.runtimeVersionFile,
+    })).toThrow(/runtimeCompat malformed/)
+  })
 })

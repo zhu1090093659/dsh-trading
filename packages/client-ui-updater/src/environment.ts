@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 export const DESKTOP_SEED_MARKER = '.dsh-desktop-seed.json'
 const OWN_PACKAGE_NAME = '@dshtrading/client-ui-updater'
 const STAMP_HOST_PATTERN = /@deepseek-ai\/dsh@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)/
+const RUNTIME_COMPAT_RE = /^[0-9a-f]{64}$/i
 
 export type DesktopShellKind = 'electron' | 'mygo'
 
@@ -20,6 +21,8 @@ export interface DesktopSeedMarker {
 export interface UpdaterEnvironment {
   familyVersion: string
   hostVersion: string | undefined
+  runtimeCompat?: string | undefined
+  shellVersion?: string | undefined
   profileRoot: string | undefined
   desktopMarker: DesktopSeedMarker | undefined
   packagesRoot: string | undefined
@@ -35,6 +38,8 @@ export interface DiscoverRuntimeOptions {
   env?: Readonly<Record<string, string | undefined>>
   platformKey?: string
   nodeVersion?: string
+  hostEntrypoint?: string | undefined
+  runtimeVersionFile?: string | undefined
 }
 
 export interface DiscoverOptions extends DiscoverRuntimeOptions {
@@ -43,6 +48,12 @@ export interface DiscoverOptions extends DiscoverRuntimeOptions {
 
 export function parseHostFromStamp(stamp: string | undefined): string | undefined {
   return typeof stamp === 'string' ? STAMP_HOST_PATTERN.exec(stamp)?.[1] : undefined
+}
+
+export function normalizeRuntimeCompat(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined
+  const trimmed = raw.trim()
+  return RUNTIME_COMPAT_RE.test(trimmed) ? trimmed.toLowerCase() : undefined
 }
 
 function walkUp<T>(startFile: string, maxDepth: number, pick: (dir: string) => T | undefined): T | undefined {
@@ -89,6 +100,25 @@ function parseShellKind(raw: string | undefined): DesktopShellKind | undefined {
   return trimmed === 'electron' || trimmed === 'mygo' ? trimmed : undefined
 }
 
+function resolveRuntimeVersionFile(options: DiscoverRuntimeOptions): string | undefined {
+  if (options.runtimeVersionFile !== undefined) {
+    return fs.existsSync(options.runtimeVersionFile) ? options.runtimeVersionFile : undefined
+  }
+  const entry = options.hostEntrypoint ?? process.argv[1]
+  if (typeof entry !== 'string' || entry.trim() === '') return undefined
+  let resolved: string
+  try {
+    resolved = fs.realpathSync(entry)
+  } catch {
+    resolved = path.resolve(entry)
+  }
+  return walkUp(resolved, 8, (dir) => {
+    const versionFile = path.join(dir, 'VERSION.json')
+    const hostBin = path.join(dir, 'host', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
+    return fs.existsSync(versionFile) && fs.existsSync(hostBin) ? versionFile : undefined
+  })
+}
+
 export function discoverEnvironmentFrom(startFile: string, options: DiscoverRuntimeOptions = {}): UpdaterEnvironment {
   const envVars = options.env ?? process.env
   const platformKey = options.platformKey ?? `${process.platform}-${process.arch}`
@@ -102,6 +132,13 @@ export function discoverEnvironmentFrom(startFile: string, options: DiscoverRunt
   const profileRoot = walkUp(startFile, 16, (dir) => (fs.existsSync(path.join(dir, DESKTOP_SEED_MARKER)) ? dir : undefined))
   const desktopMarker = profileRoot === undefined ? undefined : readJsonObj<DesktopSeedMarker>(path.join(profileRoot, DESKTOP_SEED_MARKER))
   const hostVersion = parseHostFromStamp(desktopMarker?.stamp)
+  const runtimeVersionFile = profileRoot !== undefined || options.runtimeVersionFile !== undefined
+    ? resolveRuntimeVersionFile(options)
+    : undefined
+  const runtimeStamp = runtimeVersionFile === undefined ? undefined : readJsonObj<{ runtimeCompat?: unknown }>(runtimeVersionFile)
+  const runtimeCompat = normalizeRuntimeCompat(runtimeStamp?.runtimeCompat)
+  const shellVersion = envVars.DSH_DESKTOP_SHELL_VERSION?.trim()
+    || (typeof desktopMarker?.appVersion === 'string' && desktopMarker.appVersion.trim() !== '' ? desktopMarker.appVersion.trim() : undefined)
   const packagesRoot = profileRoot === undefined ? undefined : path.join(profileRoot, 'node_modules', '@dshtrading')
   let writable = false
   if (packagesRoot !== undefined && fs.existsSync(packagesRoot)) {
@@ -120,6 +157,8 @@ export function discoverEnvironmentFrom(startFile: string, options: DiscoverRunt
   return {
     familyVersion,
     hostVersion,
+    runtimeCompat,
+    shellVersion,
     profileRoot,
     desktopMarker,
     packagesRoot,

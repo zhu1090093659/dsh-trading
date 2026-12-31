@@ -28,13 +28,18 @@ function sha256Hex(data: Uint8Array): string {
   return createHash('sha256').update(data).digest('hex')
 }
 
-function makeRuntimeTarGz(options: { host: string; version?: string; extraUnsafeFile?: boolean }): Uint8Array {
+function makeRuntimeTarGz(options: { host: string; version?: string; runtimeCompat?: string; extraUnsafeFile?: boolean }): Uint8Array {
   const root = mkdtempSync(path.join(tmpdir(), 'dsh-rt-tar-'))
   cleanup.push(root)
   const tree = path.join(root, 'tree')
   writeFile(path.join(tree, 'host', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js'), 'console.log("host")\n')
   writeFile(path.join(tree, 'profile-trading', 'package.json'), JSON.stringify({ name: 'dsh-profile-trading-web', version: options.version ?? '0.13.0' }))
-  writeFile(path.join(tree, 'VERSION.json'), JSON.stringify({ node: 'v24.22.3', host: options.host, profileHash: 'new-hash' }))
+  writeFile(path.join(tree, 'VERSION.json'), JSON.stringify({
+    node: 'v24.22.3',
+    host: options.host,
+    ...(options.runtimeCompat !== undefined ? { runtimeCompat: options.runtimeCompat } : {}),
+    profileHash: 'new-hash',
+  }))
   if (options.extraUnsafeFile) {
     writeFile(path.join(tree, 'evil.txt'), 'nope')
   }
@@ -49,7 +54,10 @@ function makeRuntimeTarGz(options: { host: string; version?: string; extraUnsafe
 
 function makeDesktopProfile(options: {
   familyVersion?: string
+  appVersion?: string
+  shellVersion?: string
   hostVersion?: string
+  runtimeCompat?: string
   overlayEnabled?: boolean
   platformKey?: string
   nodeVersion?: string
@@ -60,32 +68,45 @@ function makeDesktopProfile(options: {
   const profileRoot = path.join(root, 'profiles', 'trading-web')
   const overlayDir = path.join(root, 'runtime')
   const statePath = path.join(root, 'trading-updater', 'state.json')
+  const bundledRuntimeRoot = path.join(root, 'bundled-runtime')
+  const hostEntrypoint = path.join(bundledRuntimeRoot, 'host', 'node_modules', '@deepseek-ai', 'dsh', 'lib', 'bin.js')
   const familyVersion = options.familyVersion ?? '0.12.5'
+  const appVersion = options.appVersion ?? familyVersion
   const hostVersion = options.hostVersion ?? '0.4.1-alpha.1'
+  writeFile(hostEntrypoint, 'console.log("bundled host")\n')
+  writeFile(path.join(bundledRuntimeRoot, 'VERSION.json'), JSON.stringify({
+    node: 'v24.22.3',
+    host: `@deepseek-ai/dsh@${hostVersion}`,
+    ...(options.runtimeCompat !== undefined ? { runtimeCompat: options.runtimeCompat } : {}),
+    profileHash: 'seed-hash',
+  }))
   writeFile(path.join(profileRoot, '.dsh-desktop-seed.json'), JSON.stringify({
     stamp: `v24.22.3 / @deepseek-ai/dsh@${hostVersion} / seed-hash`,
-    appVersion: familyVersion,
+    appVersion,
     seededAt: '2026-12-15T00:00:00.000Z',
   }))
   writeFile(path.join(profileRoot, 'node_modules', '@dshtrading', 'client-ui-updater', 'package.json'), JSON.stringify({
     name: '@dshtrading/client-ui-updater',
     version: familyVersion,
   }))
-  const env = discoverEnvironmentFrom(
+  const baseEnv: Record<string, string | undefined> = options.overlayEnabled === false
+    ? { DSH_DESKTOP_SHELL_KIND: options.shellKind ?? 'mygo' }
+    : {
+        DSH_DESKTOP_RUNTIME_OVERLAY: '1',
+        DSH_DESKTOP_RUNTIME_OVERLAY_DIR: overlayDir,
+        DSH_DESKTOP_SHELL_KIND: options.shellKind ?? 'mygo',
+      }
+  if (options.shellVersion !== undefined) baseEnv.DSH_DESKTOP_SHELL_VERSION = options.shellVersion
+  const discover = () => discoverEnvironmentFrom(
     path.join(profileRoot, 'node_modules', '@dshtrading', 'client-ui-updater', 'lib', 'index.js'),
     {
-      env: options.overlayEnabled === false
-        ? { DSH_DESKTOP_SHELL_KIND: options.shellKind ?? 'mygo' }
-        : {
-            DSH_DESKTOP_RUNTIME_OVERLAY: '1',
-            DSH_DESKTOP_RUNTIME_OVERLAY_DIR: overlayDir,
-            DSH_DESKTOP_SHELL_KIND: options.shellKind ?? 'mygo',
-          },
+      env: baseEnv,
       platformKey: options.platformKey ?? 'darwin-arm64',
       nodeVersion: options.nodeVersion ?? '24.22.3',
+      hostEntrypoint,
     },
   )
-  return { root, profileRoot, overlayDir, statePath, env }
+  return { root, profileRoot, overlayDir, statePath, bundledRuntimeRoot, hostEntrypoint, env: discover(), discover }
 }
 
 function stubResponse(body: { json?: unknown; text?: string; bytes?: Uint8Array }): typeof Response {
@@ -398,5 +419,445 @@ describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () =
     // Then 校验阶段拒绝解包、返回 UPDATER_PAYLOAD_CORRUPT 且不写入 active.json
     expect(service.snapshot().apply.error).toContain('UPDATER_PAYLOAD_CORRUPT')
     expect(existsSync(path.join(fx.overlayDir, 'active.json'))).toBe(false)
+  })
+
+  it('用户遇到同宿主且 runtimeCompat 一致的新版时继续走轻量插件增量通道', async () => {
+    // Given 本机 VERSION.json 经 hostEntrypoint 发现且与新版清单同宿主、同 runtimeCompat
+    const compat = 'a'.repeat(64)
+    const fx = makeDesktopProfile({
+      familyVersion: '0.14.0',
+      appVersion: '0.14.0',
+      shellVersion: '0.14.0',
+      hostVersion: '0.4.1-alpha.1',
+      runtimeCompat: compat,
+      overlayEnabled: true,
+    })
+    const runtimeFile = runtimePayloadAssetName('v0.14.1', 'darwin-arm64')
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (url.includes('/releases')) {
+        return stubResponse({
+          json: [{
+            tag_name: 'v0.14.1',
+            name: 'dsh-trading v0.14.1',
+            body: '- 插件修复',
+            html_url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.14.1',
+            assets: [
+              { name: manifestAssetName('v0.14.1'), browser_download_url: 'https://assets.example/manifest.json', size: 100 },
+              { name: payloadAssetName('v0.14.1'), browser_download_url: 'https://assets.example/plugins.zip', size: 10 },
+              { name: runtimeFile, browser_download_url: `https://assets.example/${runtimeFile}`, size: 2048 },
+            ],
+          }],
+        })
+      }
+      return stubResponse({
+        text: JSON.stringify({
+          schema: 2,
+          version: '0.14.1',
+          tag: 'v0.14.1',
+          host: '@deepseek-ai/dsh@0.4.1-alpha.1',
+          runtimeCompat: compat,
+          generatedAt: '2026-12-31T00:00:00.000Z',
+          payload: { file: payloadAssetName('v0.14.1'), sha256: 'c'.repeat(64), bytes: 10 },
+          runtime: {
+            nodeVersion: 'v24.22.3',
+            nodeMajor: 24,
+            minNode: '24.0.0',
+            targets: { 'darwin-arm64': { file: runtimeFile, sha256: 'd'.repeat(64), bytes: 2048 } },
+          },
+          packages: [{ name: '@dshtrading/base', version: '0.14.1' }],
+        }),
+      })
+    }) as unknown as typeof fetch
+
+    const service = new UpdaterService({
+      env: fx.env, repo: 'zhu1090093659/dsh-trading', statePath: fx.statePath,
+      github: { fetchImpl, apiBase: 'https://api.example' }, autoInstall: false,
+    })
+
+    // When 执行检查更新
+    const snap = await service.check(true)
+
+    // Then 走轻量 plugins 通道而非 runtime 覆盖层
+    expect(fx.env.runtimeCompat).toBe(compat)
+    expect(snap.environment.runtimeCompat).toBe(compat)
+    expect(snap.check.latest?.updateMode).toBe('plugins')
+    expect(snap.check.latest?.payloadAvailable).toBe(true)
+    expect(snap.check.latest?.hostUpgradeRequired).toBe(false)
+    expect(snap.check.latest?.runtimeUpgradeRequired).toBe(false)
+  })
+
+  it('用户遇到同宿主但 runtimeCompat 变化的新版时切换至运行时覆盖层并拦截包内指纹篡改', async () => {
+    // Given 同宿主版本但 runtimeCompat 不同，先给一个指纹不符的压缩包，再给正确指纹压缩包
+    const compatOld = '1'.repeat(64)
+    const compatNew = '2'.repeat(64)
+    const fx = makeDesktopProfile({
+      familyVersion: '0.13.5',
+      appVersion: '0.13.5',
+      shellVersion: '0.13.5',
+      hostVersion: '0.4.1-alpha.1',
+      runtimeCompat: compatOld,
+      overlayEnabled: true,
+    })
+    const tamperedBytes = makeRuntimeTarGz({ host: '@deepseek-ai/dsh@0.4.1-alpha.1', version: '0.14.1', runtimeCompat: '3'.repeat(64) })
+    const validBytes = makeRuntimeTarGz({ host: '@deepseek-ai/dsh@0.4.1-alpha.1', version: '0.14.1', runtimeCompat: compatNew })
+    let serveValid = false
+    const runtimeFile = runtimePayloadAssetName('v0.14.1', 'darwin-arm64')
+    const downloaded: string[] = []
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input)
+      downloaded.push(url)
+      const bytes = serveValid ? validBytes : tamperedBytes
+      if (url.includes('/releases')) {
+        return stubResponse({
+          json: [{
+            tag_name: 'v0.14.1',
+            name: 'dsh-trading v0.14.1',
+            body: '- 恢复 MCP 连接器与 IM 机器人',
+            html_url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.14.1',
+            assets: [
+              { name: manifestAssetName('v0.14.1'), browser_download_url: 'https://assets.example/manifest.json', size: 100 },
+              { name: payloadAssetName('v0.14.1'), browser_download_url: 'https://assets.example/plugins.zip', size: 10 },
+              { name: runtimeFile, browser_download_url: `https://assets.example/${runtimeFile}`, size: bytes.length },
+            ],
+          }],
+        })
+      }
+      if (url.includes('manifest.json')) {
+        return stubResponse({
+          text: JSON.stringify({
+            schema: 2,
+            version: '0.14.1',
+            tag: 'v0.14.1',
+            host: '@deepseek-ai/dsh@0.4.1-alpha.1',
+            runtimeCompat: compatNew,
+            generatedAt: '2026-12-31T00:00:00.000Z',
+            payload: { file: payloadAssetName('v0.14.1'), sha256: 'a'.repeat(64), bytes: 10 },
+            runtime: {
+              nodeVersion: 'v24.22.3',
+              nodeMajor: 24,
+              minNode: '24.0.0',
+              targets: { 'darwin-arm64': { file: runtimeFile, sha256: sha256Hex(bytes), bytes: bytes.length } },
+            },
+            packages: [{ name: '@dshtrading/base', version: '0.14.1' }],
+          }),
+        })
+      }
+      return stubResponse({ bytes })
+    }) as unknown as typeof fetch
+
+    const service = new UpdaterService({
+      env: fx.env, repo: 'zhu1090093659/dsh-trading', statePath: fx.statePath,
+      github: { fetchImpl, apiBase: 'https://api.example' }, autoInstall: false,
+    })
+
+    // When 首次下载包内 VERSION.json runtimeCompat 不符的运行时包
+    const snap = await service.check(true)
+    expect(snap.check.latest?.updateMode).toBe('runtime')
+    expect(snap.check.latest?.hostUpgradeRequired).toBe(false)
+    expect(snap.check.latest?.runtimeUpgradeRequired).toBe(true)
+    await service.apply()
+    await vi.waitFor(() => {
+      expect(service.snapshot().apply.phase).toBe('error')
+    }, { timeout: 10_000 })
+    expect(service.snapshot().apply.error).toContain('UPDATER_PAYLOAD_CORRUPT')
+    expect(existsSync(path.join(fx.overlayDir, 'active.json'))).toBe(false)
+
+    // And 当重新下载正确 runtimeCompat 的运行时包
+    serveValid = true
+    await service.apply()
+    await vi.waitFor(() => {
+      expect(service.snapshot().apply.phase).toBe('done')
+    }, { timeout: 10_000 })
+
+    // Then 跳过 plugins.zip 并持久化带 runtimeCompat 的 pending active.json
+    expect(downloaded.some((u) => u.includes('plugins.zip'))).toBe(false)
+    const active = JSON.parse(readFileSync(path.join(fx.overlayDir, 'active.json'), 'utf8')) as {
+      status: string; version: string; runtimeCompat?: string
+    }
+    expect(active.status).toBe('pending')
+    expect(active.version).toBe('0.14.1')
+    expect(active.runtimeCompat).toBe(compatNew)
+    expect(service.snapshot().restartRequired).toBe(true)
+    expect(service.snapshot().pendingVersion).toBe('0.14.1')
+    expect(service.snapshot().check.available).toBe(false)
+  })
+
+  it('用户旧壳已增量升至 v0.14.1 插件时，绕过旧 TTL 自动执行同版本运行时自愈并在重启后收敛', async () => {
+    // Given v0.13.5 壳运行 v0.14.1 插件、VERSION.json 无 runtimeCompat、state.json 在 TTL 内且未标 runtimeCompatChecked
+    const compatNew = 'b'.repeat(64)
+    const nowMs = Date.parse('2026-12-31T02:00:00.000Z')
+    const fx = makeDesktopProfile({
+      familyVersion: '0.14.1',
+      appVersion: '0.13.5',
+      shellVersion: '0.13.5',
+      hostVersion: '0.4.1-alpha.1',
+      overlayEnabled: true,
+    })
+    writeFile(fx.statePath, JSON.stringify({
+      version: 1,
+      lastCheck: {
+        at: '2026-12-31T01:55:00.000Z',
+        status: 'ok',
+        error: undefined,
+        available: false,
+        latest: {
+          version: '0.14.1',
+          tagName: 'v0.14.1',
+          name: 'dsh-trading v0.14.1',
+          notes: '- 修复运行时覆盖层检测',
+          url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.14.1',
+          publishedAt: '2026-12-31T01:00:00.000Z',
+          payloadAvailable: true,
+          updateMode: 'plugins',
+          requiredHostVersion: '0.4.1-alpha.1',
+        },
+      },
+    }))
+    const runtimeBytes = makeRuntimeTarGz({ host: '@deepseek-ai/dsh@0.4.1-alpha.1', version: '0.14.1', runtimeCompat: compatNew })
+    const runtimeFile = runtimePayloadAssetName('v0.14.1', 'darwin-arm64')
+    let runtimeDownloads = 0
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (url.includes('/releases')) {
+        return stubResponse({
+          json: [{
+            tag_name: 'v0.14.1',
+            name: 'dsh-trading v0.14.1',
+            body: '- 修复运行时覆盖层检测',
+            html_url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.14.1',
+            assets: [
+              { name: manifestAssetName('v0.14.1'), browser_download_url: 'https://assets.example/manifest.json', size: 100 },
+              { name: runtimeFile, browser_download_url: `https://assets.example/${runtimeFile}`, size: runtimeBytes.length },
+            ],
+          }],
+        })
+      }
+      if (url.includes('manifest.json')) {
+        return stubResponse({
+          text: JSON.stringify({
+            schema: 2,
+            version: '0.14.1',
+            tag: 'v0.14.1',
+            host: '@deepseek-ai/dsh@0.4.1-alpha.1',
+            runtimeCompat: compatNew,
+            generatedAt: '2026-12-31T01:00:00.000Z',
+            payload: { file: payloadAssetName('v0.14.1'), sha256: 'a'.repeat(64), bytes: 10 },
+            runtime: {
+              nodeVersion: 'v24.22.3',
+              nodeMajor: 24,
+              minNode: '24.0.0',
+              targets: { 'darwin-arm64': { file: runtimeFile, sha256: sha256Hex(runtimeBytes), bytes: runtimeBytes.length } },
+            },
+            packages: [{ name: '@dshtrading/base', version: '0.14.1' }],
+          }),
+        })
+      }
+      runtimeDownloads += 1
+      return stubResponse({ bytes: runtimeBytes })
+    }) as unknown as typeof fetch
+
+    const service = new UpdaterService({
+      env: fx.env, repo: 'zhu1090093659/dsh-trading', statePath: fx.statePath,
+      now: () => nowMs, github: { fetchImpl, apiBase: 'https://api.example' }, autoInstall: true,
+    })
+
+    // When 执行非强制检查（仍在 30min TTL 内）
+    const checked = await service.check(false)
+    expect(checked.apply.phase).toBe('running')
+    expect(checked.apply.mode).toBe('runtime')
+    await vi.waitFor(() => {
+      expect(service.snapshot().apply.phase).toBe('done')
+    }, { timeout: 10_000 })
+
+    // Then 立即拉起同版本运行时自愈、不重复下载，并在重启进入 verified 新运行时后完全收敛
+    expect(service.snapshot().restartRequired).toBe(true)
+    expect(service.snapshot().pendingVersion).toBe('0.14.1')
+    expect(service.snapshot().check.available).toBe(false)
+    expect(runtimeDownloads).toBe(1)
+
+    const beforeRestart = new UpdaterService({
+      env: fx.env, repo: 'zhu1090093659/dsh-trading', statePath: fx.statePath,
+      now: () => nowMs, github: { fetchImpl, apiBase: 'https://api.example' }, autoInstall: true,
+    })
+    expect(beforeRestart.snapshot().restartRequired).toBe(true)
+    expect(beforeRestart.snapshot().pendingVersion).toBe('0.14.1')
+    expect(beforeRestart.snapshot().check.available).toBe(false)
+    await beforeRestart.check(false)
+    expect(runtimeDownloads).toBe(1)
+
+    writeFile(path.join(fx.bundledRuntimeRoot, 'VERSION.json'), JSON.stringify({
+      node: 'v24.22.3',
+      host: '@deepseek-ai/dsh@0.4.1-alpha.1',
+      runtimeCompat: compatNew,
+      profileHash: 'new-hash',
+    }))
+    writeFile(path.join(fx.overlayDir, 'active.json'), JSON.stringify({
+      schema: 1,
+      version: '0.14.1',
+      tag: 'v0.14.1',
+      host: '@deepseek-ai/dsh@0.4.1-alpha.1',
+      runtimeCompat: compatNew,
+      nodeMajor: 24,
+      minNode: '24.0.0',
+      runtimeDir: 'releases/v0.14.1',
+      status: 'verified',
+      bootAttempts: 0,
+      installedAt: '2026-12-31T02:00:00.000Z',
+    }))
+    const afterRestart = new UpdaterService({
+      env: fx.discover(), repo: 'zhu1090093659/dsh-trading', statePath: fx.statePath,
+      now: () => nowMs, github: { fetchImpl, apiBase: 'https://api.example' }, autoInstall: true,
+    })
+    const finalSnap = afterRestart.snapshot()
+    expect(finalSnap.restartRequired).toBe(false)
+    expect(finalSnap.pendingVersion).toBeUndefined()
+    expect(finalSnap.check.available).toBe(false)
+    expect(finalSnap.check.latest?.runtimeUpgradeRequired).toBe(false)
+  })
+
+  it('用户已装 v0.14.1 完整安装包时即使缺 runtimeCompat 也不触发同版本覆盖层修复', async () => {
+    // Given shellVersion 与 familyVersion 同为 0.14.1 且 VERSION.json 未含 runtimeCompat
+    const fx = makeDesktopProfile({
+      familyVersion: '0.14.1',
+      appVersion: '0.14.1',
+      shellVersion: '0.14.1',
+      hostVersion: '0.4.1-alpha.1',
+      overlayEnabled: true,
+    })
+    const runtimeFile = runtimePayloadAssetName('v0.14.1', 'darwin-arm64')
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (url.includes('/releases')) {
+        return stubResponse({
+          json: [{
+            tag_name: 'v0.14.1',
+            name: 'dsh-trading v0.14.1',
+            body: '- 完整包',
+            html_url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.14.1',
+            assets: [
+              { name: manifestAssetName('v0.14.1'), browser_download_url: 'https://assets.example/manifest.json', size: 100 },
+              { name: runtimeFile, browser_download_url: `https://assets.example/${runtimeFile}`, size: 2048 },
+            ],
+          }],
+        })
+      }
+      return stubResponse({
+        text: JSON.stringify({
+          schema: 2,
+          version: '0.14.1',
+          tag: 'v0.14.1',
+          host: '@deepseek-ai/dsh@0.4.1-alpha.1',
+          runtimeCompat: 'e'.repeat(64),
+          generatedAt: '2026-12-31T01:00:00.000Z',
+          payload: { file: payloadAssetName('v0.14.1'), sha256: 'a'.repeat(64), bytes: 10 },
+          runtime: {
+            nodeVersion: 'v24.22.3',
+            nodeMajor: 24,
+            minNode: '24.0.0',
+            targets: { 'darwin-arm64': { file: runtimeFile, sha256: 'f'.repeat(64), bytes: 2048 } },
+          },
+          packages: [{ name: '@dshtrading/base', version: '0.14.1' }],
+        }),
+      })
+    }) as unknown as typeof fetch
+
+    const service = new UpdaterService({
+      env: fx.env, repo: 'zhu1090093659/dsh-trading', statePath: fx.statePath,
+      github: { fetchImpl, apiBase: 'https://api.example' }, autoInstall: true,
+    })
+
+    // When 检查更新
+    const snap = await service.check(true)
+
+    // Then 不报可用更新、不拉起覆盖层，避免触发 mygo bundled>=overlay supersede 浪费下载
+    expect(snap.check.available).toBe(false)
+    expect(snap.apply.phase).toBe('idle')
+    expect(snap.check.latest?.payloadAvailable).toBe(false)
+    expect(snap.check.latest?.manualReason).toBe('runtime_upgrade')
+  })
+
+  it('用户在旧壳或缺失运行时资产时遇到同宿主 runtimeCompat 变更，fail-closed 拒绝增量并暴露直链', async () => {
+    // Given 旧壳无覆盖层握手与新壳但缺少 runtime 包的两个场景
+    const oldShell = makeDesktopProfile({
+      familyVersion: '0.13.5',
+      hostVersion: '0.4.1-alpha.1',
+      runtimeCompat: '1'.repeat(64),
+      overlayEnabled: false,
+      platformKey: 'darwin-arm64',
+    })
+    const missingAsset = makeDesktopProfile({
+      familyVersion: '0.13.5',
+      hostVersion: '0.4.1-alpha.1',
+      runtimeCompat: '1'.repeat(64),
+      overlayEnabled: true,
+      platformKey: 'darwin-arm64',
+    })
+    const runtimeFile = runtimePayloadAssetName('v0.14.1', 'darwin-arm64')
+    const makeFetch = (withRuntime: boolean) => (async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input)
+      if (url.includes('/releases')) {
+        return stubResponse({
+          json: [{
+            tag_name: 'v0.14.1',
+            name: 'dsh-trading v0.14.1',
+            body: '- 运行时变更',
+            html_url: 'https://github.com/zhu1090093659/dsh-trading/releases/tag/v0.14.1',
+            assets: [
+              { name: manifestAssetName('v0.14.1'), browser_download_url: 'https://assets.example/manifest.json', size: 100 },
+              ...(withRuntime ? [{ name: runtimeFile, browser_download_url: `https://assets.example/${runtimeFile}`, size: 2048 }] : []),
+              { name: 'dsh-trading-0.14.1-arm64.dmg', browser_download_url: 'https://assets.example/dsh-trading-0.14.1.dmg', size: 4096 },
+            ],
+          }],
+        })
+      }
+      return stubResponse({
+        text: JSON.stringify({
+          schema: 2,
+          version: '0.14.1',
+          tag: 'v0.14.1',
+          host: '@deepseek-ai/dsh@0.4.1-alpha.1',
+          runtimeCompat: '2'.repeat(64),
+          generatedAt: '2026-12-31T01:00:00.000Z',
+          payload: { file: payloadAssetName('v0.14.1'), sha256: 'a'.repeat(64), bytes: 10 },
+          ...(withRuntime ? {
+            runtime: {
+              nodeVersion: 'v24.22.3',
+              nodeMajor: 24,
+              minNode: '24.0.0',
+              targets: { 'darwin-arm64': { file: runtimeFile, sha256: 'c'.repeat(64), bytes: 2048 } },
+            },
+          } : {}),
+          packages: [{ name: '@dshtrading/base', version: '0.14.1' }],
+        }),
+      })
+    }) as unknown as typeof fetch
+
+    const svcOld = new UpdaterService({
+      env: oldShell.env, repo: 'zhu1090093659/dsh-trading', statePath: oldShell.statePath,
+      github: { fetchImpl: makeFetch(true), apiBase: 'https://api.example' }, autoInstall: true,
+    })
+    const svcMissing = new UpdaterService({
+      env: missingAsset.env, repo: 'zhu1090093659/dsh-trading', statePath: missingAsset.statePath,
+      github: { fetchImpl: makeFetch(false), apiBase: 'https://api.example' }, autoInstall: true,
+    })
+
+    // When 执行检查更新并尝试 apply
+    const snapOld = await svcOld.check(true)
+    const snapMissing = await svcMissing.check(true)
+
+    // Then 准确区分 shell_unsupported 与 runtime_upgrade，hostUpgradeRequired 为 false，提供直链且拒绝 apply
+    expect(snapOld.check.latest?.payloadAvailable).toBe(false)
+    expect(snapOld.check.latest?.hostUpgradeRequired).toBe(false)
+    expect(snapOld.check.latest?.runtimeUpgradeRequired).toBe(true)
+    expect(snapOld.check.latest?.manualReason).toBe('shell_unsupported')
+    expect(snapOld.check.latest?.installerUrl).toBe('https://assets.example/dsh-trading-0.14.1.dmg')
+    await expect(svcOld.apply()).rejects.toThrow(/updates runtime components/)
+
+    expect(snapMissing.check.latest?.payloadAvailable).toBe(false)
+    expect(snapMissing.check.latest?.hostUpgradeRequired).toBe(false)
+    expect(snapMissing.check.latest?.runtimeUpgradeRequired).toBe(true)
+    expect(snapMissing.check.latest?.manualReason).toBe('runtime_upgrade')
+    await expect(svcMissing.apply()).rejects.toThrow(/updates runtime components/)
   })
 })

@@ -237,4 +237,83 @@ describe('client-ui-updater property invariants', () => {
       { seed: 3542, runs: 15 },
     )
   })
+
+  it('operator never uses lightweight plugins mode when runtimeCompat differs on the same host', async () => {
+    // Given arbitrary (host, compatA, compatB) triples with compatA !== compatB
+    const hexByteGen = gen.map(gen.int(0, 255), (n) => n.toString(16).padStart(2, '0'))
+    const compatGen = gen.map(hexByteGen, (b) => b.repeat(32))
+    const sampleGen = gen.filter(
+      gen.tuple(semverGen, compatGen, compatGen),
+      ([, compatA, compatB]) => compatA !== compatB,
+    )
+
+    // When checking a same-host release without a runtime overlay asset
+    // Then UpdaterService never selects plugins mode and fails closed with runtimeUpgradeRequired
+    await assertAsyncProperty(
+      sampleGen,
+      async ([host, compatA, compatB]) => {
+        const dir = makeTempDir('dsh-upd-pbt-compat-')
+        const statePath = path.join(dir, 'state.json')
+        const tag = 'v9.9.9'
+        const manifestUrl = `https://example.invalid/${manifestAssetName(tag)}`
+        const fetchImpl = (async (input: RequestInfo | URL) => {
+          const url = String(input)
+          if (url.includes('/releases?')) {
+            return new Response(JSON.stringify([{
+              tag_name: tag,
+              name: tag,
+              body: '- runtime change',
+              html_url: 'https://example.invalid/r',
+              draft: false,
+              prerelease: false,
+              assets: [
+                { name: manifestAssetName(tag), browser_download_url: manifestUrl, size: 100 },
+                { name: payloadAssetName(tag), browser_download_url: 'https://example.invalid/p.zip', size: 100 },
+              ],
+            }]), { status: 200, headers: { 'content-type': 'application/json' } })
+          }
+          return new Response(JSON.stringify({
+            schema: 2,
+            version: '9.9.9',
+            tag,
+            host: `@deepseek-ai/dsh@${host}`,
+            runtimeCompat: compatB,
+            generatedAt: '2026-12-31T00:00:00.000Z',
+            payload: { file: payloadAssetName(tag), sha256: '0'.repeat(64), bytes: 10 },
+            packages: [],
+          }), { status: 200 })
+        }) as typeof fetch
+
+        const svc = new UpdaterService({
+          env: {
+            familyVersion: '0.13.5',
+            hostVersion: host,
+            runtimeCompat: compatA,
+            profileRoot: dir,
+            desktopMarker: undefined,
+            packagesRoot: dir,
+            supported: true,
+            runtimeOverlayDir: undefined,
+            runtimeOverlaySupported: false,
+            platformKey: 'darwin-arm64',
+            nodeVersion: '24.22.3',
+            shellKind: 'mygo',
+          },
+          repo: 'org/repo',
+          statePath,
+          autoInstall: false,
+          github: { fetchImpl },
+          logger: () => {},
+        })
+        const snap = await svc.check(true)
+        expect(snap.check.latest?.updateMode).not.toBe('plugins')
+        expect(snap.check.latest?.payloadAvailable).toBe(false)
+        expect(snap.check.latest?.hostUpgradeRequired).toBe(false)
+        expect(snap.check.latest?.runtimeUpgradeRequired).toBe(true)
+        expect(snap.check.latest?.manualReason).toBe('runtime_upgrade')
+        svc.dispose()
+      },
+      { seed: 3543, runs: 15 },
+    )
+  })
 })

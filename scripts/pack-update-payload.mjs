@@ -34,6 +34,7 @@ const DEFAULT_RUNTIME_VERSION_FILE = path.join(ROOT, 'desktop', 'resources', 'ru
 const SCOPE = '@dshtrading'
 const HOST_PACKAGE = '@deepseek-ai/dsh'
 const SEMVER_RE = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
+const SHA256_RE = /^[0-9a-f]{64}$/i
 // fflate resolves inside the updater package (its runtime dependency), not at
 // the repo root (pnpm strict layout). Load lazily so callers importing only
 // resolveBundledHost work without node_modules installed.
@@ -85,6 +86,17 @@ export function resolveBundledHost(hostManifestPath = DEFAULT_HOST_MANIFEST, run
   return host
 }
 
+/** Resolve and validate the optional platform-independent runtimeCompat SHA-256 from VERSION.json. */
+export function resolveRuntimeCompat(runtimeVersionFile = DEFAULT_RUNTIME_VERSION_FILE) {
+  if (runtimeVersionFile === undefined || !fs.existsSync(runtimeVersionFile)) return undefined
+  const stamp = JSON.parse(fs.readFileSync(runtimeVersionFile, 'utf8'))
+  if (stamp?.runtimeCompat === undefined) return undefined
+  if (typeof stamp.runtimeCompat !== 'string' || !SHA256_RE.test(stamp.runtimeCompat.trim())) {
+    throw new Error(`runtime VERSION.json runtimeCompat malformed: ${JSON.stringify(stamp.runtimeCompat)}`)
+  }
+  return stamp.runtimeCompat.trim().toLowerCase()
+}
+
 /** Build the zip payload + schema-2 manifest in distDir. */
 export function packUpdatePayload(options = {}) {
   const tag = String(options.tag ?? '').trim()
@@ -94,7 +106,17 @@ export function packUpdatePayload(options = {}) {
   const version = tag.slice(1)
   const vendorDir = options.vendorDir ?? DEFAULT_VENDOR_DIR
   const distDir = options.distDir ?? DEFAULT_DIST_DIR
-  const host = resolveBundledHost(options.hostManifest ?? DEFAULT_HOST_MANIFEST, options.runtimeVersionFile ?? DEFAULT_RUNTIME_VERSION_FILE)
+  const runtimeVersionFile = options.runtimeVersionFile ?? DEFAULT_RUNTIME_VERSION_FILE
+  const host = resolveBundledHost(options.hostManifest ?? DEFAULT_HOST_MANIFEST, runtimeVersionFile)
+  let runtimeCompat
+  if (options.runtimeCompat !== undefined) {
+    if (typeof options.runtimeCompat !== 'string' || !SHA256_RE.test(options.runtimeCompat.trim())) {
+      throw new Error(`options.runtimeCompat malformed: ${JSON.stringify(options.runtimeCompat)}`)
+    }
+    runtimeCompat = options.runtimeCompat.trim().toLowerCase()
+  } else {
+    runtimeCompat = resolveRuntimeCompat(runtimeVersionFile)
+  }
 
   if (!fs.existsSync(vendorDir)) {
     throw new Error(`vendor dir missing: ${vendorDir} (run desktop prepare-runtime first)`)
@@ -138,6 +160,7 @@ export function packUpdatePayload(options = {}) {
       version,
       tag,
       host,
+      ...(runtimeCompat !== undefined ? { runtimeCompat } : {}),
       generatedAt: new Date().toISOString(),
       payload: { file: payloadName, sha256, bytes: zipped.length },
       packages: packages.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0)),
