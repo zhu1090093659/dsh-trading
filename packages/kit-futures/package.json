@@ -1,6 +1,6 @@
 {
   "name": "@dshtrading/kit-futures",
-  "description": "China futures toolkit plugin for dsh-trading: futures risk checklist skill provider (margin/leverage/forced-liquidation/delivery/night-session); runs as a futures-trader preset row (session-scoped)",
+  "description": "China futures toolkit plugin for dsh-trading: retained preset row placeholder (futures risk checklist merged into @dshtrading/base/role-skills trading-risk-checklist)",
   "version": "0.14.0",
   "type": "module",
   "main": "lib/index.js",
@@ -13,8 +13,7 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "lib",
-    "assets"
+    "lib"
   ],
   "license": "PolyForm-Noncommercial-1.0.0",
   "scripts": {

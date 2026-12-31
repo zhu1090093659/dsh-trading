@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises'
 import { spawnSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { pathToFileURL } from 'node:url'
@@ -124,13 +123,11 @@ it('composes all 16 installed-market subsets deterministically as registry defin
           const { connectors } = marketRowsOfHelper(contribution)
           for (const row of connectors) expect(preset.plugins).toContainEqual(row)
           if (role === 'trader') {
-            // kit row is split out of the market block and rewritten with the trader whitelist (#70)
+            // kit row is split out of the market block and rewritten with its whitelist (#70)
             const kit = preset.plugins.find(row => row.id === `dsh-trading-${contribution.market}-kit`)!
-            expect(kit.config).toEqual({
-              dryRun: true,
-              liveTrading: false,
-              skills: [`${contribution.market}-risk-checklist`, 'trading-strategy-paradigms', 'indicator-authoring', 'trading-notes-setup'],
-            })
+            expect(kit.config).toEqual(contribution.market === 'crypto'
+              ? { dryRun: true, liveTrading: false, skills: [] }
+              : { dryRun: true, liveTrading: false })
           }
         }
         expect(preset.plugins.find(row => row.id === 'dsh-trading-research-market-data')).toBeUndefined() // connector tools already registered
@@ -166,9 +163,13 @@ it('composes all 16 installed-market subsets deterministically as registry defin
         // Master orchestration: capital ledger first, then knowledge, skills and delegation.
         expect(prefix).toContain('holdings_list')
         expect(prefix).toContain('holdings_stage')
-        expect(prefix).toContain('dynamic-capabilities')
+        expect(prefix).toContain('trading_tools_index')
+        expect(prefix).toContain('trading_batch')
+        expect(prefix).toContain('trading-risk-checklist')
+        expect(prefix).toContain('weekly-trading-plan')
         expect(prefix).toContain('strategy_backtest')
         expect(prefix).toContain('knowledge-curation')
+        expect(prefix).not.toContain('dynamic-capabilities')
         // Skill surface + shell: the master drives session skills (content-insight
         // pipelines) and therefore carries the bash row; the researcher carries it
         // for the two-phase bootstrap contract (exactly one shell, see BOOTSTRAP).
@@ -197,31 +198,43 @@ it('composes all 16 installed-market subsets deterministically as registry defin
       expect(preset.plugins).toContainEqual({ id: 'dsh-trading-tool-document', name: '@deepseek-ai/dsh-tool-document' })
       expect(preset.plugins).toContainEqual({ id: 'dsh-trading-tool-todo', name: '@deepseek-ai/dsh-tool-todo', config: { allowParallelInProgress: true } })
       expect(preset.availability).toBe(DELEGATE_IDS.includes(preset.id) ? 'hidden' : undefined)
-      // Role skill distribution (#70): the mounted base-skill row follows the persona discipline.
-      const roleSkills = preset.plugins.find(row => row.id === 'dsh-trading-role-skills')
+      // Role skill distribution (#70, plugin-only SSOT): every role mounts base role-skills.
+      const roleSkills = preset.plugins.find(row => row.id === 'dsh-trading-role-skills')!
+      expect(roleSkills).toBeDefined()
       if (role === 'master') {
-        expect(roleSkills).toEqual({ id: 'dsh-trading-role-skills', name: '@dshtrading/base/role-skills' }) // full catalog, no whitelist
+        expect(roleSkills).toEqual({ id: 'dsh-trading-role-skills', name: '@dshtrading/base/role-skills' }) // full 8-skill catalog, no whitelist
       } else if (role === 'trader') {
-        expect(roleSkills).toBeUndefined() // no base skills for the execution role
+        expect(roleSkills.config).toEqual({
+          skills: [
+            'trading-risk-checklist',
+            'trading-strategy-paradigms',
+            'indicator-authoring',
+            'weekly-trading-plan',
+            'trading-notes-setup',
+          ],
+        })
       } else if (role === 'instrument-researcher') {
-        expect(roleSkills!.config).toEqual({ skills: ['company-analysis'] })
+        expect(roleSkills.config).toEqual({
+          skills: ['company-analysis', 'knowledge-curation', 'trading-notes-setup'],
+        })
+      } else if (role === 'risk-reviewer') {
+        expect(roleSkills.config).toEqual({
+          skills: ['trading-risk-checklist', 'trading-notes-setup'],
+        })
       }
-      // The row's own config decides the catalog it mounts: the no-whitelist master row
-      // exposes every bundled candidate including content-insight, while the researcher
-      // whitelist keeps content-insight out (its pipeline is master-side work).
-      if (role === 'master' || role === 'instrument-researcher') {
-        const whitelist = (roleSkills!.config as { skills?: string[] } | undefined)?.skills
-        const mounted = (await providerForSkills(whitelist).list()).map(c => c.name)
-        expect(mounted.includes('content-insight'), preset.id).toBe(role === 'master')
-      }
+      // Verify the mounted base role-skills whitelist matches each role's catalog surface.
+      const baseWhitelist = (roleSkills.config as { skills?: string[] } | undefined)?.skills
+      const mounted = (await providerForSkills(baseWhitelist).list()).map(c => c.name)
+      expect(mounted.includes('content-insight'), preset.id).toBe(role === 'master')
+      expect(mounted.includes('company-analysis'), preset.id).toBe(role === 'master' || role === 'instrument-researcher')
+      expect(mounted.includes('trading-risk-checklist'), preset.id).toBe(role !== 'instrument-researcher')
+      expect(mounted.includes('trading-notes-setup'), preset.id).toBe(true)
       for (const kit of kitIds) {
         const market = kit.id.replace('dsh-trading-', '').replace('-kit', '')
         if (role === 'instrument-researcher') {
-          expect(kit.config!.skills).toEqual(market === 'crypto'
-            ? ['crypto-instrument-analysis', 'knowledge-curation', 'trading-notes-setup']
-            : ['knowledge-curation', 'trading-notes-setup'])
-        } else if (role === 'risk-reviewer') {
-          expect(kit.config!.skills).toEqual([`${market}-risk-checklist`, 'trading-notes-setup'])
+          expect(kit.config!.skills).toEqual(market === 'crypto' ? ['crypto-instrument-analysis'] : undefined)
+        } else if (role === 'risk-reviewer' || role === 'trader') {
+          expect(kit.config!.skills).toEqual(market === 'crypto' ? [] : undefined)
         } else if (role === 'master') {
           expect(kit.config!.skills).toBeUndefined() // master keeps the full kit catalog
         }
@@ -244,7 +257,7 @@ it('the trader rebuilds every market kit row with its whitelist; specialists mou
     // The verbatim market kit row (no skills key) only survives into the master preset.
     expect(master.plugins).toContainEqual(kit)
     const traderKit = trader.plugins.find(row => row.id === `dsh-trading-${contribution.market}-kit`)!
-    expect(traderKit.config!.skills).toEqual([`${contribution.market}-risk-checklist`, 'trading-strategy-paradigms', 'indicator-authoring', 'trading-notes-setup'])
+    expect(traderKit.config!.skills).toEqual(contribution.market === 'crypto' ? [] : undefined)
   }
 })
 
@@ -381,17 +394,4 @@ it('boots through the real loader with asynchronous preset registration', async 
     applies: 1,
   })
 }, 10000)
-
-it('the dynamic-capabilities skill routes to the 0.1.7 replacement paths', async () => {
-  // The skill catalog rows reference bundled assets. 0.1.7 removed the
-  // cordis_define/cordis_run tools, so the skill must not teach defining
-  // dynamic packages any more and must point at the official replacement
-  // paths: throwaway bash scripts (one-off) and the Plugin Manager (reusable).
-  const skill = await readFile(new URL('../assets/skills/dynamic-capabilities.md', import.meta.url), 'utf8')
-  expect(skill).toContain('已移除')
-  expect(skill).not.toContain('定义动态包')
-  expect(skill).not.toContain('cordis_undefine')
-  expect(skill).toContain('即弃脚本')
-  expect(skill).toContain('Plugin Manager')
-})
 

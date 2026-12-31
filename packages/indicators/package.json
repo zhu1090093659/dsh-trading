@@ -21,8 +21,7 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "lib",
-    "assets"
+    "lib"
   ],
   "license": "PolyForm-Noncommercial-1.0.0",
   "scripts": {

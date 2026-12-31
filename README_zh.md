@@ -89,7 +89,7 @@ dsh-trading 把关系颠倒过来：**Agent 是终端的一等公民，终端是
 
 一句话：不动则已，一动，必过闸。没有任何订单会背着你执行。
 
-3、**Agent 受过专业训练。** 知识不靠模型即兴发挥，是随包分发的 Skill：六个市场的盘前风控清单（[加密](.agents/skills/crypto-risk-checklist/SKILL.md) · [美股](.agents/skills/us-risk-checklist/SKILL.md) · [A股](.agents/skills/cn-risk-checklist/SKILL.md) · [港股](.agents/skills/hk-risk-checklist/SKILL.md) · [期货](.agents/skills/futures-risk-checklist/SKILL.md) · [全球](.agents/skills/global-risk-checklist/SKILL.md)）、五步法[加密标的分析框架](.agents/skills/crypto-instrument-analysis/SKILL.md)、完整[公司分析手册](.agents/skills/company-analysis/SKILL.md)、[策略参考范式](.agents/skills/trading-strategy-paradigms/SKILL.md)、[内容提炼与知识沉淀](.agents/skills/knowledge-curation/SKILL.md)，还有[交易日志纪律](.agents/skills/trading-notes-setup/SKILL.md)——双轨记录「Agent 做了什么」和「你做了什么」，append-only，可审计。
+3、**Agent 受过专业训练。** 知识不靠模型即兴发挥，且全部封装在插件包内仅经 `dsh-trading` 加载（不放进 `.agents/skills/`，避免泄漏到全局或其他 harness）：统一六市场[盘前风控清单](packages/base/assets/skills/trading-risk-checklist/SKILL.md)（内含 `references/{crypto,us,cn,hk,futures,global}.md`）、五步法[加密标的分析框架](packages/kit-crypto/assets/skills/crypto-instrument-analysis/SKILL.md)、完整[公司分析手册](packages/base/assets/skills/company-analysis/SKILL.md)、[策略范式与选股器](packages/base/assets/skills/trading-strategy-paradigms/SKILL.md)、[指标创作与管理](packages/base/assets/skills/indicator-authoring/SKILL.md)、[每周交易计划](packages/base/assets/skills/weekly-trading-plan/SKILL.md)、[内容提取](packages/base/assets/skills/content-insight/SKILL.md)、[知识沉淀与备份](packages/base/assets/skills/knowledge-curation/SKILL.md)，还有[交易日志纪律](packages/base/assets/skills/trading-notes-setup/SKILL.md)——双轨记录「Agent 做了什么」和「你做了什么」，append-only，可审计。
 
 开仓前先过风控清单。这份纪律，多少老手做十年都做不到（多半栽在「就这一次」上）。
 

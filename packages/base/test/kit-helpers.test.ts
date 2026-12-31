@@ -2,7 +2,6 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { MarketDataService, NewsAggregator } from '@dshtrading/api'
 import { describe, expect, it } from 'vitest'
 import {
-  SHARED_KIT_SKILL_SPECS,
   clampNumber,
   createKitToolRegistrar,
   createMarketSkillKit,
@@ -23,42 +22,44 @@ import {
 } from '../src/kit-helpers.ts'
 
 describe('base kit-helpers skill kit and context wiring', () => {
-  it('operator builds market skill kit with shared skills, whitelist view, and custom reader', async () => {
-    // Given a market risk checklist spec and in-memory file reader
+  it('operator builds market skill kit with market-only specs, whitelist view, and custom reader', async () => {
+    // Given two market skill specs and an in-memory file reader
     const readPaths: string[] = []
     const kit = createMarketSkillKit({
-      providerName: 'dsh-trading-us',
+      providerName: 'dsh-trading-crypto',
       skillsDirUrl: new URL('../assets/skills/', import.meta.url),
-      marketSkills: [{ name: 'us-risk-checklist', description: 'US risk checklist', file: 'us-risk-checklist.md' }],
+      marketSkills: [
+        { name: 'alpha-skill', description: 'Alpha skill', file: 'alpha-skill/SKILL.md' },
+        { name: 'beta-skill', description: 'Beta skill', file: 'beta-skill/SKILL.md' },
+      ],
       readSkillFile: async (locator) => {
         readPaths.push(locator.pathname)
-        return `# body for ${locator.pathname.split('/').pop()}`
+        return `---\nname: alpha-skill\ndescription: Alpha\n---\n\n# body for ${locator.pathname.split('/').slice(-2).join('/')}`
       },
     })
 
-    // When listing full candidates, loading one skill, and filtering with whitelist view
+    // When listing candidates, loading one skill, testing fallback, and filtering with whitelist view
     const all = await kit.provider.list()
     const loaded = await kit.provider.get(all[0]!)
     const fallback = await kit.provider.get({ ...all[0]!, name: 'missing-fallback' })
-    const restricted = kit.providerForSkills(['us-risk-checklist'])
+    const restricted = kit.providerForSkills(['alpha-skill'])
     const restrictedList = await restricted.list()
 
-    const noShared = createMarketSkillKit({
+    const emptyKit = createMarketSkillKit({
       providerName: 'dsh-trading-empty',
       skillsDirUrl: new URL('../assets/skills/', import.meta.url),
       marketSkills: [],
-      includeSharedSkills: false,
     })
 
-    // Then full list includes market + 4 shared skills, whitelist enforces restriction, empty kit rejects get
-    expect(SHARED_KIT_SKILL_SPECS.length).toBe(4)
-    expect(all.length).toBe(5)
-    expect(loaded.content).toContain('us-risk-checklist.md')
-    expect(fallback.name).toBe('us-risk-checklist')
-    expect(restrictedList.map((s) => s.name)).toEqual(['us-risk-checklist'])
+    // Then kit exposes only its declared market skills, strips frontmatter, enforces whitelist, and empty kit rejects get
+    expect(all.map((s) => s.name)).toEqual(['alpha-skill', 'beta-skill'])
+    expect(loaded.content).toBe('# body for alpha-skill/SKILL.md')
+    expect(loaded.path?.endsWith('alpha-skill/SKILL.md')).toBe(true)
+    expect(fallback.name).toBe('alpha-skill')
+    expect(restrictedList.map((s) => s.name)).toEqual(['alpha-skill'])
     expect(() => kit.providerForSkills(['does-not-exist'])).toThrow(/unknown skills/)
     await expect(restricted.get(all[1]!)).rejects.toThrow(/not in whitelist/)
-    await expect(noShared.provider.get(all[0]!)).rejects.toThrow(/no bundled skill candidates/)
+    await expect(emptyKit.provider.get(all[0]!)).rejects.toThrow(/no bundled skill candidates/)
     expect(readPaths.length).toBe(2)
   })
 
@@ -226,10 +227,10 @@ describe('base kit-helpers news parsing, aggregation, and formatting', () => {
     const diskKit = createMarketSkillKit({
       providerName: 'dsh-trading-disk',
       skillsDirUrl: new URL('../assets/skills/', import.meta.url),
-      marketSkills: [{ name: 'dynamic-capabilities', description: 'dyn', file: 'dynamic-capabilities.md' }],
-      includeSharedSkills: false,
+      marketSkills: [{ name: 'trading-risk-checklist', description: 'risk', file: 'trading-risk-checklist/SKILL.md' }],
     })
     const diskSkill = await diskKit.provider.get((await diskKit.provider.list())[0]!)
+    expect(diskSkill.content.startsWith('---')).toBe(false)
     expect(diskSkill.content.length).toBeGreaterThan(20)
 
     const aggregated = await runNewsAggregation([

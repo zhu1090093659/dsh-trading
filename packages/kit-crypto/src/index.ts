@@ -2,6 +2,7 @@
  * Crypto 工具箱插件（dsh-trading crypto 切片）。
  * @module @dshtrading/kit-crypto
  */
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import type { Context } from '@deepseek-ai/cordis'
@@ -19,41 +20,65 @@ export * from './derivatives.js'
 export * from './news.js'
 
 const PROVIDER_NAME = 'dsh-trading-crypto'
-type BundledSkillCandidate = SkillCandidate & { locator: URL }
-const SKILLS_DIR = new URL('../assets/skills/', import.meta.url)
-const RESOURCE_BASE = { kind: 'directory', path: fileURLToPath(SKILLS_DIR) } as const
+type BundledSkillCandidate = SkillCandidate & { readonly path: string; readonly locator: URL }
 
-const SKILL_CANDIDATES: BundledSkillCandidate[] = ([
-  ['crypto-risk-checklist', '加密合约交易风控检查清单：开仓前逐项核对杠杆、仓位、资金费率与强平价。', 'crypto-risk-checklist.md'],
-  ['crypto-instrument-analysis', '加密标的定性分析框架：趋势结构→量价→波动率→资金面→新闻面五步，输出带依据与反方情景的定性结论。', 'crypto-instrument-analysis.md'],
-  ['indicator-authoring', '自定义技术指标创作指南：根据用户自然语言需求生成符合契约的指标代码（TD9/SuperTrend/OBV+MA等），并通过 indicator_author 工具验证与落库。', 'indicator-authoring.md'],
-  ['trading-strategy-paradigms', '经典交易策略参考范式指南：提供短线（唐奇安突破/RSI极值回归）、波段（EMA双均线/布林带下轨回归）、长线（200日均线基线/12月动量）6大策略原理、参数调优、8项回测指标研读与风险防范 SOP。', 'trading-strategy-paradigms.md'],
-  ['knowledge-curation', '财经观点沉淀与知识库策展指南：基于 Content Insight 事实核查产物，规范化提取知识卡片字段、受控词表对齐、查重与关联建立，通过 knowledge_ingest 工具入库。', 'knowledge-curation.md'],
-  ['trading-notes-setup', '交易日志建立与记录规范：检查/创建工作区 .trading-journal/ 双轨目录（agent 轨 + human 轨），分别记录 agent 与人类各自的操作。会话启动检查发现工作区没有交易日志目录时调用本技能建立骨架；记录条目格式以本技能为权威。', 'trading-notes-setup.md'],
-] as const).map(([skillName, description, file]) => ({
-  name: skillName,
-  description,
-  invocation: { modelInvocable: true, userInvocable: true },
-  provider: PROVIDER_NAME,
-  source: 'bundled',
-  resourceBase: RESOURCE_BASE,
-  rank: BUNDLED_SKILL_RANK,
-  locator: new URL(file, SKILLS_DIR),
-}))
+const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u
+
+/** 内联最小 frontmatter 解析（kit-crypto 不依赖 yaml/base）：读取 name/description 并剥离正文。 */
+function parseSkillDocument(raw: string, filePath: string): { name: string; description: string; content: string } {
+  const match = FRONTMATTER_RE.exec(raw)
+  if (match?.[1] === undefined) throw new Error(`[${PROVIDER_NAME}] ${filePath} has no YAML frontmatter`)
+  const fields: Record<string, string> = {}
+  for (const line of match[1].split(/\r?\n/u)) {
+    const kv = /^([A-Za-z0-9_-]+):\s*(.*)$/u.exec(line)
+    if (kv?.[1] === undefined) continue
+    fields[kv[1]] = (kv[2] ?? '').trim().replace(/^(['"])(.*)\1$/u, '$2')
+  }
+  const skillName = fields.name ?? ''
+  const description = fields.description ?? ''
+  if (skillName.length === 0) throw new Error(`[${PROVIDER_NAME}] ${filePath} frontmatter missing name`)
+  if (description.length === 0) throw new Error(`[${PROVIDER_NAME}] ${filePath} frontmatter missing description`)
+  return { name: skillName, description, content: raw.slice(match[0].length).trim() }
+}
+
+function loadCryptoSkillCandidate(skillName: string): BundledSkillCandidate {
+  const dirUrl = new URL(`../assets/skills/${skillName}/`, import.meta.url)
+  const locator = new URL('SKILL.md', dirUrl)
+  const skillPath = fileURLToPath(locator)
+  const parsed = parseSkillDocument(readFileSync(locator, 'utf8'), skillPath)
+  if (parsed.name !== skillName) {
+    throw new Error(`[${PROVIDER_NAME}] ${skillPath} frontmatter name "${parsed.name}" does not match "${skillName}"`)
+  }
+  return {
+    name: parsed.name,
+    description: parsed.description,
+    invocation: { modelInvocable: true, userInvocable: true },
+    provider: PROVIDER_NAME,
+    source: 'bundled',
+    path: skillPath,
+    resourceBase: { kind: 'directory', path: fileURLToPath(dirUrl) },
+    rank: BUNDLED_SKILL_RANK,
+    locator,
+  }
+}
+
+const SKILL_CANDIDATES: BundledSkillCandidate[] = [loadCryptoSkillCandidate('crypto-instrument-analysis')]
 
 export const provider: SkillProvider = {
   name: PROVIDER_NAME,
   list: () => Promise.resolve(SKILL_CANDIDATES),
   async get(candidate): Promise<SkillDefinition> {
     const target = SKILL_CANDIDATES.find((c) => c.name === candidate.name) ?? SKILL_CANDIDATES[0]!
+    const parsed = parseSkillDocument(await readFile(target.locator, 'utf8'), target.path)
     return {
       name: target.name,
-      description: target.description,
+      description: parsed.description,
       invocation: target.invocation,
       provider: target.provider,
       source: target.source,
-      resourceBase: RESOURCE_BASE,
-      content: await readFile(target.locator, 'utf8'),
+      path: target.path,
+      resourceBase: target.resourceBase,
+      content: parsed.content,
     }
   },
 }

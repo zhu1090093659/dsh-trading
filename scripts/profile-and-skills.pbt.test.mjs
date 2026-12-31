@@ -19,7 +19,13 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
 import { assertProperty, gen } from '../packages/test-support/lib/pbt.js'
 import { violationsIn } from './home-guard-check.mjs'
-import { distributableContentError, MIN_SKILL_BYTES, PORTABLE_SKILLS } from './sync-skills.mjs'
+import {
+  auditPluginSkills,
+  distributableContentError,
+  MIN_SKILL_BYTES,
+  parseFrontmatter,
+  REPO_DEV_SKILLS,
+} from './skills-integrity.mjs'
 
 const SCRIPTS_DIR = dirname(fileURLToPath(import.meta.url))
 const REPO_ROOT = resolve(SCRIPTS_DIR, '..')
@@ -38,19 +44,12 @@ afterEach(() => {
   }
 })
 
-function parseFrontmatter(content) {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(content)
-  if (!m) return null
-  const fields = {}
-  for (const line of m[1].split(/\r?\n/)) {
-    const kv = /^([A-Za-z0-9_-]+):\s*(.+)$/.exec(line)
-    if (kv) fields[kv[1]] = kv[2].trim().replace(/^['"]|['"]$/g, '')
-  }
-  return fields
+function parseSkillFrontmatter(content) {
+  return parseFrontmatter(content)?.fields ?? null
 }
 
 describe('scripts profile, home guard, and skills property-based tests (A-BATCH-09)', () => {
-  it('operator verifies sync-skills rejects symlink pointers and short stubs while accepting full markdown (BUG-037, BUG-171)', () => {
+  it('operator verifies plugin skills validator rejects symlink pointers and short stubs while accepting full markdown (BUG-037, BUG-171)', () => {
     // Given generated relative symlink-pointer strings, short stubs (< MIN_SKILL_BYTES), and valid distributable markdown
     const segArb = gen.string({ alphabet: 'abcdefghijklmnopqrstuvwxyz-', minLength: 3, maxLength: 10 })
     const caseArb = gen.record({
@@ -70,58 +69,36 @@ describe('scripts profile, home guard, and skills property-based tests (A-BATCH-
       expect(distributableContentError(`${ptr}\n`)).not.toBeNull()
       expect(distributableContentError(shortText)).not.toBeNull()
       expect(distributableContentError(validMd)).toBeNull()
-    }, { seed: 0x171b0001, runs: 60, label: 'BUG-037-171-sync-skills-distributable-gate' })
+    }, { seed: 0x171b0001, runs: 60, label: 'BUG-037-171-skills-distributable-gate' })
 
-    // Verify canonical skills resolve cleanly without symlink-pointer remnants and PORTABLE_SKILLS stays populated
-    expect(PORTABLE_SKILLS.size).toBeGreaterThan(0)
-    const syncSrc = readFileSync(join(SCRIPTS_DIR, 'sync-skills.mjs'), 'utf8')
-    expect(syncSrc).toContain('distributableContentError')
-    expect(syncSrc).toContain('dereference: true')
+    // Verify plugin-owned skills pass the full integrity and anti-leakage audit
+    expect(auditPluginSkills(REPO_ROOT)).toEqual([])
   })
 
-  it('operator verifies market-prefixed skills route to their matching kit-<market> package and all skill files carry valid YAML frontmatter (BUG-156, BUG-238)', () => {
-    // Given all market prefixes and canonical skill files in .agents/skills and packages/*/assets/skills
-    const marketPrefixArb = gen.constantFrom('cn', 'hk', 'us', 'crypto', 'futures', 'global')
-    const syncSrc = readFileSync(join(SCRIPTS_DIR, 'sync-skills.mjs'), 'utf8')
+  it('operator verifies all six markets exist in trading-risk-checklist references and no trading skills leak into .agents/skills (BUG-156, BUG-238)', () => {
+    // Given all six market slugs and plugin-owned skill directories
+    const marketArb = gen.constantFrom('cn', 'hk', 'us', 'crypto', 'futures', 'global')
+    const riskDir = join(REPO_ROOT, 'packages', 'base', 'assets', 'skills', 'trading-risk-checklist')
+    const mainContent = readFileSync(join(riskDir, 'SKILL.md'), 'utf8')
 
-    // When checking market routing rules and parsing YAML frontmatter on every skill file
-    // Then each market prefix maps to kit-<market> (including futures-risk-checklist -> kit-futures) and every skill file has non-empty name + description
-    assertProperty(marketPrefixArb, (market) => {
-      expect(syncSrc).toContain(`skillName.startsWith('${market}-')`)
-      expect(syncSrc).toContain(`MARKET_PACKAGES.${market}`)
+    // When checking each market reference under trading-risk-checklist and auditing .agents/skills
+    // Then every market reference exists with valid content, main SKILL.md links it, and .agents/skills holds only repo-maintainer skills
+    assertProperty(marketArb, (market) => {
+      const refFile = join(riskDir, 'references', `${market}.md`)
+      expect(existsSync(refFile)).toBe(true)
+      expect(distributableContentError(readFileSync(refFile, 'utf8'))).toBeNull()
+      expect(mainContent).toContain(`references/${market}.md`)
+    }, { seed: 0x156b0001, runs: 12, label: 'BUG-156-238-plugin-risk-references-and-frontmatter' })
 
-      const checklistName = `${market}-risk-checklist`
-      const canonical = join(REPO_ROOT, '.agents', 'skills', checklistName, 'SKILL.md')
-      const kitAsset = join(REPO_ROOT, 'packages', `kit-${market}`, 'assets', 'skills', `${checklistName}.md`)
-      const baseAsset = join(REPO_ROOT, 'packages', 'base', 'assets', 'skills', `${checklistName}.md`)
-
-      expect(existsSync(canonical)).toBe(true)
-      expect(existsSync(kitAsset)).toBe(true)
-      expect(existsSync(baseAsset)).toBe(false)
-
-      for (const file of [canonical, kitAsset]) {
-        const text = readFileSync(file, 'utf8')
-        expect(distributableContentError(text)).toBeNull()
-        const fm = parseFrontmatter(text)
-        expect(fm).not.toBeNull()
-        expect(fm.name?.length ?? 0).toBeGreaterThan(0)
-        expect(fm.description?.length ?? 0).toBeGreaterThan(0)
-      }
-    }, { seed: 0x156b0001, runs: 12, label: 'BUG-156-238-market-routing-and-frontmatter' })
-
-    // Also audit every canonical SKILL.md under .agents/skills/
-    const skillDirs = readdirSync(join(REPO_ROOT, '.agents', 'skills'), { withFileTypes: true }).filter((d) =>
+    const devSkillDirs = readdirSync(join(REPO_ROOT, '.agents', 'skills'), { withFileTypes: true }).filter((d) =>
       d.isDirectory(),
     )
-    expect(skillDirs.length).toBeGreaterThan(0)
-    for (const dir of skillDirs) {
-      const skillFile = join(REPO_ROOT, '.agents', 'skills', dir.name, 'SKILL.md')
-      if (!existsSync(skillFile)) continue
-      const content = readFileSync(skillFile, 'utf8')
-      const fm = parseFrontmatter(content)
-      expect(fm, `missing frontmatter in ${dir.name}`).not.toBeNull()
-      expect(fm.name?.length ?? 0, `empty name in ${dir.name}`).toBeGreaterThan(0)
-      expect(fm.description?.length ?? 0, `empty description in ${dir.name}`).toBeGreaterThan(0)
+    expect(devSkillDirs.map((d) => d.name).sort()).toEqual([...REPO_DEV_SKILLS].sort())
+    for (const dir of devSkillDirs) {
+      const fm = parseSkillFrontmatter(readFileSync(join(REPO_ROOT, '.agents', 'skills', dir.name, 'SKILL.md'), 'utf8'))
+      expect(fm).not.toBeNull()
+      expect(fm.name?.length ?? 0).toBeGreaterThan(0)
+      expect(fm.description?.length ?? 0).toBeGreaterThan(0)
     }
   })
 

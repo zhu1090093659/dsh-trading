@@ -7,7 +7,6 @@ import type Schema from '@deepseek-ai/schemastery'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
   createKitToolRegistrar,
-  createMarketSkillKit,
   DEFAULT_NEWS_LIMIT,
   DEFAULT_NEWS_WINDOW_HOURS,
   formatNewsToolResult,
@@ -15,7 +14,7 @@ import {
   registerKitNewsAggregator,
   resolveKitMarketData,
 } from '@dshtrading/base/kit-helpers'
-import { kitConfigSchema, registerSkillProvider, type KitConfig } from '@dshtrading/base/role-skills'
+import { kitConfigSchema, type KitConfig } from '@dshtrading/base/role-skills'
 import { createGetIndicatorsTool } from '@dshtrading/indicators/tool'
 import { aggregateNews, type AggregateNewsOptions } from './news.js'
 import { fetchUsFundamentals, renderUsFundamentals } from './fundamentals.js'
@@ -23,24 +22,12 @@ import { fetchUsFundamentals, renderUsFundamentals } from './fundamentals.js'
 export * from './fundamentals.js'
 export * from './news.js'
 
-const kit = createMarketSkillKit({
-  providerName: 'dsh-trading-us',
-  skillsDirUrl: new URL('../assets/skills/', import.meta.url),
-  marketSkills: [{
-    name: 'us-risk-checklist',
-    description: '美股交易风控检查清单：开仓前逐项核对盘前盘后流动性、熔断与停牌、做空规则、T+1 与 PDT 日内限制、财报跳空风险。',
-    file: 'us-risk-checklist.md',
-  }],
-})
-
-export const { provider, providerForSkills } = kit
 export type Config = KitConfig
 export const Config: Schema<Config> = kitConfigSchema()
-export const inject = ['skills', 'tools']
+export const inject = ['tools']
 export const name = 'dsh-trading-us-kit'
 
-export function apply(ctx: Context, config: Config): void {
-  registerSkillProvider(ctx, config, providerForSkills)
+export function apply(ctx: Context, _config: Config): void {
   const registerOnce = createKitToolRegistrar(ctx, name)
   registerOnce(createGetNewsTool({ getSources: () => readKitNewsSources(ctx, 'us') }))
   registerOnce(createGetFundamentalsTool())

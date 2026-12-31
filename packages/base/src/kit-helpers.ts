@@ -21,57 +21,27 @@ import {
   type NewsAggregator,
   type NewsItem,
 } from '@dshtrading/api'
-import { kitSkillMessages, skillWhitelistView } from './role-skills.ts'
+import { kitSkillMessages, skillWhitelistView, stripSkillFrontmatter } from './role-skills.ts'
 
 /* ------------------------------------------------------------------ */
 /* Bundled market-kit skills                                           */
 /* ------------------------------------------------------------------ */
 
-export type BundledSkillCandidate = SkillCandidate & { readonly locator: URL }
+export type BundledSkillCandidate = SkillCandidate & { readonly path: string; readonly locator: URL }
 
 export interface BundledSkillSpec {
   readonly name: string
   readonly description: string
-  /** Relative filename under `skillsDirUrl`, e.g. `us-risk-checklist.md`. */
+  /** Relative filename under `skillsDirUrl`, e.g. `crypto-instrument-analysis/SKILL.md`. */
   readonly file: string
 }
-
-/** Four shared skills bundled into every market kit alongside its market risk checklist. */
-export const SHARED_KIT_SKILL_SPECS: readonly BundledSkillSpec[] = [
-  {
-    name: 'indicator-authoring',
-    description:
-      '自定义技术指标创作指南：根据用户自然语言需求生成符合契约的指标代码（TD9/SuperTrend/OBV+MA等），并通过 indicator_author 工具验证与落库。',
-    file: 'indicator-authoring.md',
-  },
-  {
-    name: 'trading-strategy-paradigms',
-    description:
-      '经典交易策略参考范式指南：提供短线（唐奇安突破/RSI极值回归）、波段（EMA双均线/布林带下轨回归）、长线（200日均线基线/12月动量）6大策略原理、参数调优、8项回测指标研读与风险防范 SOP。',
-    file: 'trading-strategy-paradigms.md',
-  },
-  {
-    name: 'knowledge-curation',
-    description:
-      '财经观点沉淀与知识库策展指南：基于 Content Insight 事实核查产物，规范化提取知识卡片字段、受控词表对齐、查重与关联建立，通过 knowledge_ingest 工具入库。',
-    file: 'knowledge-curation.md',
-  },
-  {
-    name: 'trading-notes-setup',
-    description:
-      '交易日志建立与记录规范：检查/创建工作区 .trading-journal/ 双轨目录（agent 轨 + human 轨），分别记录 agent 与人类各自的操作。会话启动检查发现工作区没有交易日志目录时调用本技能建立骨架；记录条目格式以本技能为权威。',
-    file: 'trading-notes-setup.md',
-  },
-]
 
 export interface MarketSkillKitOptions {
   readonly providerName: string
   /** Directory URL ending with `/`, e.g. `new URL('../assets/skills/', import.meta.url)`. */
   readonly skillsDirUrl: URL
-  /** Market-specific skill specs (typically `[riskChecklistSpec]`). */
+  /** Market-specific skill specs owned by this kit package. */
   readonly marketSkills: readonly BundledSkillSpec[]
-  /** Append the 4 shared trading skills after `marketSkills` (default `true`). */
-  readonly includeSharedSkills?: boolean | undefined
   /** Optional custom reader (for deterministic tests). */
   readonly readSkillFile?: ((locator: URL) => Promise<string>) | undefined
 }
@@ -87,20 +57,21 @@ export function createMarketSkillKit(options: MarketSkillKitOptions): MarketSkil
     kind: 'directory' as const,
     path: fileURLToPath(options.skillsDirUrl),
   }
-  const specs = options.includeSharedSkills === false
-    ? [...options.marketSkills]
-    : [...options.marketSkills, ...SHARED_KIT_SKILL_SPECS]
 
-  const candidates: BundledSkillCandidate[] = specs.map((spec) => ({
-    name: spec.name,
-    description: spec.description,
-    invocation: { modelInvocable: true, userInvocable: true },
-    provider: options.providerName,
-    source: 'bundled',
-    resourceBase,
-    rank: BUNDLED_SKILL_RANK,
-    locator: new URL(spec.file, options.skillsDirUrl),
-  }))
+  const candidates: BundledSkillCandidate[] = options.marketSkills.map((spec) => {
+    const locator = new URL(spec.file, options.skillsDirUrl)
+    return {
+      name: spec.name,
+      description: spec.description,
+      invocation: { modelInvocable: true, userInvocable: true },
+      provider: options.providerName,
+      source: 'bundled',
+      path: fileURLToPath(locator),
+      resourceBase,
+      rank: BUNDLED_SKILL_RANK,
+      locator,
+    }
+  })
 
   const reader = options.readSkillFile ?? ((locator: URL) => readFile(locator, 'utf8'))
   const fallbackCandidate = candidates[0]
@@ -119,8 +90,9 @@ export function createMarketSkillKit(options: MarketSkillKitOptions): MarketSkil
         invocation: target.invocation,
         provider: target.provider,
         source: target.source,
+        path: target.path,
         resourceBase,
-        content: await reader(target.locator),
+        content: stripSkillFrontmatter(await reader(target.locator)),
       }
     },
   }

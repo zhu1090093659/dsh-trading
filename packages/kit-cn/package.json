@@ -1,6 +1,6 @@
 {
   "name": "@dshtrading/kit-cn",
-  "description": "China A-share toolkit plugin for dsh-trading: CN risk checklist skill provider and CN fast-news / fundamentals tools; runs as a cn-trader preset row (session-scoped)",
+  "description": "China A-share toolkit plugin for dsh-trading: CN fast-news, fundamentals, limit-up pool, auction strength, and indicators tools (shared skills live in @dshtrading/base/role-skills)",
   "version": "0.14.0",
   "type": "module",
   "main": "lib/index.js",
@@ -13,8 +13,7 @@
     "./package.json": "./package.json"
   },
   "files": [
-    "lib",
-    "assets"
+    "lib"
   ],
   "license": "PolyForm-Noncommercial-1.0.0",
   "scripts": {

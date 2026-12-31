@@ -2,7 +2,7 @@
 /**
  * 拓扑感知 + 内容哈希缓存 + 持久 worker 池的 workspace 构建入口。
  *
- * 定位：替换根 `pnpm build` 的 `pnpm sync:skills && pnpm -r build` 串行/低并发冷启动路径，
+ * 定位：替换根 `pnpm build` 的 `pnpm -r build` 串行/低并发冷启动路径，
  * 同时保持各包 `package.json` 的 `build` 脚本与 `pnpm -r build`（CI 矩阵）完全兼容。
  *
  * 正确性不变量：
@@ -52,16 +52,6 @@ const ROOT_CONFIG_FILES = [
   'tsdown.client.package.buffer.mjs',
   'tsdown.client.package.string.mjs',
   'pnpm-lock.yaml',
-]
-
-const SKILL_TARGET_PACKAGES = [
-  'kit-crypto',
-  'kit-us',
-  'kit-cn',
-  'kit-hk',
-  'kit-futures',
-  'kit-global',
-  'base',
 ]
 
 const SKIP_WALK_DIRS = new Set(['node_modules', '.git', '.coverage', 'coverage', '.cache'])
@@ -350,23 +340,6 @@ export function computePackageInputHash(pkg, globalHash, upstreamStates, root) {
   return h.digest('hex')
 }
 
-function computeSyncSkillsHash(root) {
-  const h = createHash('sha256')
-  h.update(CACHE_SCHEMA_VERSION)
-  h.update('\0sync-skills\0')
-  hashFileInto(h, 'scripts/sync-skills.mjs', join(root, 'scripts', 'sync-skills.mjs'))
-  h.update('AGENTS_SKILLS\0')
-  h.update(computeDirHash(join(root, '.agents', 'skills'), { skipDotfiles: true }) ?? 'EMPTY')
-  h.update('\0TARGETS\0')
-  for (const pkg of SKILL_TARGET_PACKAGES) {
-    h.update(pkg)
-    h.update('\0')
-    h.update(computeDirHash(join(root, 'packages', pkg, 'assets', 'skills')) ?? 'EMPTY')
-    h.update('\0')
-  }
-  return h.digest('hex')
-}
-
 function readJsonSafe(filePath) {
   if (!existsSync(filePath)) return null
   try {
@@ -396,21 +369,6 @@ function resolveConcurrency(override) {
   const cpus = os.availableParallelism?.() ?? os.cpus().length
   const memCap = Math.max(2, Math.floor(os.totalmem() / (1024 * 1024 * 1024)))
   return Math.max(1, Math.min(cpus, memCap, 16))
-}
-
-async function runCachedSyncSkills(root, cacheDir, noCache) {
-  const scriptPath = join(root, 'scripts', 'sync-skills.mjs')
-  if (!existsSync(scriptPath)) return { ran: false, skipped: true }
-  const cacheFile = join(cacheDir, 'sync-skills.json')
-  const beforeHash = computeSyncSkillsHash(root)
-  const cached = readJsonSafe(cacheFile)
-  if (!noCache && cached?.hash === beforeHash) {
-    return { ran: false, skipped: false }
-  }
-  await execNodeScript(scriptPath, root)
-  const afterHash = computeSyncSkillsHash(root)
-  writeJsonAtomic(cacheFile, { hash: afterHash })
-  return { ran: true, skipped: false }
 }
 
 /** 展开 --only 子集，自动包含其全部上游 workspace 依赖。 */
@@ -574,14 +532,9 @@ export async function runCachedBuild(options = {}) {
   const root = options.root ?? DEFAULT_ROOT
   const cacheDir = options.cacheDir ?? join(root, '.cache', 'build')
   const noCache = options.noCache ?? (process.env.BUILD_NO_CACHE === '1' || process.env.BUILD_NO_CACHE === 'true')
-  const skipSyncSkills = options.noSyncSkills ?? false
+  // `noSyncSkills` / `--no-sync-skills` retained as a harmless no-op after retiring sync-skills.mjs.
   const only = options.only ?? null
   const concurrency = resolveConcurrency(options.concurrency)
-
-  let syncSkills = { ran: false, skipped: true }
-  if (!skipSyncSkills) {
-    syncSkills = await runCachedSyncSkills(root, cacheDir, noCache)
-  }
 
   const allPackages = discoverWorkspacePackages(root)
   const packages = filterWithTransitiveDeps(allPackages, only)
@@ -714,7 +667,6 @@ export async function runCachedBuild(options = {}) {
     built: built.sort(),
     cached: cached.sort(),
     errors,
-    syncSkills,
     workersUsed: pool.getWorkerCount(),
     elapsedMs,
   }
@@ -742,12 +694,6 @@ async function main() {
     concurrency: optionValue(args, 'concurrency'),
   })
 
-  const skillNote = result.syncSkills.skipped
-    ? ''
-    : result.syncSkills.ran
-      ? ', sync:skills=ran'
-      : ', sync:skills=cached'
-
   if (!result.ok) {
     for (const e of result.errors) {
       process.stderr.write(`[cached-build] FAIL ${e.package}:\n${e.error}\n`)
@@ -759,7 +705,7 @@ async function main() {
   }
 
   process.stdout.write(
-    `[cached-build] ${result.total} packages: ${result.built.length} built, ${result.cached.length} cached${skillNote} (${result.elapsedMs}ms)\n`,
+    `[cached-build] ${result.total} packages: ${result.built.length} built, ${result.cached.length} cached (${result.elapsedMs}ms)\n`,
   )
 }
 

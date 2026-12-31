@@ -52,7 +52,7 @@
    - 包含 Cordis 插件包结构、Realm 隔离配置与安装器幂等性验收。
 3. **[Skill 架构与接入指南](./guides/skills-guide.md)** (`docs/guides/skills-guide.md`)
    - 遵循「知识与代码分离」（铁律 #2）核心原则。
-   - 规范 `.agents/skills/<name>/SKILL.md` 作为单一事实来源（SSOT）自动同步至各市场 Kit 的流水线。
+   - 规范交易运行时 Skill 仅置于插件包资产（`packages/base/assets/skills/` 与 `packages/kit-crypto/assets/skills/`）并通过 Cordis `SkillProvider` 加载，避免泄漏到全局或其他 harness。
 
 ---
 

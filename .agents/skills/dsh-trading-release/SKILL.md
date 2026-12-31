@@ -21,7 +21,7 @@ whenToUse: 用户明确请求 dsh-trading 发版、桌面发布、指定发布 r
 - private 的 `desktop/package.json` 与 `desktop/mygo/mygo.json` 不参与 changesets；管线向 `desktop/scripts/build-mygo-{mac,win}.sh` 传入 `--version "${{ github.ref_name }}"`，直接透传 `mygo build -version` 注入构建版本（不在 runner 中改写跟踪文件 `desktop/mygo/mygo.json`）。可在获授权的版本变更中对齐，不作强制手工步骤。
 - npm 由 `scripts/publish-npm.mjs` 按 workspace 拓扑序发布，已存在的 name@version 跳过；**跳过不证明内容一致，也不允许换代码复用已发布版本**。任何发布包内容变化需新版本。
 - 桌面产物经 GitHub Actions 构建，未配置 `MYGO_SIGN_IDENTITY` / `APPLE_*` secrets 时 macOS 产物默认 ad-hoc 签名、Windows NSIS 产物默认未签名，构建不失败；Developer ID 证书与公证凭据走可选 secret。机制、边界与恢复路径见 [桌面壳 macOS 代码签名与 TCC 身份](../../notes/implemented/process/2026-10-16-desktop-mac-code-signing.md)。token 仅放受控 secret，不进文件或日志。
-- 本技能位于 `.agents/skills/` 但被 `scripts/sync-skills.mjs` 排除，不进包分发资产；非平凡流程变化同步 Agent Note。
+- 本技能位于 `.agents/skills/`，是仓库维护者专用技能（交易运行时技能全部放在 `packages/base/assets/skills/` 与 `packages/kit-crypto/assets/skills/`，仅通过插件加载）；本技能不进 npm 包分发资产，非平凡流程变化同步 Agent Note。
 
 ## 0. 门禁与基线
 

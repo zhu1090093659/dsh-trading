@@ -1,58 +1,60 @@
-/**
- * kit-crypto skill provider：名册与按名分发。
- */
 import { describe, expect, it } from 'vitest'
 import { Config, provider, providerForSkills } from '../src/index.ts'
 
+const EXPECTED = ['crypto-instrument-analysis']
+
 describe('kit-crypto skill provider', () => {
-  it('list 返回全部候选（risk-checklist + instrument-analysis + indicator-authoring + trading-strategy-paradigms + knowledge-curation + trading-notes-setup），名字唯一', async () => {
+  it('operator verifies kit-crypto exposes only crypto-instrument-analysis with stripped frontmatter and paths', async () => {
+    // Given the bundled kit-crypto skill provider
     const list = await provider.list()
-    expect(list.map((c) => c.name)).toEqual([
-      'crypto-risk-checklist',
-      'crypto-instrument-analysis',
-      'indicator-authoring',
-      'trading-strategy-paradigms',
-      'knowledge-curation',
-      'trading-notes-setup',
-    ])
+
+    // When listing candidates and loading crypto-instrument-analysis
+    const skill = await provider.get({ name: 'crypto-instrument-analysis', provider: 'dsh-trading-crypto' } as never)
+
+    // Then only crypto-instrument-analysis is registered with frontmatter stripped, path, and directory resourceBase
+    expect(list.map((c) => c.name)).toEqual(EXPECTED)
+    expect(skill.name).toBe('crypto-instrument-analysis')
+    expect(skill.provider).toBe('dsh-trading-crypto')
+    expect(skill.source).toBe('bundled')
+    expect(skill.path?.endsWith('crypto-instrument-analysis/SKILL.md') || skill.path?.endsWith('crypto-instrument-analysis\\SKILL.md')).toBe(true)
+    expect(skill.resourceBase?.kind).toBe('directory')
+    expect(skill.content.startsWith('---')).toBe(false)
+    expect(skill.content).toContain('crypto_get_derivatives_history')
+    expect(skill.content).toContain('crypto_set_leverage')
+    expect(skill.content).not.toContain('合约下单未落地')
   })
 
-  it('get 按名分发：各个 skill 的 content 都真实可读', async () => {
-    for (const name of [
-      'crypto-risk-checklist',
-      'crypto-instrument-analysis',
-      'indicator-authoring',
-      'trading-strategy-paradigms',
-      'knowledge-curation',
-      'trading-notes-setup',
-    ]) {
-      const skill = await provider.get({ name, provider: 'dsh-trading-crypto' } as never)
-      expect(skill.name).toBe(name)
-      expect(skill.content.length).toBeGreaterThan(100)
-    }
-  })
-
-  it('get 未知名字回落 risk-checklist（防御）', async () => {
+  it('operator verifies unknown skill names fall back to the sole crypto candidate', async () => {
+    // Given a lookup request for a nonexistent skill name
+    // When calling provider.get directly
     const skill = await provider.get({ name: 'nonexistent' } as never)
-    expect(skill.name).toBe('crypto-risk-checklist')
+
+    // Then the defensive fallback returns crypto-instrument-analysis
+    expect(skill.name).toBe('crypto-instrument-analysis')
   })
 
-  it('providerForSkills 按白名单收窄：名单外 get 拒绝、未知名 fail-fast、缺省全量', async () => {
-    const scoped = providerForSkills(['crypto-instrument-analysis', 'trading-notes-setup'])
-    expect((await scoped.list()).map((c) => c.name)).toEqual(['crypto-instrument-analysis', 'trading-notes-setup'])
-    expect((await scoped.get({ name: 'crypto-instrument-analysis' } as never)).name).toBe('crypto-instrument-analysis')
-    await expect(scoped.get({ name: 'crypto-risk-checklist' } as never)).rejects.toThrow('not in whitelist')
+  it('operator verifies providerForSkills enforces whitelist, empty catalog, fail-fast unknown, and Config defaults', async () => {
+    // Given whitelist configs covering allowed, empty, unknown, and omitted skills
+    const scoped = providerForSkills(['crypto-instrument-analysis'])
+    const empty = providerForSkills([])
+    const parsedDefault = Config({ dryRun: true, liveTrading: false })
+    const parsedEmpty = Config({ skills: [] })
+
+    // When querying each view
+    const scopedList = await scoped.list()
+    const scopedSkill = await scoped.get({ name: 'crypto-instrument-analysis' } as never)
+    const emptyList = await empty.list()
+
+    // Then whitelist matches exact entries, empty hides all skills, unknown fails fast, and omitted keeps full provider
+    expect(scopedList.map((c) => c.name)).toEqual(['crypto-instrument-analysis'])
+    expect(scopedSkill.name).toBe('crypto-instrument-analysis')
+    expect(emptyList).toEqual([])
+    await expect(empty.get({ name: 'crypto-instrument-analysis' } as never)).rejects.toThrow('not in whitelist')
     expect(() => providerForSkills(['no-such-skill'])).toThrow('unknown skills in whitelist')
     expect(providerForSkills()).toBe(provider)
-  })
-
-  it('Config 缺席 skills 时保持全量目录（缺省不等于显式空名单）', async () => {
-    const parsed = Config({ dryRun: true, liveTrading: false })
-    expect(parsed.skills).toBeUndefined()
-    expect(providerForSkills(parsed.skills)).toBe(provider)
-
-    const empty = Config({ skills: [] })
-    expect(empty.skills).toEqual([])
-    expect(await providerForSkills(empty.skills).list()).toEqual([])
+    expect(parsedDefault.skills).toBeUndefined()
+    expect(providerForSkills(parsedDefault.skills)).toBe(provider)
+    expect(parsedEmpty.skills).toEqual([])
+    expect(await providerForSkills(parsedEmpty.skills).list()).toEqual([])
   })
 })

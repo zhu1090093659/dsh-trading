@@ -10,23 +10,23 @@ Status: implemented
 
 让挂载面与 persona 既有分工对齐（master 保持全量不动）：
 
-| 技能 | 大师 | 交易员 | 标的研究员 | 风险审查员 |
-|---|---|---|---|---|
-| company-analysis (base) | ✓ | | ✓ | |
-| content-insight (base，便携目录) | ✓ | | | |
-| dynamic-capabilities (base) | ✓ | | | |
-| crypto-instrument-analysis (kit-crypto) | ✓ | | ✓ | |
-| \<market\>-risk-checklist | ✓ | ✓ | | ✓ |
-| trading-strategy-paradigms | ✓ | ✓ | | |
-| indicator-authoring | ✓ | ✓ | | |
-| knowledge-curation | ✓ | | ✓ | |
-| trading-notes-setup（全员 persona 的 JOURNAL 块引用） | ✓ | ✓ | ✓ | ✓ |
+| 技能 | 所属包 | 大师 | 交易员 | 标的研究员 | 风险审查员 |
+|---|---|---|---|---|---|
+| trading-risk-checklist（含 6 市场 references） | base | ✓ | ✓ | | ✓ |
+| company-analysis | base | ✓ | | ✓ | |
+| trading-strategy-paradigms | base | ✓ | ✓ | | |
+| indicator-authoring | base | ✓ | ✓ | | |
+| weekly-trading-plan | base | ✓ | ✓ | | |
+| content-insight | base | ✓ | | | |
+| knowledge-curation | base | ✓ | | ✓ | |
+| trading-notes-setup（全员 persona 的 JOURNAL 块引用） | base | ✓ | ✓ | ✓ | ✓ |
+| crypto-instrument-analysis | kit-crypto | ✓ | | ✓ | |
 
-机制：
-- kit provider（kit-crypto/us/cn/hk）增加可选 `config.skills` 白名单：缺省（未配置）保持全量目录向后兼容；白名单含未知名 fail-fast 抛错，不静默缩面；白名单外的 `get` 拒绝分发（`providerForSkills` 导出供测试）。
-- base role-skills 同样配置化：master 全量对、instrument-researcher 仅 company-analysis、trader 与 risk-reviewer 不再挂该行。master 的「全量」= provider 当时注册的候选；content-insight 于 2026-10-12 补入候选，master 自动可见。
-- trader 与 master 共用 market contribution 的 traderRows（连接器行 + kit 行整块），而两者技能面不同：`presets.ts` 用 `connectorRowsOf` 把 kit 行从块尾拆出（找不到 kit 行即抛错，fail-conservative），trader 重写 kit 行注入白名单；master 保留整块原文（kit 行无 skills = 全量）。market 包契约与资产不动。
-- 研究员保留 knowledge-curation：交易会话守则要求分析者沉淀知识卡片（knowledge-curation 流程），研究员是主要知识生产角色。
+机制（2026-12-31 Plugin-Only SSOT 收口后）：
+- 全部 4 个角色均挂载 `@dshtrading/base/role-skills`：`master` 无白名单（全部 8 项），`trader` / `instrument-researcher` / `risk-reviewer` 通过 `config.skills` 白名单精确收窄。
+- `kit-crypto` 仅保留 `crypto-instrument-analysis`：`master` 无白名单，`instrument-researcher` 为 `['crypto-instrument-analysis']`，`trader` 与 `risk-reviewer` 显式置 `[]`（空面）。其余 5 个 market kit（`cn`/`us`/`hk`/`futures`/`global`）不再注册技能。
+- 白名单语义保持不变：缺席（`undefined`/`null`）= 全量、显式 `[]` = 空面、未知名 fail-fast 抛错。
+- 两个 provider 均解析 `SKILL.md` YAML frontmatter 并剥离正文前置元数据后再下发（同时提供 `path` 与目录级 `resourceBase`）。
 
 ## Alternatives considered
 

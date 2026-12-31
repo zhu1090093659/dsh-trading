@@ -18,8 +18,7 @@
  *    TRADING_UNSUPPORTED_INTERVAL 才换源；其它错误原样抛。无激活 provider 报
  *    TRADING_NO_PROVIDER，绝不返回空序列冒充「无数据」。
  *
- * fail-closed（与 `.agents/skills/weekly-trading-plan/scripts/kdas.py` 的 `kdas_lines`
- * 逐条对齐）：
+ * fail-closed 语义（与 KDAS 指标锚定口径一致）：
  * - **锚点被窗口截断**（窗口第一根的交易日 > 关键日）→ 真锚点不在数据内，任何数字都是
  *   错的 → 该线 `truncated=true` 且**不给 value**；
  * - **关键日未生效**（关键日 > 最新一根的交易日）→ 指标根本不输出该线 → 补一条

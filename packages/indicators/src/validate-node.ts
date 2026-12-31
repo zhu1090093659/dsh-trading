@@ -15,8 +15,7 @@ import { validateCustomIndicator, type ComputeRunner, type ValidationResult } fr
  * **信任边界（不要读成安全隔离）**：`node:vm` 不是安全边界——它只防**失控**
  * （死循环、同步卡死，由 timeout 熔断），不隔离文件系统、进程、网络与内存。
  * 因此本执行器只适用于**用户自己编写**的指标/策略源码（用户信任级 = 与 bash
- * 同级，见 dynamic-capabilities skill 的信任级声明）；**绝不**用于执行外部
- * 不可信输入。需要真正隔离时属于宿主 sandbox 面的能力，不在本仓实现。
+ * 同级）；**绝不**用于执行外部不可信输入。需要真正隔离时属于宿主 sandbox 面的能力，不在本仓实现。
  */
 export function runSourceInVmSandbox(
   computeSource: string,

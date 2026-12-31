@@ -1,69 +1,28 @@
 /**
- * kit-global skill provider：名册、按名分发与白名单收窄
- * （与 kit-futures/test 同口径；共享技能目录与 base role-skill 白名单必须对齐，
- * 少提供一项会在 apply 期 fail-fast，见 packages/base/src/presets.ts KIT_SKILLS）。
+ * kit-global skill migration contract: shared checklists now live in @dshtrading/base/role-skills;
+ * this package retains Config compatibility and registers zero duplicate skills.
  */
+import type { Context } from '@deepseek-ai/cordis'
 import { describe, expect, it } from 'vitest'
-import { Config, provider, providerForSkills } from '../src/index.ts'
+import { apply, Config, inject, name } from '../src/index.ts'
 
-const EXPECTED = [
-  'global-risk-checklist',
-  'indicator-authoring',
-  'trading-strategy-paradigms',
-  'knowledge-curation',
-  'trading-notes-setup',
-]
+describe('kit-global plugin contract', () => {
+  it('operator verifies kit-global keeps safe Config defaults and registers zero skills', () => {
+    // Given default and explicit-empty kit configs and a bare context
+    const parsedDefault = Config({ dryRun: true, liveTrading: false })
+    const parsedEmpty = Config({ skills: [] })
+    const ctx = {} as unknown as Context
 
-describe('kit-global skill provider', () => {
-  it('list 返回全部候选，名字唯一', async () => {
-    const list = await provider.list()
-    expect(list.map((c) => c.name)).toEqual(EXPECTED)
-  })
+    // When invoking apply(ctx, parsedDefault)
+    const result = apply(ctx, parsedDefault)
 
-  it('get 按名分发：各个 skill 的 content 都真实可读', async () => {
-    for (const name of EXPECTED) {
-      const skill = await provider.get({ name, provider: 'dsh-trading-global' } as never)
-      expect(skill.name).toBe(name)
-      expect(skill.content.length).toBeGreaterThan(100)
-    }
-  })
-
-  it('get 未知名字回落 risk-checklist（防御）', async () => {
-    const skill = await provider.get({ name: 'nonexistent' } as never)
-    expect(skill.name).toBe('global-risk-checklist')
-  })
-
-  it('providerForSkills 按白名单收窄：空名单不暴露、名单外 get 拒绝、未知名 fail-fast、缺省全量', async () => {
-    const scoped = providerForSkills(['global-risk-checklist', 'trading-notes-setup'])
-    expect((await scoped.list()).map((c) => c.name)).toEqual(['global-risk-checklist', 'trading-notes-setup'])
-    expect((await scoped.get({ name: 'trading-notes-setup' } as never)).name).toBe('trading-notes-setup')
-    const empty = providerForSkills([])
-    expect(await empty.list()).toEqual([])
-    await expect(empty.get({ name: 'global-risk-checklist' } as never)).rejects.toThrow('not in whitelist')
-    expect(() => providerForSkills(['no-such-skill'])).toThrow('unknown skills in whitelist')
-    expect(providerForSkills()).toBe(provider)
-  })
-
-  it('base role-skill 白名单可完整解析（trader / instrument-researcher / risk-reviewer 三套）', async () => {
-    for (const whitelist of [
-      ['global-risk-checklist', 'trading-strategy-paradigms', 'indicator-authoring', 'trading-notes-setup'],
-      ['knowledge-curation', 'trading-notes-setup'],
-      ['global-risk-checklist', 'trading-notes-setup'],
-    ]) {
-      expect(() => providerForSkills(whitelist)).not.toThrow()
-      const listed = (await providerForSkills(whitelist).list()).map((c) => c.name)
-      expect(listed).toHaveLength(whitelist.length)
-      expect([...listed].sort()).toEqual([...whitelist].sort())
-    }
-  })
-
-  it('Config 缺席 skills 时保持全量目录（缺省不等于显式空名单）', async () => {
-    const parsed = Config({ dryRun: true, liveTrading: false })
-    expect(parsed.skills).toBeUndefined()
-    expect(providerForSkills(parsed.skills)).toBe(provider)
-
-    const empty = Config({ skills: [] })
-    expect(empty.skills).toEqual([])
-    expect(await providerForSkills(empty.skills).list()).toEqual([])
+    // Then plugin metadata matches, skills are not injected, Config preserves dryRun/liveTrading/skills semantics, and apply is a no-op
+    expect(name).toBe('dsh-trading-global-kit')
+    expect(inject).toEqual([])
+    expect(parsedDefault.dryRun).toBe(true)
+    expect(parsedDefault.liveTrading).toBe(false)
+    expect(parsedDefault.skills).toBeUndefined()
+    expect(parsedEmpty.skills).toEqual([])
+    expect(result).toBeUndefined()
   })
 })

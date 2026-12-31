@@ -9,7 +9,6 @@ import type { EtfRescueHistory } from '@dshtrading/api'
 import { createApiKeyProvider } from '@dshtrading/api/connector-kit'
 import {
   createKitToolRegistrar,
-  createMarketSkillKit,
   DEFAULT_NEWS_LIMIT,
   DEFAULT_NEWS_WINDOW_HOURS,
   formatNewsToolResult,
@@ -17,7 +16,7 @@ import {
   registerKitNewsAggregator,
   resolveKitMarketData,
 } from '@dshtrading/base/kit-helpers'
-import { kitConfigSchema, registerSkillProvider, type KitConfig } from '@dshtrading/base/role-skills'
+import { kitConfigSchema, type KitConfig } from '@dshtrading/base/role-skills'
 import { createGetIndicatorsTool } from '@dshtrading/indicators/tool'
 import { aggregateNews, type AggregateNewsOptions } from './news.js'
 import { fetchCnFundamentals, renderCnFundamentals } from './fundamentals.js'
@@ -41,24 +40,12 @@ export async function fetchCnEtfRescue(symbol: string): Promise<EtfRescueHistory
   return sharedEtfRescueService.getEtfRescue(symbol)
 }
 
-const kit = createMarketSkillKit({
-  providerName: 'dsh-trading-cn',
-  skillsDirUrl: new URL('../assets/skills/', import.meta.url),
-  marketSkills: [{
-    name: 'cn-risk-checklist',
-    description: 'A 股交易风控检查清单：开仓前逐项核对 T+1 交收、涨跌停板与一字板流动性、ST/*ST 退市风险、融资融券门槛、限售与大宗折价。',
-    file: 'cn-risk-checklist.md',
-  }],
-})
-
-export const { provider, providerForSkills } = kit
 export type Config = KitConfig
 export const Config: Schema<Config> = kitConfigSchema()
-export const inject = ['skills', 'tools']
+export const inject = ['tools']
 export const name = 'dsh-trading-cn-kit'
 
-export function apply(ctx: Context, config: Config): void {
-  registerSkillProvider(ctx, config, providerForSkills)
+export function apply(ctx: Context, _config: Config): void {
   const readHithinkApiKey = createApiKeyProvider(ctx, { apiKeyRef: 'HITHINK_FINANCE_API_KEY' }, 'hithink')
   const registerOnce = createKitToolRegistrar(ctx, name)
   registerOnce(createGetNewsTool({ getSources: () => readKitNewsSources(ctx, 'cn') }))

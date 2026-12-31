@@ -46,7 +46,6 @@
     "patch-id:report": "node scripts/patch-id-gate.mjs --report",
     "patch-id:update": "node scripts/patch-id-gate.mjs --update",
     "release": "pnpm build && changeset publish",
-    "sync:skills": "node scripts/sync-skills.mjs",
     "test": "vitest run && vitest run --config scripts/vitest.config.ts --passWithNoTests",
     "test:audit": "node scripts/test-audit.mjs --check",
     "test:audit:report": "node scripts/test-audit.mjs --report",

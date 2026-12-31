@@ -19,7 +19,7 @@
 - 中栏视图注册表更新：`quote | strategy`（`workflow` 占位完成使命后移除；`knowledge` 由知识库任务追加）；
 - 新包 `packages/strategies`：策略契约类型 + 纯函数回测引擎 + 6 个参考范式策略（纯库、零运行时依赖、浏览器可打包，形态对齐 `packages/indicators`）；
 - `StrategyView` UI：策略目录 → 参数面板 → 回测结果（指标卡 + 权益曲线 + 交易明细）；
-- 策略知识 Skill 化：`.agents/skills/trading-strategy-paradigms/`（五段论 SOP，经 `scripts/sync-skills.mjs` 分发至 6 个市场 kit：crypto/us/cn/hk/futures/global）。
+- 策略知识 Skill 化：`packages/base/assets/skills/trading-strategy-paradigms/`（仅经 `@dshtrading/base/role-skills` 插件分发，涵盖 6 大内置策略与 5 个内置选股器）。
 
 **非目标（Out of scope）**
 
@@ -119,7 +119,7 @@ export interface StrategyDefinition {
 
 ### 3.5 Skill 层
 
-`.agents/skills/trading-strategy-paradigms/SKILL.md`（SSOT，五段论）：教 agent 讲解范式、跑回测、解读绩效与反方情景；明确「回测 ≠ 未来收益、不构成投资建议、实盘仍走闸门」。经 `scripts/sync-skills.mjs` 同步至 6 个 kit assets（crypto/us/cn/hk/futures/global）。
+`packages/base/assets/skills/trading-strategy-paradigms/SKILL.md`（插件内置 SSOT）：教 agent 讲解范式、查名册、跑回测/选股器、解读绩效与反方情景；明确「回测 ≠ 未来收益、不构成投资建议、实盘仍走闸门」。
 
 ## 4. 六个参考范式详表（实现指示）
 

@@ -10,7 +10,7 @@
  * - Key Day 存储值为 YYYYMMDD 数字（20000101..20991231，0 = 槽位未用，kd1..kd8）；
  * - 交易日取 K 线 openTime 的 UTC 日期——港股日 K 的 openTime 落在 HKT 零点
  *   （= 前一日 16:00Z），图表轴显示的本地日期与存储值可差一天，这是 compute 的
- *   既有口径（见 weekly-trading-plan skill 的 kdas.py 注释）；菜单的取日与锚定
+ *   既有口径（与 `kdas` 指标 `computeSource` 的 UTC 日锚定同源）；菜单的取日与锚定
  *   判定必须与 compute 同源（都用 UTC 日）；
  * - 锚定 = 第一根交易日 >= kd 的 K 线；多个 kd 同锚时 compute 去重只画一条，
  *   因此「点击已锚定的 K 线」语义是删除其存储 kd，而不是再添一条同锚线。

@@ -2,7 +2,7 @@
 
 > 状态：已全部交付并在交付态演进（含 Obsidian tag-hub 拓扑、两级检索、证伪下架与作者别名归一、bundle 单文件导入导出） · 2026-08-31 定稿交付
 > 决策：项目所有者（Mode 2） · 起草：agent 评审
-> 关联：[docs/design/strategy-tab.md](strategy-tab.md)（第二 Tab）、[`.agents/skills/content-insight/`](../../.agents/skills/content-insight/SKILL.md)（内容摄取管线 SSOT）、[docs/guides/skills-guide.md](../guides/skills-guide.md)
+> 关联：[docs/design/strategy-tab.md](strategy-tab.md)（第二 Tab）、[`packages/base/assets/skills/content-insight/`](../../packages/base/assets/skills/content-insight/SKILL.md)（内容摄取管线 SSOT）、[docs/guides/skills-guide.md](../guides/skills-guide.md)
 
 ## 1. 背景与决策
 
@@ -110,7 +110,7 @@ packages/knowledge/src/
 - `knowledge_delete`（2026-09-02 新增）：证伪下架——删除卡片并自动清理其他卡片指向它的 `related` 引用，输出回显被删卡片论点留痕；配套 knowledge-curation skill 的 Retraction SOP；
 - **两级检索**（2026-09-02 同日定稿）：`knowledge_graph` 作第一级返回主体（聚类键 = 卡片首个标签）全量分布，`knowledge_search { cluster }` 作第二级按主体钻取，`knowledge_get` 读全文——先主体后知识点，避免百卡级全库扫描。
 
-### 新 Skill：`.agents/skills/knowledge-curation/SKILL.md`（五段论）
+### 新 Skill：`packages/base/assets/skills/knowledge-curation/SKILL.md`（插件内置 SSOT）
 
 1. **目标与范围**：何时入库（用户说"沉淀/入库/收藏/记到知识库"，或完成一次 content-insight 分析后主动建议）；何时不动手（用户只要口头总结）。
 2. **前置依赖**：content-insight 已产出底稿与核查结论；无核查不入库（credibility 无依据）。
@@ -162,7 +162,7 @@ packages/knowledge/src/
 
 - [ ] `pnpm -r build` / `pnpm -r test` 全绿；validate 与 buildGraph 有确定性单测（含孤立节点、多 tag 去重边、related 悬空拒绝）
 - [ ] `knowledge_ingest`：合法入库 / 重复 URL 走 update 且 id 不变 / related 悬空被拒——三个用例齐
-- [ ] `knowledge-curation` skill 经 sync 出现在 6 个 kit assets（crypto/us/cn/hk/futures/global）；`pnpm sync:skills` 幂等
+- [ ] `knowledge-curation` skill 仅在 `@dshtrading/base` 插件包内维护并经 `role-skills` 分发（不在 `.agents/skills/` 泄漏，也不在 market kit 重复存放）
 - [ ] 中栏三 Tab「行情 | 策略 | 知识库」齐全；真实入库 ≥3 张卡片（含一条 related 链与共享 tag）后图谱 hover/click/过滤/搜索全部可用
 - [ ] headless 场景（无 webServer）行为对齐 #19 先例（工具注册不受影响，bridge 静默挂起）
 - [ ] Agent Note（feature）随 PR；Conventional Commits；**不得在 CHANGES_REQUESTED 状态下自行合并**
@@ -170,6 +170,6 @@ packages/knowledge/src/
 
 ## 9. 参考
 
-- `.agents/skills/content-insight/`（管线与卡片模板 SSOT）、`references/analysis-framework.md`（五维框架与立场红线）
+- `packages/base/assets/skills/content-insight/`（管线与卡片模板 SSOT）、`references/analysis-framework.md`（五维框架与立场红线）
 - `packages/indicators/src/{custom-fs,tool}.ts` 与 `client-ui-trading/src/index.ts` 的工具注册段（#22 定稿形态）——本设计的实现母版
 - `docs/guides/skills-guide.md`（SSOT 与 sync 机制）

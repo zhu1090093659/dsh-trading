@@ -1,68 +1,114 @@
+import { readFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
+import { parse as parseYaml } from 'yaml'
 import type { Context } from '@deepseek-ai/cordis'
 import Schema from '@deepseek-ai/schemastery'
 import { BUNDLED_SKILL_RANK, type SkillCandidate, type SkillProvider, type SkillResourceBase } from '@deepseek-ai/dsh-skill'
+
 export const name = 'dsh-trading-role-skills'
 export const inject = ['skills']
-const companyResourceBase = { kind: 'directory', path: fileURLToPath(new URL('../assets/skills/company-analysis/', import.meta.url)) } as const
-const flatResourceBase = { kind: 'directory', path: fileURLToPath(new URL('../assets/skills/', import.meta.url)) } as const
-const weeklyPlanResourceBase = { kind: 'directory', path: fileURLToPath(new URL('../assets/skills/weekly-trading-plan/', import.meta.url)) } as const
-const contentInsightResourceBase = { kind: 'directory', path: fileURLToPath(new URL('../assets/skills/content-insight/', import.meta.url)) } as const
-/** Concrete candidate: this provider always supplies resourceBase and a URL locator. */
-type RoleCandidate = SkillCandidate & { resourceBase: SkillResourceBase; locator: URL }
-const CANDIDATES: RoleCandidate[] = [
-  {
-    name: 'company-analysis',
-    description: '上市公司研究：先按价值驱动分类，再核验公告财报、财务质量、估值与反方情景；含周期股跨周期校准。',
+
+/** 技能文档前置 YAML frontmatter 的解析结果。 */
+export interface ParsedSkillDocument {
+  readonly name: string
+  readonly description: string
+  readonly whenToUse?: string
+  readonly content: string
+}
+
+const FRONTMATTER_RE = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/u
+
+/**
+ * 解析并剥离 SKILL.md 的 YAML frontmatter（单一真源，与官方 dsh-skill-office 同口径）。
+ * 缺失 frontmatter、缺少 name/description 或 YAML 语法非法时 fail-fast 抛错。
+ */
+export function parseSkillDocument(raw: string, filePath: string): ParsedSkillDocument {
+  const match = FRONTMATTER_RE.exec(raw)
+  if (match?.[1] === undefined) throw new Error(`Skill ${filePath} has no YAML frontmatter`)
+  const metadata: unknown = parseYaml(match[1])
+  if (typeof metadata !== 'object' || metadata === null) {
+    throw new Error(`Skill ${filePath} frontmatter must be a YAML object`)
+  }
+  const record = metadata as Record<string, unknown>
+  const skillName = typeof record.name === 'string' ? record.name.trim() : ''
+  const description = typeof record.description === 'string' ? record.description.trim() : ''
+  const whenToUse = typeof record.whenToUse === 'string' && record.whenToUse.trim().length > 0
+    ? record.whenToUse.trim()
+    : undefined
+  if (skillName.length === 0) throw new Error(`Skill ${filePath} frontmatter missing name`)
+  if (description.length === 0) throw new Error(`Skill ${filePath} frontmatter missing description`)
+  return {
+    name: skillName,
+    description,
+    ...(whenToUse !== undefined ? { whenToUse } : {}),
+    content: raw.slice(match[0].length).trim(),
+  }
+}
+
+/** 若正文含 YAML frontmatter 则剥离并返回纯正文，供合成测试夹具兼容。 */
+export function stripSkillFrontmatter(raw: string): string {
+  const match = FRONTMATTER_RE.exec(raw)
+  return match ? raw.slice(match[0].length).trim() : raw
+}
+
+/** @dshtrading/base 内置并仅经插件注册的 8 个跨市场/通用交易技能（按目录顺序）。 */
+export const BASE_SKILL_NAMES = [
+  'trading-risk-checklist',
+  'company-analysis',
+  'trading-strategy-paradigms',
+  'indicator-authoring',
+  'weekly-trading-plan',
+  'content-insight',
+  'knowledge-curation',
+  'trading-notes-setup',
+] as const
+
+/** Concrete candidate: this provider always supplies path, resourceBase, and a URL locator. */
+type RoleCandidate = SkillCandidate & { readonly path: string; readonly resourceBase: SkillResourceBase; readonly locator: URL }
+
+function loadBaseCandidate(skillName: string): RoleCandidate {
+  const skillDirUrl = new URL(`../assets/skills/${skillName}/`, import.meta.url)
+  const locator = new URL('SKILL.md', skillDirUrl)
+  const skillPath = fileURLToPath(locator)
+  const parsed = parseSkillDocument(readFileSync(locator, 'utf8'), skillPath)
+  if (parsed.name !== skillName) {
+    throw new Error(`Skill ${skillPath} frontmatter name "${parsed.name}" does not match directory "${skillName}"`)
+  }
+  return {
+    name: parsed.name,
+    description: parsed.description,
+    ...(parsed.whenToUse !== undefined ? { whenToUse: parsed.whenToUse } : {}),
     invocation: { modelInvocable: true, userInvocable: true },
     provider: name,
     source: 'bundled',
-    resourceBase: companyResourceBase,
+    path: skillPath,
+    resourceBase: { kind: 'directory', path: fileURLToPath(skillDirUrl) },
     rank: BUNDLED_SKILL_RANK,
-    locator: new URL('../assets/skills/company-analysis/SKILL.md', import.meta.url),
-  },
-  {
-    name: 'weekly-trading-plan',
-    description: '每周交易计划：把本周复盘、持仓与资金、消息与公告、facts/ 与知识库、假设档案合成下周计划，按交易模式 A/B、分市场策略与 KDAS 买点分层逐条过六道闸门，输出双向预案与失效条件。',
-    invocation: { modelInvocable: true, userInvocable: true },
-    provider: name,
-    source: 'bundled',
-    resourceBase: weeklyPlanResourceBase,
-    rank: BUNDLED_SKILL_RANK,
-    locator: new URL('../assets/skills/weekly-trading-plan/SKILL.md', import.meta.url),
-  },
-  {
-    name: 'dynamic-capabilities',
-    description: '一次性批量计算/跨标的聚合与可复用小工具的官方通路指南：0.1.7 宿主已移除 cordis_define/cordis_run 动态包，一次性需求用 bash 跑即弃脚本，可复用助手走官方 cordis preset + Plugin Manager 持久化插件；含优先关系与交易安全边界（禁止规避下单闸门）。',
-    invocation: { modelInvocable: true, userInvocable: true },
-    provider: name,
-    source: 'bundled',
-    resourceBase: flatResourceBase,
-    rank: BUNDLED_SKILL_RANK,
-    locator: new URL('../assets/skills/dynamic-capabilities.md', import.meta.url),
-  },
-  {
-    // 带 scripts/references/evals 的便携技能：随包分发整目录，resourceBase 指向目录本身，
-    // 会话才能按 skill 目录找到 python/js 管线入口（见 sync-skills 的 PORTABLE_SKILLS）。
-    name: 'content-insight',
-    description: '提取并总结 B 站视频或微信公众号文章；转写、深度报告和知识库入库按用户请求选择。其他网站使用当前可用的网页读取工具。',
-    invocation: { modelInvocable: true, userInvocable: true },
-    provider: name,
-    source: 'bundled',
-    resourceBase: contentInsightResourceBase,
-    rank: BUNDLED_SKILL_RANK,
-    locator: new URL('../assets/skills/content-insight/SKILL.md', import.meta.url),
-  },
-]
+    locator,
+  }
+}
+
+const CANDIDATES: RoleCandidate[] = BASE_SKILL_NAMES.map(loadBaseCandidate)
+
 export const provider: SkillProvider = {
   name,
   list: async () => CANDIDATES,
   async get(requested, _options) {
     const candidate = CANDIDATES.find(c => c.name === requested.name)
     if (!candidate) throw new Error(`Unknown role skill: ${requested.name}`)
-    return { name: candidate.name, description: candidate.description, invocation: candidate.invocation,
-      provider: name, source: 'bundled', resourceBase: candidate.resourceBase, content: await readFile(candidate.locator, 'utf8') }
+    const parsed = parseSkillDocument(await readFile(candidate.locator, 'utf8'), candidate.path)
+    return {
+      name: candidate.name,
+      description: parsed.description,
+      ...(parsed.whenToUse !== undefined ? { whenToUse: parsed.whenToUse } : {}),
+      invocation: candidate.invocation,
+      provider: name,
+      source: 'bundled',
+      path: candidate.path,
+      resourceBase: candidate.resourceBase,
+      content: parsed.content,
+    }
   },
 }
 // ── 市场 kit 共用的 Config 段 ───────────────────────────────────────────────────

@@ -75,8 +75,8 @@ master 委派边界如实声明：fork 子代理继承会话工具面（含下�
   在 GUI 里看到名册变化。默认预设 `master` 不受影响（`preset-ptc` 已不被任何默认
   引用）。副作用如实记录：`cordis` preset 是官方「让 Agent 帮我创建预设模式」入口与
   `cordis_inspect_*` / Plugin Manager 工具面的唯一载体（`dsh-client-ui-agent-preset`
-  仅在名册存在 id `cordis` 时渲染 Creator 按钮；见
-  [dynamic-capabilities](../../../skills/dynamic-capabilities/SKILL.md) 第 1 节）；禁用后
+  仅在名册存在 id `cordis` 时渲染 Creator 按钮；原 `dynamic-capabilities` 技能已于 2026-12-31 退役，见
+  [Skill 架构规范](2026-08-31-skills-architecture-specification.md)）；禁用后
   trading-web 不再有该通路，需要时删掉对应条目即可恢复。桌面壳重播种保留
   `cordis.patch.yml*`，升级 / 重装后该节仍在。
 - （2026-10-21）名册条目数补充：本仓另声明三个委派专用 preset（`dsh-trading-delegate-*`，角色行 +
