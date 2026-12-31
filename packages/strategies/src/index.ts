@@ -58,6 +58,22 @@ export {
   builtinScreenerRecord,
 } from './management.ts'
 export {
+  EMPTY_CHART_SIGNAL_CONFIG,
+  signalScopeKey,
+  sanitizeChartSignalBinding,
+  sanitizeChartSignalConfig,
+  resolveChartSignal,
+  defaultStrategyParams,
+  clampStrategyParams,
+  withGlobalChartSignal,
+  withSymbolChartSignal,
+  createMemoryChartSignalStore,
+  type ChartSignalBinding,
+  type ChartSignalConfig,
+  type EffectiveChartSignal,
+  type ChartSignalStore,
+} from './chart-signals.ts'
+export {
   createMemoryBuiltinTombstonesStore,
   type BuiltinTombstonesStore,
 } from './builtin-tombstones.ts'

@@ -1,4 +1,5 @@
 import * as React from 'react'
+import { fmtPrice } from './format.ts'
 import type { MarketLocaleKey } from './contract.ts'
 import { cx } from './ui-kit.tsx'
 import css from './marker-tooltip.module.css'
@@ -8,7 +9,8 @@ export interface SignalTooltipData {
   price: number
   reason: string
   time: number
-  trade?: { entryPrice: number; exitPrice: number; returnPercent: number; profit: number; holdingBars: number }
+  strategyName?: string | undefined
+  trade?: { entryPrice: number; exitPrice: number; returnPercent: number; profit: number; holdingBars: number } | undefined
 }
 
 export interface KnowledgeTooltipData {
@@ -59,7 +61,10 @@ export function MarkerTooltip({ x, y, containerWidth, containerHeight, signal, i
             <span className={css.indicatorDot} style={{ background: 'currentColor' }} aria-hidden="true" />
             <span>{t(signal.action === 'entry' ? 'tooltip.signal.entry' : 'tooltip.signal.exit')} · {signal.reason}</span>
           </div>
-          <div className={css.row}><span className={css.label}>{t('tooltip.label.price')}</span><span className={css.value}>{signal.price}</span></div>
+          {signal.strategyName !== undefined && (
+            <div className={css.row}><span className={css.label}>{t('tooltip.label.strategy')}</span><span className={css.value}>{signal.strategyName}</span></div>
+          )}
+          <div className={css.row}><span className={css.label}>{t('tooltip.label.price')}</span><span className={css.value}>{fmtPrice(signal.price)}</span></div>
           <div className={css.row}><span className={css.label}>{t('tooltip.label.time')}</span><span className={css.value}>{new Date(signal.time).toLocaleString()}</span></div>
           {signal.trade && (
             <>

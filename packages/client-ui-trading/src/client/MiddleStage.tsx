@@ -16,6 +16,9 @@ import { QuoteStage, type QuoteStageProps } from './QuoteStage.tsx'
 import { MultiQuoteStage } from './MultiQuoteStage.tsx'
 import type { MarketLocaleKey } from './contract.ts'
 import type { ChartState } from './chart-state.ts'
+import type { ChartSignalState } from './chart-signal-state.ts'
+import type { ChartSignalBinding } from '@dshtrading/strategies'
+import type { StrategyTranslate } from './chart-signal-compute.ts'
 import type { Observable, SelectionState, WatchlistGroupsState, Watchlists } from './store.ts'
 import type { IndicatorMarketScope } from '@dshtrading/indicators'
 import type { Instrument, MarketId } from './types.ts'
@@ -51,7 +54,13 @@ export interface MiddleStageInjected {
   hooks: {
     selection: Observable<SelectionState>
     chart: Observable<ChartState>
+    chartSignals?: Observable<ChartSignalState> | undefined
   }
+  setChartSignalGlobal?: ((binding: ChartSignalBinding) => void) | undefined
+  setChartSignalSymbol?: ((market: MarketId, symbol: string, binding: ChartSignalBinding) => void) | undefined
+  clearChartSignalSymbol?: ((market: MarketId, symbol: string) => void) | undefined
+  clearChartSignals?: (() => void) | undefined
+  tStrategy?: StrategyTranslate | undefined
   toggleIndicator: (id: string) => void
   setIndicatorParams: (id: string, params: Record<string, number>, scopeKey?: string) => void
   clearIndicatorSymbolParams?: (id: string, scopeKey: string) => void
@@ -78,7 +87,9 @@ export type MiddleStageProps =
   }
 
 export function MiddleStage({
-  t, useSelection, useChart, useWatchlists, useWatchlistGroups, selectInstrument,
+  t, useSelection, useChart, useChartSignals, setChartSignalGlobal, setChartSignalSymbol,
+  clearChartSignalSymbol, clearChartSignals, tStrategy,
+  useWatchlists, useWatchlistGroups, selectInstrument,
   toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible,
   setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId,
 }: MiddleStageProps) {
@@ -119,7 +130,7 @@ export function MiddleStage({
           quote 与 multi-quote 视图 = shell 内建（MiddleStage 直引——需要中栏全局
           selection/watchlists/指标动作面）；插件视图走 definition.render(props)。 */}
       {view === RESERVED_STAGE_VIEW_ID ? (
-        <QuoteStage {...({ t, useSelection, useChart, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId } as unknown as QuoteStageProps)} />
+        <QuoteStage {...({ t, useSelection, useChart, useChartSignals, setChartSignalGlobal, setChartSignalSymbol, clearChartSignalSymbol, clearChartSignals, tStrategy, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId } as unknown as QuoteStageProps)} />
       ) : view === MULTI_QUOTE_STAGE_VIEW_ID ? (
         <MultiQuoteStage
           t={t}

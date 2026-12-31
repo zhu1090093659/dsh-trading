@@ -16,7 +16,7 @@ import { BRIDGE_WRITE_ROUTES, resolveWriteRoute, type BridgeWriteRoute } from '.
 import { apply } from '../src/index.ts'
 import { createMemoryChartActivationStore, createMemoryCustomIndicatorStore } from '@dshtrading/indicators'
 import { createKnowledgeBundle, createMemoryKnowledgeCardStore, type KnowledgeCard } from '@dshtrading/knowledge'
-import { createMemoryBuiltinTombstonesStore, createMemoryCustomScreenerStore, createMemoryCustomStrategyStore } from '@dshtrading/strategies'
+import { createMemoryBuiltinTombstonesStore, createMemoryChartSignalStore, createMemoryCustomScreenerStore, createMemoryCustomStrategyStore } from '@dshtrading/strategies'
 import { createMemoryHoldingsStore } from '@dshtrading/holdings'
 import { createMemorySelectionStore, createMemoryWatchlistGroupsStore, createMemoryWatchlistStore } from '@dshtrading/watchlist'
 import { createMemoryMultiQuoteStore } from '../src/multi-quote-store.ts'
@@ -138,6 +138,18 @@ const CASES: readonly WriteCase[] = [
     run: async (call) => {
       refusedProtocol(await call('DELETE', '/chart/indicators'), /id is required/)
       okWrite(await call('DELETE', '/chart/indicators?id=rsi'), { removed: false })
+      return 1
+    },
+  },
+  {
+    name: 'DELETE /chart/signals 清除图表策略信号绑定',
+    method: 'DELETE',
+    pathname: '/chart/signals',
+    store: 'chart',
+    readSub: '/chart/signals',
+    run: async (call) => {
+      refusedProtocol(await call('DELETE', '/chart/signals?market=us'), /market and symbol must be supplied together/)
+      okWrite(await call('DELETE', '/chart/signals'))
       return 1
     },
   },
@@ -314,6 +326,21 @@ const CASES: readonly WriteCase[] = [
       refusedProtocol(await call('PUT', '/chart/indicators'), /requires string id/)
       refusedWrite(await call('PUT', '/chart/indicators', { id: 'no-such-indicator' }), 'TRADING_UNKNOWN_INDICATOR')
       okWrite(await call('PUT', '/chart/indicators', { id: 'rsi' }))
+      return 1
+    },
+  },
+  {
+    name: 'PUT /chart/signals 设置图表策略信号绑定',
+    method: 'PUT',
+    pathname: '/chart/signals',
+    store: 'chart',
+    readSub: '/chart/signals',
+    run: async (call) => {
+      refusedProtocol(await call('PUT', '/chart/signals', { strategyId: 42 }), /strategyId must be string or null/)
+      refusedWrite(await call('PUT', '/chart/signals', { strategyId: 'no-such-strategy' }), 'TRADING_UNKNOWN_STRATEGY')
+      refusedWrite(await call('PUT', '/chart/signals', { market: 'us' }), 'TRADING_INVALID_SCOPE')
+      refusedWrite(await call('PUT', '/chart/signals', { enabled: true, strategyId: null }), 'TRADING_SIGNAL_STRATEGY_REQUIRED')
+      okWrite(await call('PUT', '/chart/signals', { strategyId: 'ema-crossover', enabled: true }))
       return 1
     },
   },
@@ -533,6 +560,7 @@ async function makeWiredCtx(emitted: string[]): Promise<{ registered: Route[] }>
     store: createMemoryCustomStrategyStore(),
     tombstones: createMemoryBuiltinTombstonesStore(),
     screenerStore: createMemoryCustomScreenerStore(),
+    chartSignals: createMemoryChartSignalStore(),
   })
   ctx.provide('tradingWatchlist', {
     store: createMemoryWatchlistStore(),

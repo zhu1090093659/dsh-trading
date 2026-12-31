@@ -2799,6 +2799,32 @@
     ],
     "outputForm": "object"
   },
+  "@dshtrading/strategies#strategy_activate": {
+    "file": "packages/strategies/src/chart-signal-tools.ts",
+    "params": [
+      {
+        "name": "strategyId",
+        "type": "string",
+        "required": true
+      },
+      {
+        "name": "paramsJson",
+        "type": "string",
+        "required": false
+      },
+      {
+        "name": "market",
+        "type": "string",
+        "required": false
+      },
+      {
+        "name": "symbol",
+        "type": "string",
+        "required": false
+      }
+    ],
+    "outputForm": "object"
+  },
   "@dshtrading/strategies#strategy_author": {
     "file": "packages/strategies/src/plugin.ts",
     "params": [
@@ -2865,6 +2891,22 @@
       },
       {
         "name": "paramsJson",
+        "type": "string",
+        "required": false
+      }
+    ],
+    "outputForm": "object"
+  },
+  "@dshtrading/strategies#strategy_deactivate": {
+    "file": "packages/strategies/src/chart-signal-tools.ts",
+    "params": [
+      {
+        "name": "market",
+        "type": "string",
+        "required": false
+      },
+      {
+        "name": "symbol",
         "type": "string",
         "required": false
       }

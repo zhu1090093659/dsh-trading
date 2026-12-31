@@ -10,6 +10,10 @@ import { effectiveInstanceParams, symbolScopeKey, type IndicatorMarketScope, typ
 import type { Instrument, MarketId } from './types.ts'
 import { createSelectionStore, createWatchlistGroupsStore, createWatchlistSortStore, createWatchlistStore } from './store.ts'
 import { createChartStateStore } from './chart-state.ts'
+import { createChartSignalStateStore } from './chart-signal-state.ts'
+import { wireHostChartSignalSync } from './host-chart-signal-sync.ts'
+import { strategyRoster } from './strategy-roster.ts'
+import type { ChartSignalBinding } from '@dshtrading/strategies'
 import { indicators, unmarkCustomIndicator } from './indicator-registry.ts'
 import { customIndicatorLoader } from './indicator-load.ts'
 import { stageViews } from './stage-views.ts'
@@ -60,6 +64,7 @@ const resolveSlotLabel = (label: unknown): string | undefined =>
 
 export function apply(ctx: ClientContext): void {
   const t = ctx.locale.bind(NS)
+  const tStrategy = ctx.locale.bind('dshtrading.strategies' as never) as unknown as (key: string, params?: Record<string, unknown>) => string
   ctx.effect(() => ctx.locale.register(NS, { zh, en }), 'dsh-trading-market: dictionaries')
 
   const selection = createSelectionStore()
@@ -67,6 +72,7 @@ export function apply(ctx: ClientContext): void {
   const watchlistGroups = createWatchlistGroupsStore()
   const watchlistSort = createWatchlistSortStore()
   const chart = createChartStateStore(indicators)
+  const chartSignals = createChartSignalStateStore()
   const sessions = ctx.sessions as unknown as ISessions
 
   const uiWorkspace = (): WorkspaceNavigation | undefined => ctx.get('uiWorkspace', false) as unknown as WorkspaceNavigation | undefined
@@ -111,10 +117,18 @@ export function apply(ctx: ClientContext): void {
   })
 
   void customIndicatorLoader.load()
-  subscribeTradingBridgeReady(() => customIndicatorLoader.bridgeReady())
-  subscribeTradingEvents({ indicators: () => customIndicatorLoader.reload() })
+  void strategyRoster.load()
+  subscribeTradingBridgeReady(() => {
+    customIndicatorLoader.bridgeReady()
+    void strategyRoster.bridgeReady()
+  })
+  subscribeTradingEvents({
+    indicators: () => customIndicatorLoader.reload(),
+    strategies: () => { void strategyRoster.reload() },
+  })
   wireHostWatchlistSync({ watchlists, selection, groups: watchlistGroups })
   wireHostChartSync({ chart })
+  wireHostChartSignalSync({ chartSignals })
 
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay', id: 'dshtrading-market-dock', order: 10, locale: NS,
@@ -258,7 +272,12 @@ export function apply(ctx: ClientContext): void {
   ctx.slots.inject('shell.overlay', () => ctx.slots.register({
     name: 'shell.overlay', id: 'dshtrading-quote-pane', order: 50, locale: NS,
     inject: () => ({
-      hooks: { selection, chart, watchlists, watchlistGroups },
+      hooks: { selection, chart, chartSignals, watchlists, watchlistGroups },
+      setChartSignalGlobal: (binding: ChartSignalBinding) => chartSignals.setGlobal(binding),
+      setChartSignalSymbol: (m: MarketId, sym: string, binding: ChartSignalBinding) => chartSignals.setSymbol(m, sym, binding),
+      clearChartSignalSymbol: (m: MarketId, sym: string) => chartSignals.clearSymbol(m, sym),
+      clearChartSignals: () => chartSignals.clearAll(),
+      tStrategy,
       selectInstrument: (inst: Instrument) => selection.select(inst),
       toggleIndicator: (id: string) => chart.togglePreset(id),
       setIndicatorParams: (id: string, params: Record<string, number>, scopeKey?: string) => chart.setParams(id, params, scopeKey),

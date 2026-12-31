@@ -59,6 +59,11 @@ import { residentPollMs } from './quote-budget.ts'
 import { NewsFeedPane } from './NewsFeedPane.tsx'
 import { MarkerTooltip } from './MarkerTooltip.tsx'
 import { createMarkerStateStore } from './marker-state.ts'
+import { SignalPicker } from './SignalPicker.tsx'
+import { createChartSignalStateStore, type ChartSignalState } from './chart-signal-state.ts'
+import { strategyRoster } from './strategy-roster.ts'
+import { computeChartSignalMarkers, localizeStrategyName, type StrategyTranslate } from './chart-signal-compute.ts'
+import { resolveChartSignal, type ChartSignalBinding } from '@dshtrading/strategies'
 import { isAnnouncementSource } from './news-source.ts'
 import { INTERVAL_LOCALE_KEY, deriveFiveDaySlice, resolveDisplayName } from './chart-shared.ts'
 import { readBoolFlag, useEscapeKey, writeBoolFlag } from './ui-kit.tsx'
@@ -82,7 +87,6 @@ const RATIO_TIER_KEY: Record<FiveDayTier, MarketLocaleKey> = {
   lt1: 'volumeRatio.tier.lt1', lt2: 'volumeRatio.tier.lt2', lt3: 'volumeRatio.tier.lt3',
   gte3: 'volumeRatio.tier.gte3', baseline: 'volumeRatio.tier.baseline', noPrior: 'volumeRatio.tier.noPrior',
 }
-const CURRENCY_SYMBOL: Record<MarketId, string> = { cn: '¥', hk: 'HK$', us: '$', crypto: '$', futures: '¥', global: '$' }
 const VALID_MARKETS = new Set<string>(['crypto', 'us', 'cn', 'hk', 'futures', 'global'])
 const TAB_WRAP_STYLE = { flex: 1, minHeight: 0, overflow: 'hidden', display: 'flex', flexDirection: 'column' as const }
 
@@ -134,11 +138,22 @@ export function aggregateKnowledgeMarkers(
 
 const subscribeIndicatorLoad = (listener: () => void): (() => void) => customIndicatorLoader.subscribe(listener)
 const readIndicatorLoadFailure = (): IndicatorLoadFailure | null => customIndicatorLoader.failure()
+const fallbackChartSignalStore = createChartSignalStateStore()
+const useFallbackChartSignals: UseStoreState<ChartSignalState> = selector => {
+  const snapshot = useSyncExternalStore(fallbackChartSignalStore.subscribe, fallbackChartSignalStore.getSnapshot)
+  return selector(snapshot)
+}
 
 export interface QuoteStageProps extends GuiApprovalContextProps {
   t: Translate
   useSelection: UseStoreState<SelectionState>
   useChart: UseStoreState<ChartState>
+  useChartSignals?: UseStoreState<ChartSignalState> | undefined
+  setChartSignalGlobal?: ((binding: ChartSignalBinding) => void) | undefined
+  setChartSignalSymbol?: ((market: MarketId, symbol: string, binding: ChartSignalBinding) => void) | undefined
+  clearChartSignalSymbol?: ((market: MarketId, symbol: string) => void) | undefined
+  clearChartSignals?: (() => void) | undefined
+  tStrategy?: StrategyTranslate | undefined
   toggleIndicator: (id: string) => void
   setIndicatorParams: (id: string, params: Record<string, number>, scopeKey?: string) => void
   clearIndicatorSymbolParams?: (id: string, scopeKey: string) => void
@@ -161,7 +176,9 @@ function inferMarketFromSymbol(symbol?: string): MarketId | undefined {
 type StageTab = 'chart' | 'derivatives' | 'fundamentals' | 'news' | 'announcements'
 
 export function QuoteStage({
-  t, useSelection, useChart, toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams,
+  t, useSelection, useChart, useChartSignals = useFallbackChartSignals,
+  setChartSignalGlobal, setChartSignalSymbol, clearChartSignalSymbol, clearChartSignals, tStrategy,
+  toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams,
   setIndicatorVisible, setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId,
 }: QuoteStageProps) {
   const instrument = useSelection(value => value.instrument)
@@ -208,6 +225,9 @@ export function QuoteStage({
   const [hoverIndex, setHoverIndex] = useState<number | null>(null)
   const [pickerOpen, setPickerOpen] = useState(false)
   const [editingIndicator, setEditingIndicator] = useState<string | null>(null)
+  const [signalPickerOpen, setSignalPickerOpen] = useState(false)
+  const signalConfig = useChartSignals(state => state.config)
+  const rosterSnapshot = useSyncExternalStore(strategyRoster.subscribe, strategyRoster.getSnapshot)
   const applicableInstances = useMemo(
     () => selectApplicableInstances(visibleInstances, market, chartInterval),
     [visibleInstances, market, chartInterval],
@@ -452,6 +472,8 @@ export function QuoteStage({
 
   const closeRangeMode = useCallback(() => { setRangeMode(false); setRangeSelection(null) }, [])
   useEscapeKey(rangeMode, closeRangeMode)
+  const closeSignalPicker = useCallback(() => setSignalPickerOpen(false), [])
+  useEscapeKey(signalPickerOpen, closeSignalPicker)
 
   const [fiveDayDays, setFiveDayDays] = useState<number>(FIVE_DAY_DEFAULT_DAYS)
   const stepFiveDayDays = useCallback((delta: -1 | 1): void => { setFiveDayDays(c => clampFiveDayDays(c + delta)) }, [])
@@ -562,29 +584,59 @@ export function QuoteStage({
 
   const allDefinitions = useMemo(() => availableDefinitions(indicators.list(), market), [rosterVersion, market])
 
-  const signalMarkers = useMemo<readonly ChartSignalMarkerInput[] | undefined>(() => {
-    if (bars.length < 30) return undefined
-    const cur = CURRENCY_SYMBOL[activeMarket]
-    const k12 = 2 / 13
-    const k26 = 2 / 27
-    let ema12 = bars[0]?.close ?? 0
-    let ema26 = ema12
-    const signals: ChartSignalMarkerInput[] = []
-    let prevDiff: number | null = null
-    for (let i = 0; i < bars.length; i++) {
-      const bar = bars[i]
-      if (!bar) continue
-      ema12 = bar.close * k12 + ema12 * (1 - k12)
-      ema26 = bar.close * k26 + ema26 * (1 - k26)
-      const diff = ema12 - ema26
-      if (i >= 26 && prevDiff !== null) {
-        if (prevDiff <= 0 && diff > 0) signals.push({ time: bar.time, action: 'entry', price: bar.close, reason: t('marker.signal.entryReason', { cur, price: fmtPrice(bar.close) }) })
-        else if (prevDiff >= 0 && diff < 0) signals.push({ time: bar.time, action: 'exit', price: bar.close, reason: t('marker.signal.exitReason', { cur, price: fmtPrice(bar.close) }) })
-      }
-      prevDiff = diff
+  const effectiveSignal = useMemo(
+    () => resolveChartSignal(signalConfig, market, symbol),
+    [signalConfig, market, symbol],
+  )
+  const activeStrategy = useMemo(
+    () => (effectiveSignal.strategyId !== null ? rosterSnapshot.strategies.find(s => s.id === effectiveSignal.strategyId) : undefined),
+    [rosterSnapshot.strategies, effectiveSignal.strategyId],
+  )
+  const activeStrategyTitle = useMemo(
+    () => (activeStrategy !== undefined ? localizeStrategyName(activeStrategy, tStrategy) : undefined),
+    [activeStrategy, tStrategy],
+  )
+  const activeCustomRecord = useMemo(
+    () => (activeStrategy !== undefined ? rosterSnapshot.records.find(r => r.id === activeStrategy.id) : undefined),
+    [rosterSnapshot.records, activeStrategy],
+  )
+  const signalParamsKey = useMemo(
+    () => JSON.stringify(Object.entries(effectiveSignal.params).sort(([a], [b]) => a.localeCompare(b))),
+    [effectiveSignal.params],
+  )
+  const signalActive = chartInterval !== FIVE_DAY_INTERVAL && effectiveSignal.enabled && activeStrategy !== undefined && seriesKlines !== null && seriesKlines.length > 0
+  const signalComputeKey = signalActive && activeStrategy !== undefined
+    ? `${activeMarket}:${symbol ?? ''}:${chartInterval}:${activeStrategy.id}:${signalParamsKey}:${activeCustomRecord?.computeSource ?? 'builtin'}`
+    : ''
+  const [signalOutput, setSignalOutput] = useState<{
+    key: string
+    markers: readonly ChartSignalMarkerInput[] | undefined
+    error: string | null
+  }>({ key: '', markers: undefined, error: null })
+  const signalGenRef = useRef(0)
+
+  useEffect(() => {
+    const gen = ++signalGenRef.current
+    if (!signalActive || activeStrategy === undefined || activeStrategyTitle === undefined || seriesKlines === null) {
+      return
     }
-    return signals.length > 0 ? signals : undefined
-  }, [bars, t, activeMarket])
+    let cancelled = false
+    void computeChartSignalMarkers({
+      klines: seriesKlines,
+      strategy: activeStrategy,
+      customRecord: activeCustomRecord,
+      params: effectiveSignal.params,
+      strategyName: activeStrategyTitle,
+      tStrategy,
+    }).then(result => {
+      if (cancelled || gen !== signalGenRef.current) return
+      setSignalOutput({ key: signalComputeKey, markers: result.markers, error: result.error })
+    })
+    return () => { cancelled = true }
+  }, [signalActive, signalComputeKey, seriesKlines, activeStrategy, activeCustomRecord, effectiveSignal.params, activeStrategyTitle, tStrategy])
+
+  const signalMarkers = signalActive && signalOutput.key === signalComputeKey ? signalOutput.markers : undefined
+  const signalComputeError = signalActive && signalOutput.key === signalComputeKey ? signalOutput.error : null
 
   const knowledgeMarkers = useMemo(() => aggregateKnowledgeMarkers(newsItems, bars, t), [newsItems, bars, t])
 
@@ -620,13 +672,18 @@ export function QuoteStage({
     ['quote.low', fmtPrice(readoutCandle?.low)],
     ['quote.volume', fmtCompact(readoutCandle?.volume, numLocale)],
   ]
-  const toolbarToggles: Array<{ key: MarketLocaleKey; active: boolean; title?: MarketLocaleKey; onClick: () => void }> = [
+  const leadingToggles: Array<{ key: MarketLocaleKey; active: boolean; title?: MarketLocaleKey; onClick: () => void }> = [
     { key: 'trade.toggle', active: tradeDeskOpen, onClick: () => setTradeDeskOpen(o => { writeBoolFlag(TRADE_DESK_OPEN_KEY, !o); return !o }) },
     { key: 'orderbook.toggle', active: orderbookOpen, onClick: () => setOrderbookOpen(o => { writeBoolFlag(ORDERBOOK_OPEN_KEY, !o); return !o }) },
-    { key: 'marker.signal.toggle', active: markerState.showSignals, title: 'marker.signal.toggleTitle', onClick: () => markerStore.toggleSignals() },
+  ]
+  const trailingToggles: Array<{ key: MarketLocaleKey; active: boolean; title?: MarketLocaleKey; onClick: () => void }> = [
     { key: 'marker.knowledge.toggle', active: markerState.showKnowledgeEvents, title: 'marker.knowledge.toggleTitle', onClick: () => markerStore.toggleKnowledgeEvents() },
     { key: 'quote.rangeStats', active: rangeMode, title: 'quote.rangeStatsHint', onClick: () => setRangeMode(o => { if (o) setRangeSelection(null); return !o }) },
   ]
+  const signalButtonActive = effectiveSignal.enabled && activeStrategy !== undefined
+  const signalButtonText = signalButtonActive && activeStrategyTitle !== undefined
+    ? t('signal.button.active', { name: activeStrategyTitle })
+    : t('marker.signal.toggle')
 
   return (
     <div className={css.root} data-dshtrading-quote-stage="">
@@ -695,7 +752,66 @@ export function QuoteStage({
             ))}
           </div>
           <div className={css.toolbarActions}>
-            {toolbarToggles.map(btn => (
+            {leadingToggles.map(btn => (
+              <button
+                key={btn.key}
+                type="button"
+                className={css.pickerButton}
+                data-active={btn.active ? 'true' : undefined}
+                aria-pressed={btn.active}
+                title={btn.title ? t(btn.title) : undefined}
+                onClick={btn.onClick}
+              >
+                {t(btn.key)}
+              </button>
+            ))}
+            <div className={css.indicatorAnchor}>
+              <button
+                type="button"
+                className={`${css.pickerButton} ${css.signalButton}`}
+                data-active={signalButtonActive ? 'true' : undefined}
+                aria-expanded={signalPickerOpen}
+                aria-haspopup="dialog"
+                title={t('marker.signal.toggleTitle')}
+                onClick={() => setSignalPickerOpen(o => !o)}
+              >
+                <span className={css.signalButtonLabel}>{signalButtonText}</span>
+              </button>
+              {signalPickerOpen && (
+                <SignalPicker
+                  key={symbolScopeKey(market, symbol)}
+                  t={t}
+                  tStrategy={tStrategy}
+                  strategies={rosterSnapshot.strategies}
+                  rosterLoaded={rosterSnapshot.loaded}
+                  rosterError={rosterSnapshot.error}
+                  computeError={signalComputeError}
+                  effective={effectiveSignal}
+                  chartInterval={chartInterval}
+                  scopeKey={symbolScopeKey(market, symbol)}
+                  symbolLabel={symbol}
+                  onRetryRoster={() => { void strategyRoster.reload() }}
+                  onApplyBinding={(binding, onlyCurrentSymbol) => {
+                    if (onlyCurrentSymbol) setChartSignalSymbol?.(market, symbol, binding)
+                    else setChartSignalGlobal?.(binding)
+                  }}
+                  onTurnOff={onlyCurrentSymbol => {
+                    if (onlyCurrentSymbol) {
+                      setChartSignalSymbol?.(market, symbol, {
+                        enabled: false,
+                        strategyId: effectiveSignal.strategyId,
+                        params: effectiveSignal.params,
+                      })
+                    } else {
+                      clearChartSignals?.()
+                    }
+                  }}
+                  onResetSymbol={() => { clearChartSignalSymbol?.(market, symbol) }}
+                  onClose={closeSignalPicker}
+                />
+              )}
+            </div>
+            {trailingToggles.map(btn => (
               <button
                 key={btn.key}
                 type="button"
@@ -779,7 +895,7 @@ export function QuoteStage({
                   rangeSelectionMode={rangeMode}
                   selection={rangeSelection}
                   onRangeSelect={setRangeSelection}
-                  signalMarkers={markerState.showSignals ? signalMarkers : undefined}
+                  signalMarkers={signalMarkers}
                   knowledgeMarkers={markerState.showKnowledgeEvents ? knowledgeMarkers : undefined}
                   onMarkerHover={setMarkerHover}
                   markerTexts={markerTexts}

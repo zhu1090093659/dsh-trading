@@ -54,6 +54,14 @@ export interface ChartSignalMarkerInput {
   readonly action: 'entry' | 'exit'
   readonly price: number
   readonly reason: string
+  readonly strategyName?: string | undefined
+  readonly trade?: {
+    readonly entryPrice: number
+    readonly exitPrice: number
+    readonly returnPercent: number
+    readonly profit: number
+    readonly holdingBars: number
+  } | undefined
 }
 
 export interface ChartKnowledgeMarkerInput {

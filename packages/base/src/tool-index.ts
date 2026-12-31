@@ -46,7 +46,7 @@ export const FAMILIES: Readonly<Record<string, FamilyMeta>> = {
   watchlist: { label: '自选股', whenToUse: '增删改查用户自选行与分组，或在 GUI 中栏切换当前标的' },
   holdings: { label: '统一资产台账', whenToUse: '任何涉及持仓、仓位、敞口、复盘的任务——先读台账再谈别的' },
   indicator: { label: '图表指标', whenToUse: '挂载/隐藏/自研图表指标，或查看指标参数 schema' },
-  strategy: { label: '策略与回测', whenToUse: '策略清单、自定义策略落地、纯函数引擎回测' },
+  strategy: { label: '策略与回测', whenToUse: '策略清单、自定义策略落地、纯函数引擎回测、图表买卖信号挂载与解除' },
   screener: { label: '选股器', whenToUse: '横截面筛选（全市场扫描某条件），非单标的研判' },
   knowledge: { label: '知识库', whenToUse: '检索/读取/沉淀知识卡片，或看主题图谱' },
   tasks: { label: '定时任务', whenToUse: '创建、列出、手动运行、修改或删除定时任务' },

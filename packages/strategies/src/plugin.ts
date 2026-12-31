@@ -21,6 +21,9 @@ import type { BuiltinTombstonesStore } from './builtin-tombstones.ts'
 import { isBuiltinStrategyId, isBuiltinScreenerId } from './management.ts'
 import { createFileCustomScreenerStore } from './custom-screener-fs.ts'
 import type { CustomScreenerRecord, CustomScreenerStore } from './custom-screener.ts'
+import { createFileChartSignalStore } from './chart-signals-fs.ts'
+import type { ChartSignalStore } from './chart-signals.ts'
+import { createChartSignalTools, createStrategyActivateTool, createStrategyDeactivateTool } from './chart-signal-tools.ts'
 import { compileStrategySource } from './validate.ts'
 import { nodeScreenerEvaluateRunner, validateCustomStrategyNode, validateCustomScreenerNode } from './validate-node.ts'
 import type { BacktestResult, Kline, StrategyDefinition, StrategyHorizon, StrategyParamSpec } from './types.ts'
@@ -29,6 +32,8 @@ import type { ScreenerColumnSpec, ScreenerDefinition } from './screeners/types.t
 export { createFileCustomStrategyStore }
 export { createFileBuiltinTombstonesStore }
 export { createFileCustomScreenerStore }
+export { createFileChartSignalStore }
+export { createChartSignalTools, createStrategyActivateTool, createStrategyDeactivateTool }
 export { isBuiltinStrategyId, isBuiltinScreenerId } from './management.ts'
 export { validateCustomStrategyNode, validateCustomScreenerNode } from './validate-node.ts'
 
@@ -54,10 +59,14 @@ export function defaultScreenerStorePath(): string {
   return path.join(dshHomeDir(), 'strategies', 'custom-screeners.json')
 }
 
+export function defaultChartSignalsStorePath(): string {
+  return path.join(dshHomeDir(), 'strategies', 'chart-signals.json')
+}
+
 export const TRADING_STRATEGIES_KEY = 'tradingStrategies'
 
 export interface TradingEventsPublisher {
-  emit(store: 'strategies'): void
+  emit(store: 'strategies' | 'chart'): void
 }
 
 function eventsOf(ctx: Context): TradingEventsPublisher | undefined {
@@ -327,6 +336,7 @@ export function createStrategyAuthorTool(options: StrategyAuthorToolOptions) {
 export interface StrategyListToolOptions {
   store: CustomStrategyStore
   tombstones?: BuiltinTombstonesStore
+  chartSignals?: ChartSignalStore | undefined
 }
 
 export function createStrategyListTool(options: StrategyListToolOptions) {
@@ -364,7 +374,14 @@ export function createStrategyListTool(options: StrategyListToolOptions) {
           summary: record.summary,
           createdAt: record.createdAt,
         }))
-      return JSON.stringify({ ok: true, paradigms, custom, deleted: deleted.filter(id => isBuiltinStrategyId(id)) })
+      const chartSignals = options.chartSignals !== undefined ? await options.chartSignals.get() : undefined
+      return JSON.stringify({
+        ok: true,
+        paradigms,
+        custom,
+        deleted: deleted.filter(id => isBuiltinStrategyId(id)),
+        ...(chartSignals !== undefined ? { chartSignals } : {}),
+      })
     },
   })
 }
@@ -804,22 +821,26 @@ export function apply(ctx: Context): void {
   const store = createFileCustomStrategyStore(defaultStorePath())
   const tombstones = createFileBuiltinTombstonesStore(defaultTombstonesStorePath())
   const screenerStore = createFileCustomScreenerStore(defaultScreenerStorePath())
-  new StrategiesStoreService(ctx, { store, tombstones, screenerStore })
+  const chartSignals = createFileChartSignalStore(defaultChartSignalsStorePath())
+  new StrategiesStoreService(ctx, { store, tombstones, screenerStore, chartSignals })
 
   ctx.inject(['tools'] as never, (toolCtx) => {
     const tools = (toolCtx as unknown as { tools?: { register(t: unknown): void; get(name: string): unknown } }).tools
     if (!tools || typeof tools.register !== 'function') return
 
     const events = () => eventsOf(ctx)?.emit('strategies')
+    const chartEvents = () => eventsOf(ctx)?.emit('chart')
     const register = (tool: ReturnType<typeof defineTool>) => {
       registerToolIfAbsent(tools, tool)
     }
 
     register(createStrategyAuthorTool({ store, tombstones, onWritten: () => events() }))
-    register(createStrategyListTool({ store, tombstones }))
+    register(createStrategyListTool({ store, tombstones, chartSignals }))
     register(createStrategyBacktestTool({ store, tombstones, marketData: createMarketDataResolver(ctx) }))
     register(createStrategyDeleteTool({ store, tombstones, onDeleted: () => events() }))
     register(createStrategyResetTool({ store, tombstones, onReset: () => events() }))
+    register(createStrategyActivateTool({ store, tombstones, chartSignals, onWritten: () => chartEvents() }))
+    register(createStrategyDeactivateTool({ chartSignals, onWritten: () => chartEvents() }))
     register(createScreenerAuthorTool({ store: screenerStore, tombstones, onWritten: () => events() }))
     register(createScreenerDeleteTool({ store: screenerStore, tombstones, onDeleted: () => events() }))
     register(createScreenerResetTool({ store: screenerStore, tombstones, onReset: () => events() }))
@@ -1147,14 +1168,21 @@ export class StrategiesStoreService extends Service {
   readonly store: CustomStrategyStore
   readonly tombstones: BuiltinTombstonesStore
   readonly screenerStore: CustomScreenerStore
+  readonly chartSignals: ChartSignalStore
   constructor(
     ctx: Context,
-    deps: { store: CustomStrategyStore; tombstones: BuiltinTombstonesStore; screenerStore: CustomScreenerStore },
+    deps: {
+      store: CustomStrategyStore
+      tombstones: BuiltinTombstonesStore
+      screenerStore: CustomScreenerStore
+      chartSignals: ChartSignalStore
+    },
     serviceName: string = TRADING_STRATEGIES_KEY,
   ) {
     super(ctx, serviceName)
     this.store = deps.store
     this.tombstones = deps.tombstones
     this.screenerStore = deps.screenerStore
+    this.chartSignals = deps.chartSignals
   }
 }

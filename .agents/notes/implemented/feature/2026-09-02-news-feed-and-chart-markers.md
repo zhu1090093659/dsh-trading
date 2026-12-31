@@ -14,10 +14,10 @@ Status: implemented
 
 ### #41 K 线信号/事件标记
 
-- **架构决策**: 策略信号标记采用浏览器端即时回测模式（当前阶段为数据管线占位，signalMarkers/knowledgeMarkers 定义为 undefined）。
-- **渲染**: 使用 lightweight-charts v5 的 `setMarkers()` API，在 CandlestickSeries 上叠加：绿色↑箭头（买入 B）/ 红色↓箭头（卖出 S）/ 蓝色圆点（知识事件 📌）。
-- **状态管理**: `marker-state.ts` 独立于 `chart-state.ts`，仅持久化布尔开关到 localStorage，回测结果为内存态。
-- **Tooltip**: MarkerTooltip 组件提供信号详情（价格/原因/持仓结果）和知识事件详情（标题/可信度）。
+- **策略信号（已演进）**：原占位方案已由 [图表策略信号 Host SSOT 与 Agent 投屏联动](2026-12-31-chart-signal-host-ssot.md) 取代——策略绑定改为 host SSOT（`<dshHome>/strategies/chart-signals.json` + `/chart/signals` + `strategy_activate`/`strategy_deactivate` + SSE `'chart'` 同步），前端通过 `SignalPicker` 与 `chart-signal-compute.ts` 跑 `@dshtrading/strategies` 真实回测。
+- **渲染**: 使用 lightweight-charts v5 的 `setMarkers()` API，在 CandlestickSeries 上叠加：绿色↑箭头（买入）/ 红色↓箭头（卖出）/ 蓝色圆点（知识事件）。
+- **状态管理**: `marker-state.ts` 仅持久化知识事件开关到 localStorage；策略信号绑定迁至 `chart-signal-state.ts`（host-SSOT 镜像）。
+- **Tooltip**: MarkerTooltip 组件提供信号详情（策略名/价格/原因/持仓盈亏结果）和知识事件详情（标题/可信度）。
 
 ## 涉及文件
 

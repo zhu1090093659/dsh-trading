@@ -107,6 +107,17 @@ describe('QuoteStage 渲染作用域', () => {
     expect(counters.chart - before).toBe(0)
   })
 
+  it('用户开关策略信号选择器弹窗时不重渲染图表', async () => {
+    // Given 图表已挂载完成
+    const view = await mount()
+    const before = counters.chart
+    // When 点击工具栏「信号」按钮打开再关闭弹窗
+    fireEvent.click(view.getByText('marker.signal.toggle'))
+    fireEvent.click(view.getByText('marker.signal.toggle'))
+    // Then memo 化后的图表零重渲染
+    expect(counters.chart - before).toBe(0)
+  })
+
   it('图表真正消费的 props 变化仍然重渲染（memo 不吞更新）', async () => {
     const view = await mount()
     const before = counters.chart

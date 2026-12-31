@@ -72,6 +72,8 @@
 .pickerButton:hover { background: var(--dsw-futu-bg-surface-hover); }
 .pickerButton[aria-expanded='true'] { background: var(--dsw-futu-bg-surface-active); }
 .pickerButton[data-active='true'] { color: var(--dsw-futu-accent-text); border-color: var(--dsw-futu-accent-border); background: var(--dsw-futu-accent-subtle); }
+.signalButton { max-width: 180px; }
+.signalButtonLabel { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pickerBackdrop { position: fixed; inset: 0; z-index: 39; }
 .pickerPanel {
   position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 320px; max-height: min(420px, 60vh);
@@ -80,6 +82,8 @@
   background: var(--dsw-futu-bg-surface); box-shadow: var(--dsw-futu-shadow-lg); font-size: 12px;
 }
 .pickerTitle { font-weight: 600; margin-bottom: 2px; }
+.pickerHeaderRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.pickerHeaderActions { display: flex; align-items: center; gap: 4px; }
 .pickerGroup { display: flex; flex-direction: column; }
 .pickerGroupTitle { font-size: 11px; color: var(--dsw-futu-text-muted); margin: 6px 0 2px; }
 .pickerLoadFailure {

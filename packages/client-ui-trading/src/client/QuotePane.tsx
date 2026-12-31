@@ -21,6 +21,9 @@ import { MiddleStage } from './MiddleStage.tsx'
 import type { MiddleStageProps } from './MiddleStage.tsx'
 import type { Observable, SelectionState, WatchlistGroupsState, Watchlists } from './store.ts'
 import type { ChartState } from './chart-state.ts'
+import type { ChartSignalState } from './chart-signal-state.ts'
+import type { ChartSignalBinding } from '@dshtrading/strategies'
+import type { StrategyTranslate } from './chart-signal-compute.ts'
 import type { IndicatorMarketScope } from '@dshtrading/indicators'
 import type { Instrument, MarketId } from './types.ts'
 import css from './quote-pane.module.css'
@@ -29,9 +32,15 @@ export interface QuotePaneInjected {
   hooks: {
     selection: Observable<SelectionState>
     chart: Observable<ChartState>
+    chartSignals?: Observable<ChartSignalState> | undefined
     watchlists: Observable<Watchlists>
     watchlistGroups: Observable<WatchlistGroupsState>
   }
+  setChartSignalGlobal?: ((binding: ChartSignalBinding) => void) | undefined
+  setChartSignalSymbol?: ((market: MarketId, symbol: string, binding: ChartSignalBinding) => void) | undefined
+  clearChartSignalSymbol?: ((market: MarketId, symbol: string) => void) | undefined
+  clearChartSignals?: (() => void) | undefined
+  tStrategy?: StrategyTranslate | undefined
   selectInstrument: (instrument: Instrument) => void
   toggleIndicator: (id: string) => void
   setIndicatorParams: (id: string, params: Record<string, number>, scopeKey?: string) => void
@@ -73,7 +82,9 @@ function sessionListHookOf(props: QuotePaneProps): SessionListHook {
 
 export function QuotePane(props: QuotePaneProps) {
   const {
-    t, useSelection, useChart, useWatchlists, useWatchlistGroups, selectInstrument,
+    t, useSelection, useChart, useChartSignals, setChartSignalGlobal, setChartSignalSymbol,
+    clearChartSignalSymbol, clearChartSignals, tStrategy,
+    useWatchlists, useWatchlistGroups, selectInstrument,
     toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible,
     setIndicatorScope, removeIndicator, deleteIndicator,
   } = props
@@ -184,7 +195,9 @@ export function QuotePane(props: QuotePaneProps) {
       {/* MiddleStage 的 slot 运行时面（viewRequest 等）在面板场景不需要，
           只取 t/两个 store hook 与指标动作。 */}
       <MiddleStage {...({
-        t, useSelection, useChart, useWatchlists, useWatchlistGroups, selectInstrument,
+        t, useSelection, useChart, useChartSignals, setChartSignalGlobal, setChartSignalSymbol,
+        clearChartSignalSymbol, clearChartSignals, tStrategy,
+        useWatchlists, useWatchlistGroups, selectInstrument,
         toggleIndicator, setIndicatorParams, clearIndicatorSymbolParams, setIndicatorVisible,
         setIndicatorScope, removeIndicator, deleteIndicator, guiSessionId,
       } as MiddleStageProps)} />

@@ -75,7 +75,7 @@ describe('host 平面工具族接线（真实 registry）', () => {
     // 能力包新增工具同批可见（G3/G4/G5/G7）。
     expect(names).toEqual(expect.arrayContaining([
       'routing_get', 'instruments_search',
-      'strategy_list', 'screener_list', 'screener_run', 'strategy_backtest',
+      'strategy_list', 'screener_list', 'screener_run', 'strategy_backtest', 'strategy_activate', 'strategy_deactivate',
       'watchlist_list', 'watchlist_group_create', 'watchlist_group_rename', 'watchlist_group_delete', 'watchlist_group_assign',
       'fx_get', 'holdings_list',
     ]))

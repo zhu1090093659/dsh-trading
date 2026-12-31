@@ -11,9 +11,9 @@ import type { ChartActivationStore, CustomIndicatorRecord, CustomIndicatorStore,
 import { carryInstanceExtras, clampActivationParams, createMemoryChartActivationStore, createMemoryCustomIndicatorStore, defaultActivationInstance, resolveIndicatorSpec, sanitizeApplyScope, sanitizeInstance, symbolScopeKey, withHiddenScopes } from '@dshtrading/indicators'
 import type { KnowledgeCard, KnowledgeCardStore, KnowledgeImportEntry, KnowledgeImportMode } from '@dshtrading/knowledge'
 import { createMemoryKnowledgeCardStore, parseKnowledgeBundle, planKnowledgeImport } from '@dshtrading/knowledge'
-import type { BuiltinTombstonesStore, CustomScreenerRecord, CustomScreenerStore, CustomStrategyRecord, CustomStrategyStore } from '@dshtrading/strategies'
-import { createMemoryBuiltinTombstonesStore, createMemoryCustomScreenerStore, createMemoryCustomStrategyStore, isBuiltinScreenerId, isBuiltinStrategyId } from '@dshtrading/strategies'
-import { validateCustomScreenerNode, validateCustomStrategyNode } from '@dshtrading/strategies/plugin'
+import type { BuiltinTombstonesStore, ChartSignalConfig, ChartSignalStore, CustomScreenerRecord, CustomScreenerStore, CustomStrategyRecord, CustomStrategyStore, StrategyDefinition } from '@dshtrading/strategies'
+import { EMPTY_CHART_SIGNAL_CONFIG, clampStrategyParams, createMemoryBuiltinTombstonesStore, createMemoryChartSignalStore, createMemoryCustomScreenerStore, createMemoryCustomStrategyStore, defaultStrategyParams, isBuiltinScreenerId, isBuiltinStrategyId, sanitizeChartSignalConfig, signalScopeKey, withGlobalChartSignal, withSymbolChartSignal } from '@dshtrading/strategies'
+import { resolveStrategyDefinition, validateCustomScreenerNode, validateCustomStrategyNode } from '@dshtrading/strategies/plugin'
 import type { SelectionStore, WatchlistGroup, WatchlistGroupsStore, WatchlistInstrument, WatchlistStore, WatchlistsMap } from '@dshtrading/watchlist'
 import { createMemorySelectionStore, createMemoryWatchlistGroupsStore, createMemoryWatchlistStore, normalizePinnedKey, WATCHLIST_SEEDS, watchlistRowKey } from '@dshtrading/watchlist'
 import type { Holding, HoldingCurrency, HoldingMarket, NewHolding, NewHoldingInput } from '@dshtrading/holdings'
@@ -87,7 +87,7 @@ export interface BridgeHost {
   marketRegistry?: MarketDataRegistryLike | undefined
   customIndicatorsStore?: CustomIndicatorStore; chartActivationsStore?: ChartActivationStore
   knowledgeStore?: KnowledgeCardStore; strategyStore?: CustomStrategyStore
-  tombstonesStore?: BuiltinTombstonesStore; screenerStore?: CustomScreenerStore
+  tombstonesStore?: BuiltinTombstonesStore; screenerStore?: CustomScreenerStore; chartSignalsStore?: ChartSignalStore
   watchlistStore?: WatchlistStore; groupsStore?: WatchlistGroupsStore; selectionStore?: SelectionStore
   multiQuoteStore?: MultiQuoteStore; holdingsStore?: HoldingsStoreLike
   fetchFxRates?: FxRatesFetcher | undefined; fetchEtfRescue?: EtfRescueFetcher | undefined
@@ -128,6 +128,12 @@ export interface GuiOrderBody {
 export interface CustomIndicatorsWire { ok: true; indicators: CustomIndicatorRecord[] }
 export interface ChartActivationsWire { ok: true; instances: IndicatorInstance[] }
 export interface ChartActivationRejectedWire { ok: false; code: 'TRADING_UNKNOWN_INDICATOR' | 'TRADING_INVALID_SCOPE'; message: string }
+export interface ChartSignalsWire { ok: true; config: ChartSignalConfig }
+export interface ChartSignalRejectedWire {
+  ok: false
+  code: 'TRADING_INVALID_SCOPE' | 'TRADING_UNKNOWN_STRATEGY' | 'TRADING_STRATEGY_DELETED' | 'TRADING_SIGNAL_STRATEGY_REQUIRED'
+  message: string
+}
 export interface KnowledgeCardsWire { ok: true; cards: readonly KnowledgeCard[] }
 export interface KnowledgeImportWire {
   ok: boolean; created: number; updated: number; skipped: number; dropped: number; invalid: number; remapped: number
@@ -259,6 +265,7 @@ export function createBridgeHost(services: {
     strategyStore: services.strategyStore ?? createMemoryCustomStrategyStore(),
     tombstonesStore: services.tombstonesStore ?? createMemoryBuiltinTombstonesStore(),
     screenerStore: services.screenerStore ?? createMemoryCustomScreenerStore(),
+    chartSignalsStore: services.chartSignalsStore ?? createMemoryChartSignalStore(),
     watchlistStore: services.watchlistStore ?? createMemoryWatchlistStore(),
     groupsStore: services.groupsStore ?? createMemoryWatchlistGroupsStore(),
     selectionStore: services.selectionStore ?? createMemorySelectionStore(),
@@ -1171,6 +1178,139 @@ export class TradingBridge {
     return { ok: true, imported: true }
   }
 
+  async chartSignals(): Promise<ChartSignalsWire> {
+    return {
+      ok: true,
+      config: this.host.chartSignalsStore
+        ? await this.host.chartSignalsStore.get()
+        : sanitizeChartSignalConfig(EMPTY_CHART_SIGNAL_CONFIG),
+    }
+  }
+
+  async putChartSignal(body: unknown): Promise<ChartSignalsWire | ChartSignalRejectedWire> {
+    const store = this.host.chartSignalsStore
+    const raw = (body ?? {}) as {
+      enabled?: unknown
+      strategyId?: unknown
+      params?: unknown
+      market?: unknown
+      symbol?: unknown
+      clearSymbol?: unknown
+    }
+    const market = readTrimmedString(raw.market)
+    const symbol = readTrimmedString(raw.symbol)
+    if ((market !== '') !== (symbol !== '')) {
+      return {
+        ok: false,
+        code: 'TRADING_INVALID_SCOPE',
+        message: `market and symbol must be supplied together (or neither) — got market=${JSON.stringify(market)}, symbol=${JSON.stringify(symbol)}`,
+      }
+    }
+    const scope = market !== '' && symbol !== '' ? signalScopeKey(market, symbol) : undefined
+
+    if (raw.clearSymbol === true) {
+      if (scope === undefined) {
+        return { ok: false, code: 'TRADING_INVALID_SCOPE', message: 'clearSymbol requires both market and symbol' }
+      }
+      if (store === undefined) return { ok: true, config: sanitizeChartSignalConfig(EMPTY_CHART_SIGNAL_CONFIG) }
+      const config = await store.update(cur => withSymbolChartSignal(cur, scope, undefined))
+      return { ok: true, config }
+    }
+
+    const currentConfig = store !== undefined ? await store.get() : sanitizeChartSignalConfig(EMPTY_CHART_SIGNAL_CONFIG)
+    const existing = scope !== undefined ? currentConfig.symbolBindings?.[scope] : currentConfig.global
+    const strategyStore = this.host.strategyStore ?? createMemoryCustomStrategyStore()
+
+    let targetStrategyId: string | null = null
+    let definition: StrategyDefinition | undefined
+    if (raw.strategyId !== undefined) {
+      if (raw.strategyId === null) {
+        targetStrategyId = null
+      } else if (typeof raw.strategyId === 'string') {
+        const trimmed = raw.strategyId.trim()
+        if (trimmed === '') {
+          targetStrategyId = null
+        } else {
+          definition = await resolveStrategyDefinition(strategyStore, trimmed, { tombstones: this.host.tombstonesStore })
+          if (definition === undefined) {
+            const deleted = this.host.tombstonesStore !== undefined ? await this.host.tombstonesStore.list() : []
+            if (deleted.includes(trimmed)) {
+              return { ok: false, code: 'TRADING_STRATEGY_DELETED', message: `strategy ${JSON.stringify(trimmed)} is deleted — restore it via strategy_reset first` }
+            }
+            return { ok: false, code: 'TRADING_UNKNOWN_STRATEGY', message: `unknown strategy id ${JSON.stringify(trimmed)} — built-in paradigms and authored custom ids only` }
+          }
+          targetStrategyId = definition.id
+        }
+      } else {
+        throw new BridgeProtocolError(400, 'chart signal strategyId must be string or null')
+      }
+    } else {
+      targetStrategyId = existing?.strategyId ?? null
+      if (targetStrategyId !== null) {
+        definition = await resolveStrategyDefinition(strategyStore, targetStrategyId, { tombstones: this.host.tombstonesStore })
+      }
+    }
+
+    const enabled = typeof raw.enabled === 'boolean' ? raw.enabled : targetStrategyId !== null
+    if (enabled && targetStrategyId === null) {
+      return { ok: false, code: 'TRADING_SIGNAL_STRATEGY_REQUIRED', message: 'enabled=true requires a valid strategyId' }
+    }
+
+    let params: Record<string, number>
+    if (targetStrategyId === null) {
+      params = {}
+    } else if (isPlainObj(raw.params)) {
+      const overrides: Record<string, number> = {}
+      for (const [k, v] of Object.entries(raw.params)) {
+        if (typeof v === 'number' && Number.isFinite(v)) overrides[k] = v
+      }
+      params = clampStrategyParams(definition?.params, overrides)
+    } else if (existing?.strategyId === targetStrategyId) {
+      params = clampStrategyParams(definition?.params, existing.params)
+    } else {
+      params = definition !== undefined ? defaultStrategyParams(definition.params) : {}
+    }
+
+    const binding = { enabled, strategyId: targetStrategyId, params }
+    if (store === undefined) {
+      const config = scope !== undefined
+        ? withSymbolChartSignal(currentConfig, scope, binding)
+        : withGlobalChartSignal(currentConfig, binding)
+      return { ok: true, config }
+    }
+    const config = await store.update(cur => (
+      scope !== undefined
+        ? withSymbolChartSignal(cur, scope, binding)
+        : withGlobalChartSignal(cur, binding)
+    ))
+    return { ok: true, config }
+  }
+
+  async removeChartSignal(market?: string, symbol?: string): Promise<ChartSignalsWire> {
+    const m = readTrimmedString(market)
+    const s = readTrimmedString(symbol)
+    if ((m !== '') !== (s !== '')) {
+      throw new BridgeProtocolError(400, 'delete chart signal: market and symbol must be supplied together')
+    }
+    const store = this.host.chartSignalsStore
+    if (store === undefined) return { ok: true, config: sanitizeChartSignalConfig(EMPTY_CHART_SIGNAL_CONFIG) }
+    if (m !== '' && s !== '') {
+      const scope = signalScopeKey(m, s)
+      const config = await store.update(cur => (
+        cur.global.enabled
+          ? withSymbolChartSignal(cur, scope, {
+            enabled: false,
+            strategyId: cur.symbolBindings?.[scope]?.strategyId ?? null,
+            params: cur.symbolBindings?.[scope]?.params ?? {},
+          })
+          : withSymbolChartSignal(cur, scope, undefined)
+      ))
+      return { ok: true, config }
+    }
+    await store.set(EMPTY_CHART_SIGNAL_CONFIG)
+    return { ok: true, config: await store.get() }
+  }
+
   async selection(): Promise<{ ok: boolean; instrument: WatchlistInstrument | null }> {
     return { ok: true, instrument: this.host.selectionStore ? (await this.host.selectionStore.get()).instrument : null }
   }
@@ -1324,6 +1464,7 @@ const postReset = (pathname: string, label: string, run: (bridge: TradingBridge,
 export const BRIDGE_WRITE_ROUTES: readonly BridgeWriteRoute[] = [
   delId('/indicators/custom', ['indicators'], 'delete custom indicator', (b, id) => b.deleteCustomIndicator(id)),
   delId('/chart/indicators', ['chart'], 'delete chart activation', (b, id) => b.removeChartActivation(id)),
+  wr('DELETE', '/chart/signals', ['chart'], ({ bridge, search }) => bridge.removeChartSignal(search.get('market') ?? undefined, search.get('symbol') ?? undefined)),
   delId('/strategies/custom', ['strategies'], 'delete custom strategy', (b, id) => b.deleteCustomStrategy(id)),
   delId('/strategies/screeners', ['strategies'], 'delete screener', (b, id) => b.deleteCustomScreener(id)),
   wr('DELETE', '/trade/order', [], ({ bridge, search, signal }) => {
@@ -1350,6 +1491,7 @@ export const BRIDGE_WRITE_ROUTES: readonly BridgeWriteRoute[] = [
   wr('PUT', '/selection', ['selection'], ({ bridge, body }) => bridge.putSelection(body)),
   wr('PUT', '/multi-quote', [], ({ bridge, body }) => bridge.putMultiQuote(body)),
   wr('PUT', '/chart/indicators', ['chart'], ({ bridge, body }) => bridge.putChartActivation(body)),
+  wr('PUT', '/chart/signals', ['chart'], ({ bridge, body }) => bridge.putChartSignal(body)),
   wr('PUT', '/holdings', ['holdings'], ({ bridge, body }) => bridge.updateHolding(body)),
   wr('PUT', '/strategies/custom', ['strategies'], ({ bridge, body }) => bridge.saveCustomStrategy(body)),
   wr('PUT', '/strategies/screeners', ['strategies'], ({ bridge, body }) => bridge.saveCustomScreener(body)),
@@ -1396,6 +1538,7 @@ const GET_ROUTES: Record<string, GetHandler> = {
   '/trade/fills': (b, s) => b.tradeFills(s.get('market') ?? ''),
   '/indicators/custom': b => b.customIndicators(),
   '/chart/indicators': b => b.chartActivations(),
+  '/chart/signals': b => b.chartSignals(),
   '/knowledge/cards': b => b.knowledgeCards(),
   '/holdings': b => b.holdings(),
   '/fx': (b, s) => b.fx(s.get('base') ?? 'USD'),

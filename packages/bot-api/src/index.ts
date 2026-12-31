@@ -8,7 +8,7 @@ import { dshHomeDir } from '@dshtrading/dsh-home'
 import type { TradingEventsService } from '@dshtrading/eventbus'
 import { createFileChartActivationStore, createFileCustomIndicatorStore, seedDefaultChartActivations } from '@dshtrading/indicators/plugin'
 import { createFileKnowledgeCardStore } from '@dshtrading/knowledge/plugin'
-import { createFileBuiltinTombstonesStore, createFileCustomScreenerStore, createFileCustomStrategyStore } from '@dshtrading/strategies/plugin'
+import { createFileBuiltinTombstonesStore, createFileChartSignalStore, createFileCustomScreenerStore, createFileCustomStrategyStore } from '@dshtrading/strategies/plugin'
 import { createFileSelectionStore, createFileWatchlistGroupsStore, createFileWatchlistStore } from '@dshtrading/watchlist/plugin'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import path from 'node:path'
@@ -86,10 +86,11 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
   const holdingsStore = holdingsSvc?.store
   const fetchFxRates: import('./bridge.ts').FxRatesFetcher | undefined = holdingsSvc?.fx ? (base: string) => holdingsSvc.fx!.getRates(base) : undefined
 
-  const strategiesSvc = serviceGet<{ store?: import('@dshtrading/strategies').CustomStrategyStore; tombstones?: import('@dshtrading/strategies').BuiltinTombstonesStore; screenerStore?: import('@dshtrading/strategies').CustomScreenerStore }>('tradingStrategies')
+  const strategiesSvc = serviceGet<{ store?: import('@dshtrading/strategies').CustomStrategyStore; tombstones?: import('@dshtrading/strategies').BuiltinTombstonesStore; screenerStore?: import('@dshtrading/strategies').CustomScreenerStore; chartSignals?: import('@dshtrading/strategies').ChartSignalStore }>('tradingStrategies')
   const strategyStore = strategiesSvc?.store ?? createFileCustomStrategyStore(homePath('strategies', 'custom.json'))
   const strategyTombstones = strategiesSvc?.tombstones ?? createFileBuiltinTombstonesStore(homePath('strategies', 'builtin-tombstones.json'))
   const screenerStore = strategiesSvc?.screenerStore ?? createFileCustomScreenerStore(homePath('strategies', 'custom-screeners.json'))
+  const chartSignalsStore = strategiesSvc?.chartSignals ?? createFileChartSignalStore(homePath('strategies', 'chart-signals.json'))
 
   const watchlistSvc = serviceGet<{ store?: import('@dshtrading/watchlist').WatchlistStore; selection?: import('@dshtrading/watchlist').SelectionStore; groups?: import('@dshtrading/watchlist').WatchlistGroupsStore }>('tradingWatchlist')
   const watchlistStore = watchlistSvc?.store ?? createFileWatchlistStore(homePath('watchlists.json'))
@@ -121,7 +122,7 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
       router: webCtx.get('tradingMarketRouter', false) as { activeProvider(m: string): string | undefined } | undefined,
       legacy: market => webCtx.get(MARKET_SERVICE_KEYS[market]) as MarketDataService | undefined,
       customIndicatorsStore, chartActivationsStore, knowledgeStore, strategyStore, tombstonesStore: strategyTombstones,
-      screenerStore, watchlistStore, groupsStore, selectionStore, multiQuoteStore, holdingsStore, fetchFxRates,
+      screenerStore, chartSignalsStore, watchlistStore, groupsStore, selectionStore, multiQuoteStore, holdingsStore, fetchFxRates,
       newsRegistry: webCtx.get('tradingNewsRegistry', false) as import('./bridge.ts').TradingNewsRegistryLike | undefined,
       newsKey: () => (webCtx.get('tradingMarketRouter', false) as { newsKey?: () => string | undefined } | undefined)?.newsKey?.(),
       newsSources: market => (webCtx.get('tradingMarketRouter', false) as { newsSources?: (m: string) => readonly string[] | undefined } | undefined)?.newsSources?.(market),

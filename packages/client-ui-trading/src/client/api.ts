@@ -5,7 +5,8 @@ import type { AccountBalance, DerivativesData, DerivativesHistory, Kline, Market
 import type { EtfRescueHistory, FundamentalsPackage, FloatChipConcentrationHistory, InstrumentAssetClass, InstrumentForm, SouthboundHoldingHistory } from '@dshtrading/api'
 import type { CustomIndicatorRecord, IndicatorApplyScope, IndicatorInstance } from '@dshtrading/indicators'
 import type { KnowledgeCard } from '@dshtrading/knowledge'
-import type { CustomStrategyRecord, CustomScreenerRecord } from '@dshtrading/strategies'
+import type { ChartSignalConfig, CustomStrategyRecord, CustomScreenerRecord } from '@dshtrading/strategies'
+import { sanitizeChartSignalConfig } from '@dshtrading/strategies'
 import type { FxSnapshot, HoldingsBaseCurrency, HoldingsBookSnapshot, NewHolding, NewHoldingInput } from './holdings-types.ts'
 import type { GuiOrderApprovalContext } from './gui-approval.ts'
 import {
@@ -402,6 +403,11 @@ async function resetDeclarative(path: string, id: string, label: string): Promis
 export const fetchCustomStrategies = (): Promise<CustomStrategyRecord[]> =>
   getArrayOrEmpty<CustomStrategyRecord>('/strategies/custom', 'strategies', 'fetchCustomStrategies')
 
+export async function loadCustomStrategies(): Promise<CustomStrategyRecord[]> {
+  const wire = await bridge.get<{ strategies?: CustomStrategyRecord[] }>('/strategies/custom')
+  return Array.isArray(wire.strategies) ? wire.strategies : []
+}
+
 export const deleteCustomStrategy = (id: string): Promise<boolean> =>
   sendOk('DELETE', '/strategies/custom', { query: { id } }, 'removed')
 
@@ -413,6 +419,11 @@ export const resetStrategy = (id: string) => resetDeclarative('/strategies/reset
 
 export const fetchStrategyTombstones = (): Promise<string[]> =>
   getArrayOrEmpty<string>('/strategies/tombstones', 'deleted', 'fetchStrategyTombstones')
+
+export async function loadStrategyTombstones(): Promise<string[]> {
+  const wire = await bridge.get<{ deleted?: string[] }>('/strategies/tombstones')
+  return Array.isArray(wire.deleted) ? wire.deleted : []
+}
 
 export const fetchCustomScreeners = (): Promise<CustomScreenerRecord[]> =>
   getArrayOrEmpty<CustomScreenerRecord>('/strategies/screeners', 'screeners', 'fetchCustomScreeners')
@@ -555,6 +566,55 @@ export const removeChartActivation = (id: string): Promise<boolean> =>
 
 export const importChartActivations = (instances: IndicatorInstance[]): Promise<boolean> =>
   sendOk('POST', '/chart/indicators/import', { body: { instances } }, 'imported')
+
+export interface PutChartSignalInput {
+  enabled?: boolean | undefined
+  strategyId?: string | null | undefined
+  params?: Record<string, number> | undefined
+  market?: string | undefined
+  symbol?: string | undefined
+  clearSymbol?: boolean | undefined
+}
+
+export async function fetchChartSignals(): Promise<ChartSignalConfig> {
+  const wire = await bridge.get<{ config?: unknown }>('/chart/signals')
+  return sanitizeChartSignalConfig(wire.config)
+}
+
+export async function putChartSignal(
+  input: PutChartSignalInput,
+): Promise<{ ok: true; config: ChartSignalConfig } | { ok: false; code?: string; message?: string } | null> {
+  try {
+    const { ok, wire } = await sendRaw<{ ok?: boolean; config?: unknown; code?: string; message?: string }>('PUT', '/chart/signals', { body: input })
+    if (!ok || wire === undefined) return null
+    if (wire.ok === true) return { ok: true, config: sanitizeChartSignalConfig(wire.config) }
+    return {
+      ok: false,
+      ...(typeof wire.code === 'string' ? { code: wire.code } : {}),
+      ...(typeof wire.message === 'string' ? { message: wire.message } : {}),
+    }
+  } catch (err) {
+    console.warn('[dsh-trading] putChartSignal failed:', err)
+    return null
+  }
+}
+
+export async function deleteChartSignal(
+  scope?: { market: string; symbol: string },
+): Promise<{ ok: true; config: ChartSignalConfig } | null> {
+  try {
+    const { ok, wire } = await sendRaw<{ ok?: boolean; config?: unknown }>(
+      'DELETE',
+      '/chart/signals',
+      scope !== undefined ? { query: { market: scope.market, symbol: scope.symbol } } : {},
+    )
+    if (!ok || wire?.ok !== true) return null
+    return { ok: true, config: sanitizeChartSignalConfig(wire.config) }
+  } catch (err) {
+    console.warn('[dsh-trading] deleteChartSignal failed:', err)
+    return null
+  }
+}
 
 /* ── SSE event bus & updater badge ────────────────────────────────── */
 
@@ -733,6 +793,9 @@ export interface TradingBridgeService {
   fetchFlash: typeof fetchFlash
   fetchSymbols: typeof fetchSymbols
   subscribeTradingEvents: typeof subscribeTradingEvents
+  fetchChartSignals: typeof fetchChartSignals
+  putChartSignal: typeof putChartSignal
+  deleteChartSignal: typeof deleteChartSignal
 }
 
 export function createTradingBridgeService(): TradingBridgeService {
@@ -740,5 +803,6 @@ export function createTradingBridgeService(): TradingBridgeService {
     fetchKlines, fetchCustomStrategies, saveCustomStrategy, deleteCustomStrategy, resetStrategy,
     fetchStrategyTombstones, fetchCustomScreeners, saveCustomScreener, deleteCustomScreener, resetScreener,
     fetchKnowledgeCards, importKnowledgeBundle, fetchFundamentals, fetchNews, fetchFlash, fetchSymbols, subscribeTradingEvents,
+    fetchChartSignals, putChartSignal, deleteChartSignal,
   }
 }
