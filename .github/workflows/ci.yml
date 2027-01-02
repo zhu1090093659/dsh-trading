@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   # 静态门禁（Tier 1 快层）：平台无关，单点跑一次。放在独立 job 是为了让
-  # lint/类型/规范类失败在 3 个 OS 矩阵之前就有结论，不烧矩阵资源。
+  # lint/类型/规范类失败在 OS 矩阵之前就有结论，不烧矩阵资源。
   static-gates:
     name: Static gates (typecheck / i18n / test hygiene)
     runs-on: ubuntu-latest
@@ -30,66 +30,47 @@ jobs:
       # SDK（@deepseek-ai/*）由 npm 官方源解析，cohort 版本由 lockfile + pnpm-workspace.yaml 的
       # minimumReleaseAgeExclude 钉定；不再克隆/构建 DSH 源码 checkout 或重定向 overrides。
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -r build
+
+      # 精确内容哈希构建缓存：scripts/cached-build.mjs 对每包输入与 lib/ 产物做纯 SHA-256
+      # 校验（不信赖 mtime），命中直接复用，任何上游/源码变更自动失效重建。
+      - name: Cache workspace build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/build
+            packages/*/lib
+          key: build-v1-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json', 'tsdown*.ts', 'tsdown*.mjs', 'packages/*/package.json', 'packages/*/src/**', 'packages/*/assets/**', 'packages/*/cordis.patch.yml') }}
+          restore-keys: |
+            build-v1-${{ runner.os }}-
+
+      - run: pnpm build
+
+      # TypeScript 棘轮缓存：scripts/typecheck-gate.mjs 对每个 tsconfig、源码及上游 lib/*.d.ts
+      # 做纯 SHA-256 内容哈希校验，且 infraError 永不入缓存。
+      - name: Cache typecheck buildinfo
+        uses: actions/cache@v4
+        with:
+          path: .cache/typecheck
+          key: typecheck-v1-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json', 'packages/*/tsconfig*.json', 'packages/*/package.json', 'packages/*/src/**') }}
+          restore-keys: |
+            typecheck-v1-${{ runner.os }}-
+
       # 棘轮门禁（PR #46 实证：tsdown/esbuild build 不做类型检查）：tsc --noEmit
       # 错误数不得超过 scripts/typecheck-baseline.json 基线，只许降不许升。
       # 依赖 build 先产出 lib/*.d.ts，否则 TS2307 噪音会让计数漂移。
       - run: node scripts/typecheck-gate.mjs
-      # i18n 门禁（PR #56 评审 H2）：zh/en 键位对齐 + {placeholder} 对齐 +
-      # client CJK 扫描 + dsh-i18n 中心包漂移。读各包 lib 产物，必须在 build 后。
-      - run: pnpm i18n:check
-      # 行 id 门禁：dsh-trading-* 是比 HTTP 路径更硬的跨版本公共契约——同一 id 被两层
-      # insert 时宿主 loader 会静默塌缩为最后一条（不抛错），只能靠启动前的静态门禁拦。
-      # 判据文件 scripts/patch-id-freeze.json（新增/改名必须显式 --update）。
-      - run: pnpm patch-id:check
-      # 数据面入口结构门禁：每个 dataplane 入口必须重导出主行 Config schema——宿主 loader
-      # 只认被加载模块自己导出的 Config 补行 config 默认值，缺它时 schema 默认值全丢
-      # （2026-10-14 的 17 个入口就是如此，qmt/alpaca 因此整行未激活）。
-      - run: pnpm connector-dataplane:check
-      # 工具契约门禁（tools-and-mcp / issue #43cedfae）：工具名、必填参数、参数类型
-      # 与输出形状是模型可见的公共契约；此前只有打印报告、无基线断言。
-      # 判据文件 scripts/tool-contract-freeze.json（新增/改名必须显式 --update）。
-      - run: pnpm tool-contract:check
-      # 实盘下单不变量：已挂载且真能下单的连接器必须声明 intentId（幂等键）
-      # 与 dryRun（显式模拟出口）；未实现实盘分支的桩连接器不计入。
-      - run: pnpm live-order:check
-      # 实盘开关门禁：不变量 §13.3「实盘开关不在 agent 可写路径上」——preset 资产里的
-      # liveTrading 只是非权威镜像（只许 false），实盘授权由 @dshtrading/authority 的
-      # 人工签署平面裁定；运行期不得引用签署侧。
-      - run: pnpm live-trading:check
-      # 平面闭包门禁（plane:check）与 bot 安装闭包验收（bot-closure:check）已随自动交易
-      # 平面迁往私有卫星仓 dsh-trading-bot：它们判据的对象是 bot/GUI 平面的包集合，
-      # 主仓不再含 bot 实现，留在主仓只会变成永假的断言。
-      # 测试卫生棘轮（business-testing-ci §6）：BDD 命名/结构、零 mock、零 sleep、
-      # 断言完整性；存量债入 scripts/test-audit-baseline.json，只许降不许升。
-      - run: pnpm test:audit
-      # scripts/ 下的门禁自测（i18n-audit 11 例等）。此前只被 root pnpm test 扫到，
-      # 而 CI 用的是 pnpm -r test（只跑 workspace 包），这批测试实际从未在 CI 运行过。
+
+      # 11 条只读轻量静态门禁经 gates-all 并发池一次执行（零重复 pnpm 外壳启动，
+      # fail-closed 汇总每条退出码）：i18n / patch-id / connector-dataplane /
+      # tool-contract / live-order / live-trading / test:audit / home-guard /
+      # repo-boundary / ci-wiring / docs-link。
+      - name: Run read-only static gates
+        run: node scripts/gates-all.mjs --only i18n:check,patch-id:check,connector-dataplane:check,tool-contract:check,live-order:check,live-trading:check,test:audit,home-guard:check,repo-boundary:check,ci-wiring:check,docs-link:check
+
+      # scripts/ 下的门禁自测。
       - run: pnpm test:scripts
-      # desktop/ 是独立 npm 工程（不在 pnpm workspace），pnpm -r test 覆盖不到它，
-      # 其 21 个 node:test 用例（runtime payload 解包、host 符号规范化）此前从未进 CI。
+      # desktop/ 是独立 npm 工程（不在 pnpm workspace），其 node:test 用例由 test:desktop 承载。
       - run: pnpm test:desktop
-      # iOS 证据跑批门禁（test:ios-evidence）已随 apps/ios-native 迁往私有卫星仓。
-      # id 冻结面门禁（contract-id:check）已随 packages/contract 迁往私有卫星仓。
-      # iOS 原生观测端的三条纯 Node 门禁（check-contract-drift / check-swift-layering /
-      # check-transport-token-binding）已随 apps/ios-native 迁往私有卫星仓，在那边与 Swift
-      # 源码同仓演进（它们比对的 packages/contract 真值也在那个仓里）。
-      # 端到端冒烟（e2e:smoke）已随自动交易平面迁往私有卫星仓 dsh-trading-bot：
-      # 它跑的 drill（shadow-run / desk-loop / v1-client-flow 等）全在 packages/tradectl。
-      # home 守卫门禁：读 DSH_HOME 的脚本必须带「拒绝继承宿主 home」的守卫。
-      # 存在理由：2026-10-01 一天内在四处发现同一缺陷（脚本拿继承的宿主 home 起实例、
-      # 写宿主数据、对着宿主 home 做预检），而它们**都不报错**——脚本照常成功，只是作用在
-      # 另一个实例的数据上。四个补丁挡不住第五个脚本，所以把策略写成门禁。
-      - run: pnpm home-guard:check
-      # CI 接线门禁（双向）：① workflow 里引用的 pnpm 脚本与 node 脚本必须存在（按步骤的
-      # working-directory 解析）；② 一份"必须接线"的门禁清单必须真的出现在 CI 或 gates:all 里
-      # ——后者堵的是"门禁建好了却没接线、与散文无异"这一类漂移（本仓已实证四次）。
-      # 不进 CI 的门禁必须写明原因（如 ui:check 需 headless Chrome 真起实例）。
-      - run: pnpm ci-wiring:check
-      # 文档相对链接门禁：断链不报错、只让后人找不到那份 Owning Note。存量 18 条入基线
-      # （scripts/docs-link-baseline.json，按**仓库根相对**路径记账，与 checkout 位置无关），
-      # **只拦新增** —— 一上线就红的门禁等于没有门禁。
-      - run: pnpm docs-link:check
 
   # 测试矩阵（Tier 1 主体）：与发版管线同源（install+build+test）。
   test:
@@ -104,8 +85,7 @@ jobs:
             node: '24'
           # Windows 信号前移（2026-09-06）：此前 Windows 只在 desktop-release
           # tag 管线被测，v0.1.2/v0.1.4 两次都在发版当天才暴露 Windows 专属
-          # 故障（chmod 语义、CRLF 检出等）。本 entry 与发版管线同源
-          # （install+build+test）。静态门禁已在 static-gates 单点覆盖，不在此重复。
+          # 故障（chmod 语义、CRLF 检出等）。静态门禁已在 static-gates 单点覆盖。
           - os: windows-latest
             node: '24'   # 与 desktop-release 管线一致
 
@@ -119,14 +99,26 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -r build
-      - run: pnpm -r test
 
-  # mygo 桌面壳（Go 门禁）：desktop/mygo 是独立 Go 模块（不在 pnpm workspace），
-  # static-gates 与三 OS 矩阵只覆盖 node/pnpm，这个模块此前没有任何 CI 覆盖——
-  # 它的格式、vet、用例与两个交付平台的编译都只在有人手动跑过的机器上验证过。
-  # 与既有 job 之间没有 needs：Go 门禁与 node 矩阵是互为独立的结论，一方红不该
-  # 遮住另一方，既有 job 的名称、语义与触发条件都不因此改变。
+      - name: Cache workspace build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/build
+            packages/*/lib
+          key: build-v1-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json', 'tsdown*.ts', 'tsdown*.mjs', 'packages/*/package.json', 'packages/*/src/**', 'packages/*/assets/**', 'packages/*/cordis.patch.yml') }}
+          restore-keys: |
+            build-v1-${{ runner.os }}-
+
+      # 使用持久 worker 池 + SHA-256 精确内容缓存的 cached-build 与统一 Vitest workspace
+      # （单 Vite 服务器 + forks 隔离 + 包级 cwd 钩子），消除 55 次逐包冷启动。
+      - run: pnpm build
+      - run: pnpm test:fast
+
+  # mygo 桌面壳（Go 门禁）：desktop/mygo 是独立 Go 模块（不在 pnpm workspace）。
+  # 与既有 job 之间没有 needs，保持外部检查上下文名称稳定；通过保守的 fail-closed
+  # 范围检测（scripts/ci-scope-check.mjs）在确认未触及 desktop/、ci.yml 或 package.json
+  # 时跳过 Go 工具链与编译步骤，任何不确定情况均按全跑处理。
   mygo-shell:
     name: Mygo shell (gofmt / vet / test / cross-build)
     runs-on: ubuntu-latest
@@ -137,11 +129,23 @@ jobs:
       GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - name: Detect mygo scope (conservative fail-closed)
+        id: scope
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: node scripts/ci-scope-check.mjs
 
       # 版本读 desktop/mygo/go.mod 的 go 指令（当前 1.27.3），与 mygo-windows 对齐，
       # 抬最小工具链时只改 go.mod，避免在 workflow 里重复硬编码版本。
       # 缓存走 setup-go 自带模块缓存，key 取模块自己的 go.sum（仓库根没有 go.sum）。
       - uses: actions/setup-go@v5
+        if: steps.scope.outputs.run_mygo == 'true'
         with:
           go-version-file: desktop/mygo/go.mod
           cache: true
@@ -150,6 +154,7 @@ jobs:
       # gofmt 门禁：gofmt -l 对未格式化文件同样返回 0，所以判据是"零输出"而不是
       # 退出码；有输出即红，并把文件清单打出来，不静默红。
       - name: gofmt
+        if: steps.scope.outputs.run_mygo == 'true'
         working-directory: desktop/mygo
         run: |
           unformatted="$(gofmt -l .)"
@@ -159,62 +164,32 @@ jobs:
             exit 1
           fi
 
-      # vet 与 test 都用 runner 自身的 GOOS/GOARCH（linux/amd64）；跨平台编译另立两步。
+      # vet 与 test 都用 runner 自身的 GOOS/GOARCH（linux/amd64）；跨平台编译另立步骤。
       - name: go vet
+        if: steps.scope.outputs.run_mygo == 'true'
         working-directory: desktop/mygo
         run: go vet ./...
 
       - name: go test
+        if: steps.scope.outputs.run_mygo == 'true'
         working-directory: desktop/mygo
         run: go test ./...
 
-      # 交叉编译门禁：三个交付平台必须编得过（只 build，不打包）。不跑 `mygo build`、
-      # 不下载 mygo CLI——产物格式、打包与签名属于 desktop-release 管线（另一张卡），
-      # 这个 job 只负责"同一份源码在三个目标平台都编得出"这一件事。
-      - name: Cross-build (darwin/arm64)
+      # 交叉编译门禁：四个目标平台必须编得过（只 build，不打包）。
+      - name: Cross-build (darwin/arm64, darwin/amd64, linux/amd64, windows/amd64)
+        if: steps.scope.outputs.run_mygo == 'true'
         working-directory: desktop/mygo
-        env:
-          CGO_ENABLED: '0'
-          GOOS: darwin
-          GOARCH: arm64
-        run: go build ./...
+        run: |
+          set -euo pipefail
+          for target in darwin/arm64 darwin/amd64 linux/amd64 windows/amd64; do
+            os="${target%/*}"
+            arch="${target#*/}"
+            echo "cross-building $os/$arch"
+            CGO_ENABLED=0 GOOS="$os" GOARCH="$arch" go build ./...
+          done
 
-      - name: Cross-build (darwin/amd64)
-        working-directory: desktop/mygo
-        env:
-          CGO_ENABLED: '0'
-          GOOS: darwin
-          GOARCH: amd64
-        run: go build ./...
-
-      - name: Cross-build (linux/amd64)
-        working-directory: desktop/mygo
-        env:
-          CGO_ENABLED: '0'
-          GOOS: linux
-          GOARCH: amd64
-        run: go build ./...
-
-      # Windows 与 darwin 一样是交付目标（desktop/mygo 的 NSIS 安装包），而平台层是
-      # 按 build tag 分的（internal/shell/host_{unix,windows}.go、
-      # internal/preflight/platform_windows.go）：只编 darwin/linux 时，windows 侧
-      # 的 syscall 名字写错、某个 unix 专用文件漏了 tag，这一路都看不见。这里只
-      # build，不打包——安装器（mygo build + makensis，含 WebView2 引导程序）由
-      # desktop/scripts/build-mygo-win.sh 产。
-      - name: Cross-build (windows/amd64)
-        working-directory: desktop/mygo
-        env:
-          CGO_ENABLED: '0'
-          GOOS: windows
-          GOARCH: amd64
-        run: go build ./...
-
-  # Windows 门禁：mygo 壳在 Windows 上是交付形态（NSIS 安装包），而它的 Windows
-  # 专属实现（build tag 下的 internal/shell/host_windows.go、
-  # internal/preflight/platform_windows.go、launch 里的路径与进程语义）此前从未在真的
-  # Windows 上跑过用例——ubuntu 的 mygo-shell 只做交叉编译，编得过不等于跑得对。
-  # 与那个 job 互补、彼此没有 needs：gofmt 与三目标交叉编译留在 ubuntu 单点，
-  # 这里用 runner 自己的 GOOS 跑 vet 与 test。
+  # Windows 门禁：mygo 壳在 Windows 上是交付形态（NSIS 安装包），运行 Windows 专属
+  # vet / test 与端到端 NSIS 夹具打包冒烟。同样经保守范围检测在未触及桌面层时跳过。
   mygo-windows:
     name: Mygo shell on Windows (vet / test)
     runs-on: windows-latest
@@ -225,33 +200,60 @@ jobs:
       GOTOOLCHAIN: local
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
 
-      # 版本读 desktop/mygo/go.mod 的 go 指令（当前 1.27.3），不在这里重复写一遍：
-      # 抬最小工具链时只改 go.mod。setup-go 在 runner 上解析不到该 patch 版本时
-      # 红在 setup 这一步，这正是"runner 必须能解析到"这条要求的样子。
+      - name: Detect mygo scope (conservative fail-closed)
+        id: scope
+        shell: bash
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PUSH_BEFORE_SHA: ${{ github.event.before }}
+        run: node scripts/ci-scope-check.mjs
+
       - uses: actions/setup-go@v5
+        if: steps.scope.outputs.run_mygo == 'true'
         with:
           go-version-file: desktop/mygo/go.mod
           cache: true
           cache-dependency-path: desktop/mygo/go.sum
 
       - name: go vet
+        if: steps.scope.outputs.run_mygo == 'true'
         working-directory: desktop/mygo
         run: go vet ./...
 
       - name: go test
+        if: steps.scope.outputs.run_mygo == 'true'
         working-directory: desktop/mygo
         run: go test ./...
 
       # 端到端 Windows 打包冒烟（使用轻量夹具载荷跑完 build-mygo-win.sh 全链路）：
-      # 覆盖 verify-windows-payload.mjs（61 项含真 makensis+7z）、fetch-webview2.mjs、
-      # 原生 Go makensis.exe 包装、mygo build -version、NSIS 中英双语编译与 7z 解包校验，
-      # 防止 Windows 专属路径/工具链回归拖到发版打 tag 才暴露。
+      # 覆盖 verify-windows-payload.mjs（含真 makensis+7z）、fetch-webview2.mjs、
+      # 原生 Go makensis.exe 包装、mygo build -version、NSIS 中英双语编译与 7z 解包校验。
       - uses: actions/setup-node@v4
+        if: steps.scope.outputs.run_mygo == 'true'
         with:
           node-version: '24'
 
+      - name: Cache NSIS toolchain
+        if: steps.scope.outputs.run_mygo == 'true'
+        uses: actions/cache@v4
+        with:
+          path: C:\Program Files (x86)\NSIS
+          key: win-nsis-v1
+
+      - name: Cache WebView2 bootstrapper
+        if: steps.scope.outputs.run_mygo == 'true'
+        uses: actions/cache@v4
+        with:
+          path: desktop/mygo/resources/windows-amd64/MicrosoftEdgeWebview2Setup.exe
+          key: win-webview2-v1-${{ hashFiles('desktop/scripts/fetch-webview2.mjs') }}
+
       - name: Ensure NSIS (makensis) is on PATH
+        if: steps.scope.outputs.run_mygo == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -267,6 +269,7 @@ jobs:
           fi
 
       - name: Smoke-test Windows NSIS packaging end-to-end
+        if: steps.scope.outputs.run_mygo == 'true'
         shell: bash
         run: |
           set -euo pipefail

@@ -1,12 +1,14 @@
 name: nightly
 
-# Tier 2 综合层（business-testing-ci §4）：PR 上的 Tier 1 只跑一轮全量测试来控时长，
-# 这里补三件在 PR 上跑不划算、但必须周期性做的事：
-#   1. 覆盖率棘轮——逐包 v8（all=true）聚合成仓库级四项指标，与
+# Tier 2 综合层（business-testing-ci §4）：PR 上的 Tier 1 只跑一轮全量单元测试来控时长，
+# 这里补四件在 PR 上跑不划算、但必须周期性做的事：
+#   1. 覆盖率棘轮——统一 workspace v8（all=true）聚合成仓库级四项指标，与
 #      scripts/coverage-baseline.json 比较，任何指标下降即红；
 #   2. 抖动探测——同一条全量测试串跑 3 遍。测试必须确定性，间歇失败是缺陷，
 #      不是重跑就能过的噪音；
-#   3. 全量 OS 矩阵周期性复核（PR 已在跑，这里防止缓存/环境漂移只在夜间显形）。
+#   3. 真实外网契约回归（live-network）——每日验证外部行情/接口真实响应结构，
+#      与 Tier 1 单元测试解耦，既不让上游波动污染 PR，也不丢失外网漂移信号；
+#   4. Desktop payload 用例独立复核。
 on:
   schedule:
     - cron: '0 18 * * *'   # 02:00 Asia/Shanghai (UTC+8)
@@ -31,7 +33,18 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -r build
+
+      - name: Cache workspace build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/build
+            packages/*/lib
+          key: build-v1-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json', 'tsdown*.ts', 'tsdown*.mjs', 'packages/*/package.json', 'packages/*/src/**', 'packages/*/assets/**', 'packages/*/cordis.patch.yml') }}
+          restore-keys: |
+            build-v1-${{ runner.os }}-
+
+      - run: pnpm build
       # 覆盖率门禁：低于 scripts/coverage-baseline.json 即红；清债后本地
       # `pnpm coverage:update` 只升不降地上调基线。
       - run: pnpm coverage:check
@@ -54,14 +67,53 @@ jobs:
           cache: pnpm
 
       - run: pnpm install --frozen-lockfile
-      - run: pnpm -r build
+
+      - name: Cache workspace build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/build
+            packages/*/lib
+          key: build-v1-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json', 'tsdown*.ts', 'tsdown*.mjs', 'packages/*/package.json', 'packages/*/src/**', 'packages/*/assets/**', 'packages/*/cordis.patch.yml') }}
+          restore-keys: |
+            build-v1-${{ runner.os }}-
+
+      - run: pnpm build
       # 串跑三遍：任一遍失败即红，定位到具体是第几遍（失败步骤名即证据）。
-      - name: pnpm -r test (pass 1/3)
-        run: pnpm -r test
-      - name: pnpm -r test (pass 2/3)
-        run: pnpm -r test
-      - name: pnpm -r test (pass 3/3)
-        run: pnpm -r test
+      - name: pnpm test:fast (pass 1/3)
+        run: pnpm test:fast
+      - name: pnpm test:fast (pass 2/3)
+        run: pnpm test:fast
+      - name: pnpm test:fast (pass 3/3)
+        run: pnpm test:fast
+
+  live-network:
+    name: Live upstream network contract tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: Cache workspace build outputs
+        uses: actions/cache@v4
+        with:
+          path: |
+            .cache/build
+            packages/*/lib
+          key: build-v1-${{ runner.os }}-${{ hashFiles('pnpm-lock.yaml', 'tsconfig*.json', 'tsdown*.ts', 'tsdown*.mjs', 'packages/*/package.json', 'packages/*/src/**', 'packages/*/assets/**', 'packages/*/cordis.patch.yml') }}
+          restore-keys: |
+            build-v1-${{ runner.os }}-
+
+      - run: pnpm build
+      - run: pnpm test:live
 
   desktop:
     name: Desktop payload tests
@@ -71,8 +123,7 @@ jobs:
       - uses: actions/checkout@v4
 
       # runner 自带 node 但不带 pnpm：这一步不装依赖，只为拿到 pnpm 可执行文件——
-      # 跑的是根 package.json 的 test:desktop 脚本。本 job 自 2026-09-16 创建起缺这一步，
-      # 每夜红在 `pnpm: command not found`（exit 127），与 desktop 用例本身无关。
+      # 跑的是根 package.json 的 test:desktop 脚本。
       - uses: pnpm/action-setup@v4   # 版本读根 package.json 的 packageManager 字段
       - uses: actions/setup-node@v4
         with:
