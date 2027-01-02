@@ -82,3 +82,9 @@ Status: implemented
   操作含义：`pnpm -r test` 遇首个失败包即中止，**发版前必须确认该次门禁是跑完全部包
   还是中止在首个失败包**——v0.6.0 的 Windows 桌面 job 只跑到 10/53 个包就因第一个失败
   包退出，其后包的 Windows 信号全部未观测（见 windows-compat note 的边界补充）。
+
+## 发版管线关键路径优化（2027-01-02）
+
+- **单遍 macOS ULMO DMG（消除 12 分钟废 DMG）**：`desktop/scripts/write-dmg-dsstore.mjs` 按字节复刻 `mygo@v1.0.0-beta.18/cmd/mygo/dsstore.go` 的 `.DS_Store` 生成器（与 Go 实现 SHA-256 一致，由 `desktop/tests/write-dmg-dsstore.test.mjs` 回归锁定）。`desktop/scripts/build-mygo-mac.sh` 向 `mygo build` 传入 `-skip-dmg`，完成隐藏目录回填与单次重签后由 `build_dmg` 一次性生成 ULMO `.dmg`（含 `.VolumeIcon.icns`、`FinderInfo 0x0400` 与 HFS+ → APFS 回退），不再先压缩再丢弃首份 DMG。
+- **macOS 双架构并行矩阵**：`desktop-release.yml` 保持 `build-desktop-mac` job ID 与 `desktop-*` 产物契约不变，将 `darwin/arm64` 与 `darwin/amd64` 拆为两路并行矩阵（全量测试与增量更新包由主腿 `arm64` 执行一次），产物分别上传为 `desktop-mac-arm64` 与 `desktop-mac-amd64`。
+- **消除重复构建、重复拷贝与串行瓶颈**：`desktop/scripts/{fetch-node,stage-pnpm,verify-runtime-toolchain}.mjs` 支持 `--platform` 只拉取/校验当前架构 Node；`desktop/scripts/build-runtime.mjs` 改调 `scripts/cached-build.mjs` 复用 SHA-256 构建缓存并将 ~60 包 `pnpm pack` 改为 6 并发；各平台先由 `stage-mygo-payload.mjs` 裁剪一次入 `desktop/mygo/resources/runtime`，再由 `scripts/pack-runtime-payload.mjs --skip-prune` 零拷贝打包覆盖层；`scripts/publish-npm.mjs` 改为 8 并发 `npm view` 预检 + 按依赖拓扑 7 波次 4 并发发布（上游失败 fail-closed 拦截下游）；全发布 job 统一使用 `pnpm build` + `pnpm test:fast` 与构建/NSIS/WebView2 缓存。
