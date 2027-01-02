@@ -160,14 +160,21 @@ async function runAllLegacy(pkgs, options) {
 }
 
 function toPosix(p) {
-  return p.replace(/\\/g, '/')
+  return String(p).replace(/\\/g, '/')
+}
+
+export function isPathUnder(absPath, dirAbs, isWin = process.platform === 'win32') {
+  const norm = toPosix(isWin ? absPath : resolve(absPath))
+  const prefix = toPosix(isWin ? dirAbs : resolve(dirAbs)).replace(/\/+$/, '') + '/'
+  return isWin ? norm.toLowerCase().startsWith(prefix.toLowerCase()) : norm.startsWith(prefix)
 }
 
 /** 从绝对路径提取所属 `packages/<pkgName>`（大小写与分隔符安全）。 */
-function extractPackageName(absPath, packagesDirAbs) {
-  const norm = toPosix(resolve(absPath))
-  const prefix = toPosix(resolve(packagesDirAbs)) + '/'
-  if (!norm.startsWith(prefix)) return null
+export function extractPackageName(absPath, packagesDirAbs, isWin = process.platform === 'win32') {
+  const norm = toPosix(isWin ? absPath : resolve(absPath))
+  const prefix = toPosix(isWin ? packagesDirAbs : resolve(packagesDirAbs)).replace(/\/+$/, '') + '/'
+  const matches = isWin ? norm.toLowerCase().startsWith(prefix.toLowerCase()) : norm.startsWith(prefix)
+  if (!matches) return null
   const rest = norm.slice(prefix.length)
   return rest.split('/')[0] || null
 }
@@ -293,9 +300,7 @@ export async function runWorkspaceCoverage(pkgs, options) {
       if (key === 'total') continue
       const pkgName = extractPackageName(key, options.packagesDir)
       if (!pkgName) continue
-      const normKey = toPosix(resolve(key))
-      const srcMarker = `${toPosix(resolve(options.packagesDir, pkgName, 'src'))}/`
-      if (!normKey.startsWith(srcMarker)) continue
+      if (!isPathUnder(resolve(key), resolve(options.packagesDir, pkgName, 'src'))) continue
       if (!byPackage.has(pkgName)) byPackage.set(pkgName, [])
       byPackage.get(pkgName).push([key, entry])
     }

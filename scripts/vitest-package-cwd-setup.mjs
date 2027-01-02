@@ -9,18 +9,33 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGES_DIR = join(ROOT, 'packages')
-const PREFIX = PACKAGES_DIR + (process.platform === 'win32' ? '\\' : '/')
+
+function normalizeForMatch(rawPath, isWin) {
+  const posix = String(rawPath).replace(/\\/g, '/')
+  return isWin ? posix.toLowerCase() : posix
+}
+
+/**
+ * Resolve `packages/<pkg>` from a test file path safely across POSIX and Windows
+ * (including mixed drive-letter casing like `d:\repo\packages\...` vs `D:\repo\packages`).
+ */
+export function resolvePackageNameFromTestPath(testPath, packagesDir = PACKAGES_DIR, isWin = process.platform === 'win32') {
+  if (typeof testPath !== 'string' || testPath === '') return null
+  const rawPosix = (isWin ? testPath : resolve(testPath)).replace(/\\/g, '/')
+  const basePosix = (isWin ? packagesDir : resolve(packagesDir)).replace(/\\/g, '/').replace(/\/+$/, '') + '/'
+  const matched = normalizeForMatch(rawPosix, isWin).startsWith(normalizeForMatch(basePosix, isWin))
+  if (!matched) return null
+  const pkgName = rawPosix.slice(basePosix.length).split('/')[0]
+  return pkgName || null
+}
 
 function resolvePackageDir() {
   const testPath = globalThis.__vitest_worker__?.filepath
   if (typeof testPath === 'string' && testPath !== '') {
-    const normalized = resolve(testPath)
-    if (normalized.startsWith(PREFIX)) {
-      const pkgName = normalized.slice(PREFIX.length).split(/[\\/]/)[0]
-      if (pkgName) {
-        const dir = join(PACKAGES_DIR, pkgName)
-        if (existsSync(dir)) return dir
-      }
+    const pkgName = resolvePackageNameFromTestPath(resolve(testPath), PACKAGES_DIR)
+    if (pkgName) {
+      const dir = join(PACKAGES_DIR, pkgName)
+      if (existsSync(dir)) return dir
     }
   }
   const envRoot = process.env.VITEST_PACKAGE_ROOT
@@ -29,7 +44,7 @@ function resolvePackageDir() {
 }
 
 const target = resolvePackageDir()
-if (target && resolve(process.cwd()) !== target) {
+if (target && normalizeForMatch(resolve(process.cwd()), process.platform === 'win32') !== normalizeForMatch(target, process.platform === 'win32')) {
   try {
     process.chdir(target)
   } catch {

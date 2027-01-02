@@ -23,7 +23,7 @@
  *   node scripts/gates-all.mjs --self-test      # 自测：用一个必然失败的命令验证退出码传播
  * 未知参数一律 exit 2：不静默忽略，避免「以为跑过某档」。
  */
-import { spawnSync } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -32,6 +32,7 @@ const ROOT = fileURLToPath(new URL('..', import.meta.url))
 const NL = String.fromCharCode(10)
 const args = process.argv.slice(2)
 const VITEST_ENTRY = join(ROOT, 'node_modules', 'vitest', 'vitest.mjs')
+const LIGHTWEIGHT_CONCURRENCY = 4
 /** 已知参数（未知一律拒绝，避免静默忽略）：--only[=]<名字,...> 与 --self-test。 */
 const KNOWN_FLAGS = new Set(['--only', '--self-test'])
 
@@ -44,36 +45,48 @@ function listDesktopTestFiles() {
     .map((f) => join('desktop', 'tests', f))
 }
 
-/** 门禁清单：命令 + 参数 + 说明（顺序即执行顺序）。 */
+/** 门禁清单：命令 + 参数 + 轻量并发标记（重活严格串行，相邻轻量只读静态门禁并发执行）。 */
 const GATES = [
   { name: 'build', command: process.execPath, args: ['scripts/cached-build.mjs'] },
   { name: '-r test', command: process.execPath, args: [VITEST_ENTRY, 'run', '--reporter=dot'] },
-  { name: 'test:audit', command: process.execPath, args: ['scripts/test-audit.mjs', '--check'] },
   { name: 'test:scripts', command: process.execPath, args: [VITEST_ENTRY, 'run', '--config', 'scripts/vitest.config.ts', '--passWithNoTests'] },
   { name: 'test:desktop', command: process.execPath, args: ['--test', ...listDesktopTestFiles()] },
-  { name: 'coverage:check', command: process.execPath, args: ['scripts/coverage-gate.mjs', '--check'] },
-  { name: 'patch-id:check', command: process.execPath, args: ['scripts/patch-id-gate.mjs'] },
-  // 数据面入口结构：每个 dataplane 入口必须导出主行 Config schema（loader 补默认值的唯一入口）
-  { name: 'connector-dataplane:check', command: process.execPath, args: ['scripts/connector-dataplane-config-gate.mjs'] },
-  // 工具契约：模型可见的工具名/必填/类型/输出形状漂移检查（改名或新增必须显式登记）
-  { name: 'tool-contract:check', command: process.execPath, args: ['scripts/tool-contract-gate.mjs'] },
-  // 实盘下单不变量：已挂载且真能下单的连接器必须带 intentId 与 dryRun
-  { name: 'live-order:check', command: process.execPath, args: ['scripts/live-order-invariant-gate.mjs'] },
-  { name: 'live-trading:check', command: process.execPath, args: ['scripts/live-trading-gate.mjs'] },
-  { name: 'i18n:check', command: process.execPath, args: ['scripts/i18n-audit.mjs', '--check'] },
-  { name: 'home-guard:check', command: process.execPath, args: ['scripts/home-guard-check.mjs'] },
   { name: 'typecheck-gate', command: process.execPath, args: ['scripts/typecheck-gate.mjs'] },
+  { name: 'coverage:check', command: process.execPath, args: ['scripts/coverage-gate.mjs', '--check'] },
+  { name: 'test:audit', command: process.execPath, args: ['scripts/test-audit.mjs', '--check'], lightweight: true },
+  { name: 'patch-id:check', command: process.execPath, args: ['scripts/patch-id-gate.mjs'], lightweight: true },
+  // 数据面入口结构：每个 dataplane 入口必须导出主行 Config schema（loader 补默认值的唯一入口）
+  { name: 'connector-dataplane:check', command: process.execPath, args: ['scripts/connector-dataplane-config-gate.mjs'], lightweight: true },
+  // 工具契约：模型可见的工具名/必填/类型/输出形状漂移检查（改名或新增必须显式登记）
+  { name: 'tool-contract:check', command: process.execPath, args: ['scripts/tool-contract-gate.mjs'], lightweight: true },
+  // 实盘下单不变量：已挂载且真能下单的连接器必须带 intentId 与 dryRun
+  { name: 'live-order:check', command: process.execPath, args: ['scripts/live-order-invariant-gate.mjs'], lightweight: true },
+  { name: 'live-trading:check', command: process.execPath, args: ['scripts/live-trading-gate.mjs'], lightweight: true },
+  { name: 'i18n:check', command: process.execPath, args: ['scripts/i18n-audit.mjs', '--check'], lightweight: true },
+  { name: 'home-guard:check', command: process.execPath, args: ['scripts/home-guard-check.mjs'], lightweight: true },
   // 仓库边界：主仓不得再长出自动交易实现（2026-10-03 私有卫星仓拆分后的回归守卫）
-  { name: 'repo-boundary:check', command: process.execPath, args: ['scripts/repo-boundary-check.mjs'] },
+  { name: 'repo-boundary:check', command: process.execPath, args: ['scripts/repo-boundary-check.mjs'], lightweight: true },
   // CI 接线：workflow 引用的脚本必须存在 —— 让"push 之后才发现"的断裂尽量在本地暴露
-  { name: 'ci-wiring:check', command: process.execPath, args: ['scripts/ci-wiring-check.mjs'] },
+  { name: 'ci-wiring:check', command: process.execPath, args: ['scripts/ci-wiring-check.mjs'], lightweight: true },
   // 文档相对链接：断链不会报错，只会让后人找不到那份 Owning Note（存量债入基线，只拦新增）
-  { name: 'docs-link:check', command: process.execPath, args: ['scripts/docs-link-check.mjs'] },
+  { name: 'docs-link:check', command: process.execPath, args: ['scripts/docs-link-check.mjs'], lightweight: true },
   // e2e:smoke 已随自动交易平面迁往私有卫星仓 dsh-trading-bot（drill 全在 tradectl）。
 ]
 
 /** 自测用：一个必然失败的门禁，验证退出码确实被传播（不许出"红字但 exit 0"）。 */
 const SELF_TEST_GATE = { name: 'self-test（必然失败）', command: process.execPath, args: ['-e', 'process.exit(3)'] }
+
+function reportGateOutcome(gate, ok, elapsedMs, stdout, stderr) {
+  if (!ok) {
+    process.stdout.write('  --- ' + gate.name + ' 输出尾部 ---' + NL)
+    const tail = (stdout ?? '') + (stderr ?? '')
+    for (const line of tail.split(NL).filter((entry) => entry !== '').slice(-8)) {
+      process.stdout.write('      ' + line + NL)
+    }
+  }
+  process.stdout.write((ok ? '  ✓ ' : '  ✗ ') + gate.name + '（' + String(elapsedMs) + 'ms）' + NL)
+  return { name: gate.name, ok, elapsedMs }
+}
 
 function runGate(gate) {
   const started = Date.now()
@@ -83,20 +96,42 @@ function runGate(gate) {
     maxBuffer: 64 * 1024 * 1024,
     env: { ...process.env, ...(gate.env ?? {}) },
   })
-  const elapsedMs = Date.now() - started
-  const ok = result.status === 0
-  if (!ok) {
-    process.stdout.write('  --- ' + gate.name + ' 输出尾部 ---' + NL)
-    const tail = (result.stdout ?? '') + (result.stderr ?? '')
-    for (const line of tail.split(NL).filter((entry) => entry !== '').slice(-8)) {
-      process.stdout.write('      ' + line + NL)
-    }
-  }
-  process.stdout.write((ok ? '  ✓ ' : '  ✗ ') + gate.name + '（' + String(elapsedMs) + 'ms）' + NL)
-  return { name: gate.name, ok, elapsedMs }
+  return reportGateOutcome(gate, result.status === 0, Date.now() - started, result.stdout, result.stderr)
 }
 
-function main() {
+function runGateAsync(gate) {
+  return new Promise((resolve) => {
+    const started = Date.now()
+    execFile(
+      gate.command,
+      gate.args,
+      {
+        cwd: ROOT,
+        encoding: 'utf8',
+        maxBuffer: 64 * 1024 * 1024,
+        env: { ...process.env, ...(gate.env ?? {}) },
+      },
+      (error, stdout, stderr) => {
+        resolve({ gate, ok: error === null, elapsedMs: Date.now() - started, stdout, stderr })
+      },
+    )
+  })
+}
+
+async function runLightweightBatch(batch) {
+  const outcomes = new Array(batch.length)
+  let cursor = 0
+  const workers = Math.min(LIGHTWEIGHT_CONCURRENCY, batch.length)
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (cursor < batch.length) {
+      const idx = cursor++
+      outcomes[idx] = await runGateAsync(batch[idx])
+    }
+  }))
+  return outcomes.map((o) => reportGateOutcome(o.gate, o.ok, o.elapsedMs, o.stdout, o.stderr))
+}
+
+async function main() {
   const unknownFlags = args.filter((arg) => arg.startsWith('--') && !KNOWN_FLAGS.has(arg.split('=')[0]))
   if (unknownFlags.length > 0) {
     process.stderr.write('[gates-all] ✗ 未知参数：' + unknownFlags.join('、') + '（已知：--only=<名字,...> 或 --only <名字,...>、--self-test）' + NL)
@@ -136,14 +171,31 @@ function main() {
       return { ...gate, command: process.execPath, args: ['scripts/coverage-gate.mjs', '--run-tests-with-coverage'] }
     }
     if (gate.name === 'coverage:check') {
-      return { ...gate, command: process.execPath, args: ['scripts/coverage-gate.mjs', '--check', '--reuse-reports'] }
+      return { ...gate, command: process.execPath, args: ['scripts/coverage-gate.mjs', '--check', '--reuse-reports'], lightweight: true }
     }
     return gate
   })
 
   process.stdout.write('[gates-all] 跑 ' + String(selected.length) + ' 条门禁' + NL)
   const results = []
-  for (const gate of selected) results.push(runGate(gate))
+  let i = 0
+  while (i < selected.length) {
+    if (!selected[i].lightweight) {
+      results.push(runGate(selected[i]))
+      i += 1
+      continue
+    }
+    const batch = []
+    while (i < selected.length && selected[i].lightweight) {
+      batch.push(selected[i])
+      i += 1
+    }
+    if (batch.length === 1) {
+      results.push(runGate(batch[0]))
+    } else {
+      results.push(...(await runLightweightBatch(batch)))
+    }
+  }
 
   const failed = results.filter((result) => !result.ok)
   process.stdout.write(NL + '[gates-all] ' + String(results.length - failed.length) + ' 通过 / ' + String(failed.length) + ' 失败' + NL)
@@ -155,4 +207,4 @@ function main() {
   return 0
 }
 
-process.exit(main())
+main().then((code) => { process.exit(code) })

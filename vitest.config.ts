@@ -121,13 +121,18 @@ async function buildWorkspaceProjects() {
   return projects
 }
 
+export function isUnderDir(target: string, parentDir: string, isWin: boolean = process.platform === 'win32'): boolean {
+  const normTarget = resolve(target).replaceAll('\\', '/')
+  const normParent = resolve(parentDir).replaceAll('\\', '/').replace(/\/+$/, '') + '/'
+  return isWin
+    ? normTarget.toLowerCase().startsWith(normParent.toLowerCase())
+    : normTarget.startsWith(normParent)
+}
+
 export default defineConfig(async () => {
   // pnpm -r test 在 packages/<pkg> 内运行无本地 vitest.config.ts 的包时，Vitest 会向上找到本文件。
   // 此时返回空配置让该包只跑自身用例，绝不展开全仓 projects。
-  const cwd = resolve(process.cwd())
-  const packagesPrefix = resolve(PACKAGES_DIR) + '/'
-  const packagesPrefixWin = resolve(PACKAGES_DIR) + '\\'
-  if (cwd.startsWith(packagesPrefix) || cwd.startsWith(packagesPrefixWin)) {
+  if (isUnderDir(process.cwd(), PACKAGES_DIR)) {
     return {}
   }
 

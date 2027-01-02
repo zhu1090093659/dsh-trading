@@ -60,4 +60,18 @@ describe('root vitest.config.ts workspace 不变量', () => {
     // Then 返回空对象 {}，保持单包测试语义
     expect(cfg).toEqual({})
   })
+
+  it('管理员：Windows 盘符大小写混用时仍正确识别包目录与 cwd', async () => {
+    // Given Windows 下盘符大小写不一致的测试路径与包目录
+    const { isUnderDir } = await import(pathToFileURL(join(REPO_ROOT, 'vitest.config.ts')).href)
+    const { resolvePackageNameFromTestPath } = await import(pathToFileURL(join(REPO_ROOT, 'scripts', 'vitest-package-cwd-setup.mjs')).href)
+    // When 以 win32 模式做目录前缀判定与包名提取
+    const inside = isUnderDir('d:\\a\\dsh-trading\\packages\\api', 'D:\\a\\dsh-trading\\packages', true)
+    const pkgName = resolvePackageNameFromTestPath('d:/a/dsh-trading/packages/client-ui-trading/test/smoke.test.ts', 'D:\\a\\dsh-trading\\packages', true)
+    const outside = resolvePackageNameFromTestPath('d:/a/dsh-trading/scripts/gates-all.test.mjs', 'D:\\a\\dsh-trading\\packages', true)
+    // Then 大小写差异不破坏识别，且 scripts/ 仍被正确排除
+    expect(inside).toBe(true)
+    expect(pkgName).toBe('client-ui-trading')
+    expect(outside).toBeNull()
+  })
 })

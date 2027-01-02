@@ -13,7 +13,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterEach, describe, expect, it } from 'vitest'
-import { judge } from './coverage-gate.mjs'
+import { extractPackageName, isPathUnder, judge } from './coverage-gate.mjs'
 
 const GATE = fileURLToPath(new URL('./coverage-gate.mjs', import.meta.url))
 const METRICS = ['branches', 'lines', 'functions', 'statements']
@@ -102,6 +102,22 @@ describe('coverage-gate 的判定', () => {
     expect(verdict.ok).toBe(false)
     expect(verdict.missing).toEqual([])
     expect(verdict.dropped).toEqual([{ metric: 'branches', baseline: 50, now: 45 }])
+  })
+
+  it('管理员：Windows 盘符大小写混用时仍正确归类包名与 src/ 路径', () => {
+    // Given Windows 下盘符大小写不一致的测试报告与 V8 覆盖率键
+    const pkgDir = 'D:\\a\\dsh-trading\\packages'
+    const testFile = 'd:/a/dsh-trading/packages/bot-api/test/smoke.test.ts'
+    const srcFile = 'd:\\a\\dsh-trading\\packages\\bot-api\\src\\index.ts'
+    const nonSrcFile = 'd:\\a\\dsh-trading\\packages\\bot-api\\lib\\index.js'
+    // When 提取所属包名并判定是否落在 src/ 下
+    const pkg = extractPackageName(testFile, pkgDir, true)
+    const inSrc = isPathUnder(srcFile, 'D:\\a\\dsh-trading\\packages\\bot-api\\src', true)
+    const inLib = isPathUnder(nonSrcFile, 'D:\\a\\dsh-trading\\packages\\bot-api\\src', true)
+    // Then 正确命中 bot-api 与 src/，排除 lib/
+    expect(pkg).toBe('bot-api')
+    expect(inSrc).toBe(true)
+    expect(inLib).toBe(false)
   })
 })
 
