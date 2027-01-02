@@ -1,13 +1,13 @@
 /**
  * 港股通持股历史（冻结契约 A 的连接器侧，2026-10-13）。
  *
- * 两层证据，缺一不可：
- * 1. 真实网络：直连东财数据中心 datacenter-web 跑真实响应。探测在模块加载时做一次
- *    （顶层 await 一次裸 fetch，不经过被测代码——否则代码自身的 bug 会被误判成
- *    「网络不可用」而假绿）。不可达时整块 describe.skip 并打印原因。
- * 2. 契约解析：内联**真实捕获**的响应原文（捕获命令见下），覆盖去重、UTC 口径、
- *    空序列与上游故障码；比例列缺失等历史中未出现的分支用显式标注的边界样例。
+ * 两层证据，分层运行：
+ * 1. 契约解析（默认单测关键路径，零网络）：内联**真实捕获**的响应原文（捕获命令见下），
+ *    覆盖去重、UTC 口径、空序列、分页溢出、缺失列、上游故障码与数据面注册表能力；
  *    注入 fetchImpl 是函数缝（本仓既有手法），不是 mock 库。
+ * 2. 真实网络（显式 `LIVE_NETWORK_TESTS=1` / `pnpm test:live` / nightly 联网层）：
+ *    直连东财数据中心 datacenter-web 跑真实响应，移出默认单测路径以消除跨洋 RTT（6-13s）
+ *    与上游限流/波动抖动。显式开启联网模式时，若探针不可达则直接断言失败（不静默假绿）。
  *
  * 捕获命令（2026-10-13，本文件夹具即其返回值摘录）：
  *   curl -sS -H 'Referer: https://data.eastmoney.com/' \
@@ -23,8 +23,10 @@ import { EastmoneyRestClient } from '../src/rest.js'
 import { createFakeClock } from './support/fake-clock.js'
 
 /* ------------------------------------------------------------------ */
-/* 真实网络探测（不经被测代码）                                          */
+/* 真实网络探测（仅 LIVE_NETWORK_TESTS=1 时执行，默认单测零出网）        */
 /* ------------------------------------------------------------------ */
+
+const LIVE_NETWORK_ENABLED = process.env.LIVE_NETWORK_TESTS === '1'
 
 /** 探针 URL 与被测代码同参，但独立书写：它只回答「这个端点现在通不通」。 */
 const PROBE_URL = 'https://datacenter-web.eastmoney.com/api/data/v1/get'
@@ -54,11 +56,7 @@ async function probeDatacenter(): Promise<LiveProbe> {
   }
 }
 
-const liveProbe = await probeDatacenter()
-const liveDescribe = liveProbe.ok ? describe : describe.skip
-if (!liveProbe.ok) {
-  console.warn(`[skip] 东财数据中心不可达（${liveProbe.reason}）：真实网络用例已显式跳过，本轮未做联网验证。`)
-}
+const liveDescribe = describe.skipIf(!LIVE_NETWORK_ENABLED)
 
 /* ------------------------------------------------------------------ */
 /* 真实捕获的响应夹具（原文摘录：只保留本解析读取的列）                   */
@@ -137,7 +135,16 @@ function liveClient(): EastmoneyRestClient {
   return new EastmoneyRestClient({ market: 'hk' })
 }
 
-liveDescribe('港股通持股历史（真实网络，东财数据中心）', () => {
+liveDescribe('港股通持股历史（真实网络，东财数据中心，需 LIVE_NETWORK_TESTS=1）', () => {
+  it('用户显式执行联网探针时东财数据中心应可达并返回真实行', { timeout: LIVE_TIMEOUT_MS }, async () => {
+    // Given: 显式开启 LIVE_NETWORK_TESTS=1 的联网测试通道
+    // When: 用独立探针请求东财数据中心（不经过被测代码，避免把实现缺陷误报成网络故障）
+    const probe = await probeDatacenter()
+
+    // Then: 端点可达并返回非空行
+    expect(probe.ok, probe.reason).toBe(true)
+  })
+
   it('用户查询腾讯控股的港股通持股历史时应拿到升序去重的多日序列', { timeout: LIVE_TIMEOUT_MS }, async () => {
     // Given: 东财数据中心可达（模块级探针已确认），00700.HK 是港股通标的
     const client = liveClient()
@@ -190,37 +197,6 @@ liveDescribe('港股通持股历史（真实网络，东财数据中心）', () 
     // Then: 可选方法在 hk 实例上存在，且返回真实序列
     expect(history?.symbol).toBe('00700.HK')
     expect(history?.points.length).toBeGreaterThan(400)
-  })
-
-  it('用户从数据面注册表取到的港股服务应带港股通持股能力', async () => {
-    // Given: 数据面按 hk 注册（宿主桥就是按 registry.list('hk') 找这项能力的）
-    const registrations: Array<{ market: string; provider: string; service: MarketDataService }> = []
-    const ctx = {
-      get: (key: string) => (key === 'tradingMarketDataRegistry'
-        ? {
-            register: (market: string, provider: string, service: MarketDataService) => {
-              registrations.push({ market, provider, service })
-              return () => {}
-            },
-          }
-        : undefined),
-      isolate: () => ({ reflect: { provide: () => {} } }),
-      effect: (fn: () => () => void) => { fn() },
-      reflect: { provide: () => {} },
-    } as unknown as Context
-    applyDataplane(ctx, { enabled: true, market: 'hk' })
-
-    // When: 从注册表取注册出去的那一项
-    const registered = registrations[0]
-    const service = registered?.service as EastmoneyMarketDataService | undefined
-
-    // Then: 市场是 hk，且注册出去的就是东财服务、上面带着港股通持股能力（cn 实例必须
-    // 缺席，见上一组契约用例）。真实取数路径由前两条联网用例覆盖：dataplane 按行配置
-    // new 同一个类、同一份 `{ market: 'hk' }` 选项，这里再拉一次全量报文只多一次跨洋
-    // 往返、不多验任何一行代码，却要多一份「runner 到东财 3-6s」的抖动面。
-    expect(registered?.market).toBe('hk')
-    expect(service).toBeInstanceOf(EastmoneyMarketDataService)
-    expect(typeof service?.getSouthboundHoldings).toBe('function')
   })
 })
 
@@ -400,5 +376,33 @@ describe('东财行情服务的港股通持股能力', () => {
 
     // Then: 抛「未实现」而不是拿 A 股代码去查港股报表
     await expect(pending).rejects.toMatchObject({ code: 'TRADING_NOT_IMPLEMENTED' })
+  })
+
+  it('用户从数据面注册表取到的港股服务应带港股通持股能力', async () => {
+    // Given: 数据面按 hk 注册（宿主桥就是按 registry.list('hk') 找这项能力的）
+    const registrations: Array<{ market: string; provider: string; service: MarketDataService }> = []
+    const ctx = {
+      get: (key: string) => (key === 'tradingMarketDataRegistry'
+        ? {
+            register: (market: string, provider: string, service: MarketDataService) => {
+              registrations.push({ market, provider, service })
+              return () => {}
+            },
+          }
+        : undefined),
+      isolate: () => ({ reflect: { provide: () => {} } }),
+      effect: (fn: () => () => void) => { fn() },
+      reflect: { provide: () => {} },
+    } as unknown as Context
+    applyDataplane(ctx, { enabled: true, market: 'hk' })
+
+    // When: 从注册表取注册出去的那一项
+    const registered = registrations[0]
+    const service = registered?.service as EastmoneyMarketDataService | undefined
+
+    // Then: 市场是 hk，且注册出去的就是东财服务、上面带着港股通持股能力（cn 实例必须缺席）
+    expect(registered?.market).toBe('hk')
+    expect(service).toBeInstanceOf(EastmoneyMarketDataService)
+    expect(typeof service?.getSouthboundHoldings).toBe('function')
   })
 })

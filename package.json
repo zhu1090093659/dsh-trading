@@ -51,6 +51,7 @@
     "test:audit:report": "node scripts/test-audit.mjs --report",
     "test:desktop": "node --test \"desktop/tests/*.test.mjs\"",
     "test:fast": "vitest run",
+    "test:live": "node -e \"import('node:child_process').then(m => process.exit(m.spawnSync(process.execPath, ['node_modules/vitest/vitest.mjs', 'run', 'packages/connector-eastmoney/test/southbound-holdings.test.ts'], { stdio: 'inherit', env: { ...process.env, LIVE_NETWORK_TESTS: '1' } }).status ?? 1))\"",
     "test:scripts": "vitest run --config scripts/vitest.config.ts --passWithNoTests",
     "live-order:check": "node scripts/live-order-invariant-gate.mjs",
     "live-order:report": "node scripts/live-order-invariant-gate.mjs --report",
