@@ -13,7 +13,7 @@
  * 在本机会挂死），所以假 pnpm 同时记录它与参数，供用例断言装在哪里。
  */
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -29,10 +29,21 @@ afterEach(() => {
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })
 })
 
+let cachedRepoPackageNames = null
 /** 枚举仓库真实的 @dshtrading 包名，让夹具的闭包检查有真实语义。 */
 function repoPackageNames() {
-  const out = spawnSync('node', ['-e', 'const fs=require("fs");const p=[];for(const d of fs.readdirSync("packages")){try{const m=JSON.parse(fs.readFileSync("packages/"+d+"/package.json","utf8"));if(m.name&&m.name.startsWith("@dshtrading/"))p.push(m.name)}catch{}};process.stdout.write(JSON.stringify(p))'], { cwd: ROOT, encoding: 'utf8' })
-  return JSON.parse(out.stdout)
+  if (cachedRepoPackageNames !== null) return cachedRepoPackageNames
+  const names = []
+  for (const entry of readdirSync(join(ROOT, 'packages'))) {
+    try {
+      const m = JSON.parse(readFileSync(join(ROOT, 'packages', entry, 'package.json'), 'utf8'))
+      if (m.name && m.name.startsWith('@dshtrading/')) names.push(m.name)
+    } catch {
+      // 无 manifest 的目录：跳过。
+    }
+  }
+  cachedRepoPackageNames = names
+  return names
 }
 
 /** 名字含 -trading，才通过 preflight / refresh 共用的「是不是 trading home」守卫。 */

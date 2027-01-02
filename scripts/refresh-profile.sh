@@ -136,15 +136,31 @@ for p in "${PROFILES[@]}"; do
   echo "   停止运行中的 $p 实例"
   # 只杀真正在跑该 profile 的宿主，绝不误杀刷新器自身：泛化后本脚本命令行里
   # 就可能含 "--profile <p>"，裸 pgrep -f "profile <p>" 会匹配到自己并自杀。
+  killed_pids=()
   while IFS= read -r pid; do
     [ -n "$pid" ] || continue
     cmd="$(ps -o command= -p "$pid" 2>/dev/null || true)"
     case "$cmd" in
       *refresh-profile.sh*|*refresh-trading-web-profile.sh*) continue ;;
     esac
-    kill "$pid" 2>/dev/null || true
+    if kill "$pid" 2>/dev/null; then
+      killed_pids+=("$pid")
+    fi
   done < <(pgrep -f "profile $p" || true)
-  sleep 1
+  if [ "${#killed_pids[@]}" -gt 0 ]; then
+    # Condition-poll signaled PIDs up to 1s instead of unconditionally sleeping when no host was running.
+    for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+      still_alive=0
+      for pid in "${killed_pids[@]}"; do
+        if kill -0 "$pid" 2>/dev/null; then
+          still_alive=1
+          break
+        fi
+      done
+      [ "$still_alive" -eq 0 ] && break
+      sleep 0.05
+    done
+  fi
   if [ "${#PKGS[@]}" -gt 0 ]; then
     for pkg in "${PKGS[@]}"; do rm -rf "$PROFILE/node_modules/@dshtrading/$pkg"; done
   else
