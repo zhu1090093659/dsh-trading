@@ -131,7 +131,7 @@ describe('client-ui-strategies property invariants (A-BATCH-07)', () => {
         const numInput = container.querySelector('input[type="number"]') as HTMLInputElement | null
         if (numInput) fireEvent.change(numInput, { target: { value: '20' } })
         fireEvent.click(getByRole('button', { name: zh['sv.run'] }))
-        await waitFor(() => { expect(requestedLimits.length).toBeGreaterThan(0) })
+        await waitFor(() => { expect(requestedLimits.length).toBeGreaterThan(0) }, { interval: 1 })
         expect(requestedLimits.every((lim) => lim > 0 && lim <= 300)).toBe(true)
         fireEvent.click(getByRole('tab', { name: zh['sv.horizon.swing'] }))
         fireEvent.click(getByRole('tab', { name: zh['sv.horizon.long'] }))

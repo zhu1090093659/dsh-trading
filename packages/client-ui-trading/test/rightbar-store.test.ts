@@ -46,7 +46,9 @@ function mountHost(options: HostOptions): { frame: HTMLElement; panel: HTMLEleme
 }
 
 async function settle(): Promise<void> {
-  await vi.waitFor(() => { /* MutationObserver 投递等一个宏任务即可 */ }, { timeout: 200, interval: 10 })
+  // MutationObserver callbacks deliver in the microtask queue.
+  await Promise.resolve()
+  await Promise.resolve()
 }
 
 describe('rightbarStore', () => {

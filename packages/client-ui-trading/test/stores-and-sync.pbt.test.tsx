@@ -290,7 +290,7 @@ describe('A-BATCH-06 PBT: stores, sync, panels and resilience', () => {
             await waitFor(() => {
               expect(groupsFetched).toBe(true)
               expect(groups.getSnapshot().groups).toEqual(g2)
-            })
+            }, { interval: 1 })
             const active = groups.getSnapshot().activeGroupId
             if (g1.some(g => g.id === selectedId) && g2.some(g => g.id === selectedId)) {
               expect(active).toBe(selectedId)
@@ -307,7 +307,7 @@ describe('A-BATCH-06 PBT: stores, sync, panels and resilience', () => {
     } finally {
       globalThis.fetch = prevFetch
     }
-  }, 20_000)
+  })
 
   it('user adding and removing watchlist symbols sees sidebar maps pruned to live keys and timestamp-only quote churn ignored (BUG-152)', () => {
     // Given arbitrary record maps, live symbol subsets, and ticker snapshots differing only in timestamp
@@ -381,7 +381,7 @@ describe('A-BATCH-06 PBT: stores, sync, panels and resilience', () => {
           const view = render(<MacroPanel t={k => k} onClose={() => {}} />)
           await waitFor(() => {
             expect(view.container.textContent).toContain(`Event-${count - 1}`)
-          })
+          }, { interval: 1 })
           expect(requestedUrls.some(u => u.includes('/macro/calendar') && u.includes('limit=400'))).toBe(true)
           expect(view.container.textContent).toContain('Event-0')
           view.unmount()
@@ -729,7 +729,7 @@ describe('A-BATCH-06 PBT: stores, sync, panels and resilience', () => {
 
             await waitFor(() => {
               expect(document.querySelectorAll('button[aria-label="browser.ws.aria"]').length).toBe(1)
-            })
+            }, { interval: 1 })
           }
 
           view.unmount()
@@ -777,7 +777,7 @@ describe('A-BATCH-06 PBT: stores, sync, panels and resilience', () => {
           const view = render(<MacroPanel t={k => k} onClose={() => {}} />)
           await waitFor(() => {
             expect(view.container.textContent).not.toContain('macro.loading')
-          })
+          }, { interval: 1 })
 
           const extractParsed = () =>
             Array.from(view.container.querySelectorAll('span'))

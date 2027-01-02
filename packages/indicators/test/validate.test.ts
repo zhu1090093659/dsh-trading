@@ -87,10 +87,13 @@ describe('validateCustomIndicator', () => {
       id: 'slow_calc',
       title: 'Slow',
       pane: 'main',
-      // 150ms 墙钟忙等：超过默认 100ms 熔断线，但远低于注入的放宽值。
+      // 仅在首组样例（uptrend: 30 bars, open=100）忙等 125ms：超过默认 100ms 熔断线，
+      // 放宽后只付 1×125ms 而不是 5×150ms = 750ms。
       computeSource: `(bars) => {
-        const deadline = Date.now() + 150;
-        while (Date.now() < deadline) {}
+        if (bars.length === 30 && bars[0].open === 100) {
+          const deadline = Date.now() + 125;
+          while (Date.now() < deadline) {}
+        }
         return [{ key: 'line', kind: 'line', color: '#f00', values: bars.map(b => b.close) }];
       }`,
     }

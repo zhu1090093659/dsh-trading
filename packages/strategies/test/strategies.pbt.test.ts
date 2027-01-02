@@ -39,7 +39,7 @@ function makeTempDir(prefix: string): string {
 
 afterEach(() => {
   while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    rmSync(tempDirs.pop()!, { recursive: true, force: true })
   }
 })
 
@@ -182,16 +182,16 @@ describe('strategies screeners and archive property invariants (BUG-071, BUG-072
 
   it('operator verifies always-null custom screeners are rejected and destructive screener removals archive to .archive.jsonl (BUG-120)', async () => {
     // Given always-null screener sources and valid screener records for archival
-    const alwaysNullArb = gen.constantFrom(
+    const alwaysNullSources = [
       'return null',
       '(bars) => null',
       'function(bars, params) { return null; }',
       'if (bars.length > 99999) return { metrics: { score: 1 }, reason: "never" }; return null',
-    )
+    ] as const
 
-    // When validating always-null screeners via validateCustomScreenerNode
+    // When validating every always-null screener source via validateCustomScreenerNode
     // Then validation ALWAYS returns ok:false rejecting all-null screeners
-    await assertAsyncProperty(alwaysNullArb, async (evaluateSource) => {
+    for (const evaluateSource of alwaysNullSources) {
       const res = await validateCustomScreenerNode({
         id: 'scr.always_null_pbt',
         title: 'Always Null',
@@ -202,7 +202,7 @@ describe('strategies screeners and archive property invariants (BUG-071, BUG-072
       })
       expect(res.ok).toBe(false)
       if (!res.ok) expect(res.reason).toContain('null')
-    }, { seed: 0x120a0001, runs: 16, label: 'BUG-120-always-null-screener-gate' })
+    }
 
     // Verify custom screener file store archives removed records cleanly to .archive.jsonl
     const dir = makeTempDir('screeners-pbt-120-')
@@ -223,5 +223,5 @@ describe('strategies screeners and archive property invariants (BUG-071, BUG-072
     const archiveLines = readFileSync(`${file}.archive.jsonl`, 'utf8').trim().split('\n')
     expect(archiveLines.length).toBe(1)
     expect(JSON.parse(archiveLines[0]!)).toEqual(rec)
-  }, 20_000)
+  })
 })

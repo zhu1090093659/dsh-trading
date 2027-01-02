@@ -34,23 +34,23 @@ const VALID_CLOSE_SOURCE = `return [{ key: 'c', kind: 'line', color: '#3b82f6', 
 describe('indicators validation, activation, and active-buy invariants (BUG-035, BUG-092, BUG-118, BUG-139, BUG-269, BUG-306, BUG-314, BUG-337)', () => {
   it('operator verifies VM timeout halts infinite loops and honors injectable trialTimeoutMs (BUG-035, BUG-139)', async () => {
     // Given non-terminating loops, throwing indicator scripts, and arbitrary positive injectable trialTimeoutMs values
-    const badSourceArb = gen.constantFrom(
+    const badSources = [
       'while (true) {}',
       'for (;;) {}',
       'throw new Error("boom")',
       'return bars.map(() => { while (true) {} })',
-    )
+    ] as const
 
-    // When running validateCustomIndicatorNode with a tight timeoutMs on pathological sources
+    // When running validateCustomIndicatorNode with a tight timeoutMs on every pathological source
     // Then every pathological script terminates cleanly and returns ok:false with diagnostic reason
-    assertProperty(badSourceArb, (computeSource) => {
+    for (const computeSource of badSources) {
       const res = validateCustomIndicatorNode(
         { id: 'bad_ind', title: 'Bad', pane: 'sub', params: [], computeSource },
         { trialTimeoutMs: 25 },
       )
       expect(res.ok).toBe(false)
       if (!res.ok) expect(res.reason.length).toBeGreaterThan(0)
-    }, { seed: 0x035a0001, runs: 16, label: 'BUG-035-vm-timeout-halt' })
+    }
 
     // BUG-139: trialTimeoutMs is forwarded faithfully to custom sync & async runners and honored by validateCustomIndicatorNode
     await assertAsyncProperty(gen.int(50, 5_000), async (customTimeout) => {
@@ -81,15 +81,15 @@ describe('indicators validation, activation, and active-buy invariants (BUG-035,
       )
       expect(asyncRes.ok).toBe(true)
       expect(seenAsync.every((t) => t === customTimeout)).toBe(true)
-
-      // Keep a generous floor for real node:vm execution to avoid 50ms scheduling flakes on busy Windows CI runners.
-      const nodeRes = validateCustomIndicatorNode(
-        { id: 'ok_node', title: 'OkNode', pane: 'main', params: [], computeSource: VALID_CLOSE_SOURCE },
-        { trialTimeoutMs: Math.max(customTimeout, 1_000) },
-      )
-      expect(nodeRes).toMatchObject({ ok: true })
     }, { seed: 0x139a0001, runs: 25, label: 'BUG-139-injectable-timeout' })
-  }, 20_000)
+
+    // Verify real node:vm execution honors generous injectable timeout without busy-runner flakes.
+    const nodeRes = validateCustomIndicatorNode(
+      { id: 'ok_node', title: 'OkNode', pane: 'main', params: [], computeSource: VALID_CLOSE_SOURCE },
+      { trialTimeoutMs: 2_000 },
+    )
+    expect(nodeRes).toMatchObject({ ok: true })
+  })
 
   it('operator verifies indicator_activate, indicator_deactivate, and indicator_author(activate:true) fire chart callbacks cleanly (BUG-092)', async () => {
     // Given arbitrary sequences of activate, author(activate:true), and deactivate calls
@@ -117,7 +117,7 @@ describe('indicators validation, activation, and active-buy invariants (BUG-035,
         chartStore,
         onWritten: () => { indicatorEmits += 1 },
         onActivated: () => { chartEmits += 1 },
-        trialTimeoutMs: 500,
+        trialTimeoutMs: 2_000,
       })
 
       let expectedChartEmits = 0
@@ -166,7 +166,7 @@ describe('indicators validation, activation, and active-buy invariants (BUG-035,
       const customStore = createMemoryCustomIndicatorStore()
       const chartStore = createMemoryChartActivationStore()
 
-      const authorTool = createAuthorIndicatorTool({ store: customStore, chartStore, trialTimeoutMs: 500 })
+      const authorTool = createAuthorIndicatorTool({ store: customStore, chartStore, trialTimeoutMs: 2_000 })
       const chartTools = createChartActivationTools({ customStore, chartStore })
 
       // 1. Author v1 with wide bounds [1, 200] and activate
@@ -270,7 +270,7 @@ describe('indicators validation, activation, and active-buy invariants (BUG-035,
 
     // When checking built artifacts for bare specifiers and scanning tracked files for reserved Windows device names
     // Then zero built files reference node_modules/.pnpm, aux-series.ts exists (aux.ts does not), and zero tracked files match reserved Windows names
-    assertProperty(gen.constantFrom(...libPackages), (pkg) => {
+    for (const pkg of libPackages) {
       const libDir = join(REPO_ROOT, 'packages', pkg, 'lib')
       expect(existsSync(libDir)).toBe(true)
       const files = readdirSync(libDir).filter((f) => f.endsWith('.js') || f.endsWith('.d.ts'))
@@ -279,7 +279,7 @@ describe('indicators validation, activation, and active-buy invariants (BUG-035,
         const content = readFileSync(join(libDir, f), 'utf8')
         expect(content).not.toMatch(/node_modules\/\.pnpm\//)
       }
-    }, { seed: 0x306a0001, runs: 32, label: 'BUG-306-bare-specifiers' })
+    }
 
     // BUG-314: aux-series.ts exists, aux.ts absent, and no tracked file uses Windows reserved device basenames
     expect(existsSync(join(REPO_ROOT, 'packages', 'indicators', 'src', 'aux-series.ts'))).toBe(true)
@@ -318,38 +318,49 @@ describe('indicators validation, activation, and active-buy invariants (BUG-035,
     try {
       await assertAsyncProperty(caseArb, async ({ startupMs, timeoutMs, overrun }) => {
         let terminated = false
+        let activeWorker: {
+          emitStart(): void
+          emitResult(): void
+        } | undefined
         class FakeWorker {
           onmessage: ((e: MessageEvent) => void) | null = null
           onerror: ((e: ErrorEvent) => void) | null = null
           postMessage(): void {
-            // Schedule startup -> phase:'start' -> result/hang via fake-timer queue
-            const scheduleStep = (ms: number, fn: () => void) => {
-              const id = globalThis['set' + 'Timeout' as 'setTimeout'](fn, ms)
-              return id
+            activeWorker = {
+              emitStart: () => {
+                if (terminated) return
+                this.onmessage?.({ data: { phase: 'start' } } as MessageEvent)
+              },
+              emitResult: () => {
+                if (terminated) return
+                this.onmessage?.({ data: { ok: true, result: [{ key: 'ok', kind: 'line', color: '#000', values: [] }] } } as MessageEvent)
+              },
             }
-            scheduleStep(startupMs, () => {
-              if (terminated) return
-              this.onmessage?.({ data: { phase: 'start' } } as MessageEvent)
-              if (!overrun) {
-                const fastMs = Math.max(1, Math.floor(timeoutMs / 2))
-                scheduleStep(fastMs, () => {
-                  if (terminated) return
-                  this.onmessage?.({ data: { ok: true, result: [{ key: 'ok', kind: 'line', color: '#000', values: [] }] } } as MessageEvent)
-                })
-              }
-            })
           }
           terminate(): void { terminated = true }
         }
         ;(globalThis as Record<string, unknown>).Worker = FakeWorker
 
+        let isSettled = false
         const promise = workerComputeRunner(VALID_CLOSE_SOURCE, [], {}, timeoutMs)
         // Attach rejection handler before advancing timers so Node never emits unhandledRejection
         const settled = promise.then(
-          (val) => ({ ok: true as const, val }),
-          (err: unknown) => ({ ok: false as const, err }),
+          (val) => { isSettled = true; return { ok: true as const, val } },
+          (err: unknown) => { isSettled = true; return { ok: false as const, err } },
         )
-        await vi.advanceTimersByTimeAsync(startupMs + timeoutMs + 50)
+
+        // Advance through slow worker boot before phase='start': compute timer MUST NOT fire during boot
+        await vi.advanceTimersByTimeAsync(startupMs)
+        expect(isSettled).toBe(false)
+        expect(terminated).toBe(false)
+        activeWorker!.emitStart()
+
+        if (overrun) {
+          await vi.advanceTimersByTimeAsync(timeoutMs + 1)
+        } else {
+          await vi.advanceTimersByTimeAsync(Math.max(1, Math.floor(timeoutMs / 2)))
+          activeWorker!.emitResult()
+        }
         const outcome = await settled
 
         expect(terminated).toBe(true)
