@@ -75,9 +75,10 @@ export function apply(ctx: Context, rawConfig?: unknown): void {
   const chartSvc = serviceGet<{ store?: import('@dshtrading/indicators').ChartActivationStore }>('tradingChartActivations')
   const chartActivationsStore = chartSvc?.store ?? createFileChartActivationStore(homePath('indicators', 'chart.json'))
   if (chartSvc?.store === undefined) {
-    void seedDefaultChartActivations(chartActivationsStore).catch((err: unknown) => {
+    const seedPromise = seedDefaultChartActivations(chartActivationsStore).catch((err: unknown) => {
       console.error('[dsh-trading/bot-api] failed to seed default chart indicators:', err)
     })
+    ctx.effect(() => () => seedPromise, 'dsh-trading-bot-api: default chart indicator seeding')
   }
   const knowledgeStore = serviceGet<{ store?: import('@dshtrading/knowledge').KnowledgeCardStore }>('tradingKnowledgeCards')?.store
     ?? createFileKnowledgeCardStore(homePath('knowledge', 'cards.json'))

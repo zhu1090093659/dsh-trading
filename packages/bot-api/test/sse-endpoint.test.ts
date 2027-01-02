@@ -17,10 +17,10 @@ interface Route {
 }
 
 
-const pendingDisposals: (() => void)[] = []
+const pendingDisposals: (() => unknown)[] = []
 
-afterEach(() => {
-  for (const dispose of pendingDisposals.splice(0)) dispose()
+afterEach(async () => {
+  for (const dispose of pendingDisposals.splice(0)) await dispose()
 })
 
 const fakeRes = () => fakeHttpRes('sse-endpoint')

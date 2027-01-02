@@ -26,7 +26,7 @@ interface Route {
  * 这里必须由 afterEach 手动跑——账本的 SQLite writer lease 不关，
  * Windows 上 rmSync 会报 EBUSY（POSIX 允许删除被打开的文件，故本机不暴露）。
  */
-const pendingDisposals: (() => void)[] = []
+const pendingDisposals: (() => unknown)[] = []
 
 function makeCtx(options: { rejection?: number; services?: Record<string, unknown> } = {}): { ctx: never; registered: Route[] } {
   const registered: Route[] = []
@@ -79,9 +79,9 @@ describe('/dshtrading/api/tasks 子面', () => {
     process.env.DSH_TRADING_TASKS_LEDGER = join(dir, 'ledger-v1.json')
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     delete process.env.DSH_TRADING_TASKS_LEDGER
-    for (const dispose of pendingDisposals.splice(0)) dispose()
+    for (const dispose of pendingDisposals.splice(0)) await dispose()
     rmSync(dir, { recursive: true, force: true })
   })
 

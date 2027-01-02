@@ -14,10 +14,10 @@ interface Route {
   handler: (req: Partial<IncomingMessage>, res: Partial<ServerResponse>, peer?: unknown) => Promise<void>
 }
 
-const pendingDisposals: (() => void)[] = []
+const pendingDisposals: (() => unknown)[] = []
 
-afterEach(() => {
-  for (const dispose of pendingDisposals.splice(0)) dispose()
+afterEach(async () => {
+  for (const dispose of pendingDisposals.splice(0)) await dispose()
 })
 
 function makeCtx(options: {
@@ -27,11 +27,11 @@ function makeCtx(options: {
 } = {}): {
   ctx: never
   registered: Route[]
-  dispose: () => void
+  dispose: () => Promise<void>
 } {
   const registered: Route[] = []
-  const disposals: (() => void)[] = []
-  const trackEffect = (fn: () => (() => void) | undefined) => {
+  const disposals: (() => unknown)[] = []
+  const trackEffect = (fn: () => (() => unknown) | undefined) => {
     const dispose = fn()
     if (typeof dispose === 'function') {
       disposals.push(dispose)
@@ -75,11 +75,11 @@ function makeCtx(options: {
     },
     effect: trackEffect,
   }
-  const dispose = () => {
+  const dispose = async () => {
     for (const fn of disposals.splice(0)) {
       const idx = pendingDisposals.indexOf(fn)
       if (idx >= 0) pendingDisposals.splice(idx, 1)
-      fn()
+      await fn()
     }
   }
   return { ctx: ctx as never, registered, dispose }
@@ -172,7 +172,7 @@ describe('@dshtrading/client-ui-trading node half', () => {
         expect(head).toBe(c.status)
         if (c.expectedBody !== undefined) expect(body).toBe(c.expectedBody)
       } finally {
-        dispose()
+        await dispose()
       }
     }
   })

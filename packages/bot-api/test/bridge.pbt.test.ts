@@ -112,6 +112,7 @@ describe('bot-api auth fence, service unwrapping, and package manifest invariant
           remove: async () => { downstreamCalls += 1; return false },
         },
       } as never)
+      ctx.provide('tradingChartActivations' as never, { store: { list: async () => [] } } as never)
       ctx.provide('webServer' as never, {
         register(route: { auth?: string; handler: (req: IncomingMessage, res: ServerResponse, peer?: unknown) => void }) {
           registeredHandler = route.handler
@@ -126,41 +127,45 @@ describe('bot-api auth fence, service unwrapping, and package manifest invariant
       ) as never)
 
       applyBotApi(ctx)
-      await new Promise((resolve) => setImmediate(resolve))
-      expect(registeredHandler).toBeDefined()
-      expect(registeredAuth).toBe('required')
+      try {
+        await new Promise((resolve) => setImmediate(resolve))
+        expect(registeredHandler).toBeDefined()
+        expect(registeredAuth).toBe('required')
 
-      const { req, res, getStatus } = makeFakeReqRes('GET', `/dshtrading/api${subpath}`)
-      const peer = peerCase === 'non-owner-peer'
-        ? { principal: { kind: 'guest' }, signal: { aborted: false } }
-        : peerCase === 'aborted-peer'
-          ? { principal: { kind: 'owner' }, signal: { aborted: true } }
-          : peerCase === 'malformed-peer'
-            ? null
-            : peerCase === 'owner-peer-allowed'
-              ? { principal: { kind: 'owner' }, signal: { aborted: false } }
-              : undefined
+        const { req, res, getStatus } = makeFakeReqRes('GET', `/dshtrading/api${subpath}`)
+        const peer = peerCase === 'non-owner-peer'
+          ? { principal: { kind: 'guest' }, signal: { aborted: false } }
+          : peerCase === 'aborted-peer'
+            ? { principal: { kind: 'owner' }, signal: { aborted: true } }
+            : peerCase === 'malformed-peer'
+              ? null
+              : peerCase === 'owner-peer-allowed'
+                ? { principal: { kind: 'owner' }, signal: { aborted: false } }
+                : undefined
 
-      await registeredHandler!(req, res, peer)
+        await registeredHandler!(req, res, peer)
 
-      // Cross-check shared @dshtrading/api/host-http admission contract
-      const conn = peerCase === 'none-with-admit-reject'
-        ? { admit: () => ({ rejection: rejectionStatus }) }
-        : { requestRejection: () => (peerCase === 'owner-peer-allowed' ? undefined : rejectionStatus) }
-      const sharedDecision = authorizeHostRequest(conn, req, peer)
+        // Cross-check shared @dshtrading/api/host-http admission contract
+        const conn = peerCase === 'none-with-admit-reject'
+          ? { admit: () => ({ rejection: rejectionStatus }) }
+          : { requestRejection: () => (peerCase === 'owner-peer-allowed' ? undefined : rejectionStatus) }
+        const sharedDecision = authorizeHostRequest(conn, req, peer)
 
-      if (peerCase === 'owner-peer-allowed') {
-        expect(sharedDecision).toBeUndefined()
-        expect(getStatus()).toBe(200)
-      } else {
-        const expectedStatus = peerCase === 'non-owner-peer'
-          ? 403
-          : peerCase === 'aborted-peer' || peerCase === 'malformed-peer'
-            ? 401
-            : rejectionStatus
-        expect(sharedDecision).toBe(expectedStatus)
-        expect(getStatus()).toBe(expectedStatus)
-        expect(downstreamCalls).toBe(0)
+        if (peerCase === 'owner-peer-allowed') {
+          expect(sharedDecision).toBeUndefined()
+          expect(getStatus()).toBe(200)
+        } else {
+          const expectedStatus = peerCase === 'non-owner-peer'
+            ? 403
+            : peerCase === 'aborted-peer' || peerCase === 'malformed-peer'
+              ? 401
+              : rejectionStatus
+          expect(sharedDecision).toBe(expectedStatus)
+          expect(getStatus()).toBe(expectedStatus)
+          expect(downstreamCalls).toBe(0)
+        }
+      } finally {
+        await ctx.fiber.dispose()
       }
     }, { seed: 0x043a0001, runs: 48, label: 'BUG-043-352-auth-fence-peer-admission' })
   })
@@ -192,22 +197,26 @@ describe('bot-api auth fence, service unwrapping, and package manifest invariant
       ctx.provide('connection' as never, { requestRejection: () => undefined } as never)
 
       applyBotApi(ctx)
-      await new Promise((resolve) => setImmediate(resolve))
-      const ownerPeer = { principal: { kind: 'owner' }, signal: { aborted: false } }
+      try {
+        await new Promise((resolve) => setImmediate(resolve))
+        const ownerPeer = { principal: { kind: 'owner' }, signal: { aborted: false } }
 
-      const kReq = makeFakeReqRes('GET', '/dshtrading/api/knowledge/cards')
-      await handler!(kReq.req, kReq.res, ownerPeer)
-      expect(kReq.getStatus()).toBe(200)
-      const kBody = JSON.parse(kReq.getBody()) as { ok: boolean; cards: unknown[] }
-      expect(kBody.ok).toBe(true)
-      expect(kBody.cards).toEqual(cards)
+        const kReq = makeFakeReqRes('GET', '/dshtrading/api/knowledge/cards')
+        await handler!(kReq.req, kReq.res, ownerPeer)
+        expect(kReq.getStatus()).toBe(200)
+        const kBody = JSON.parse(kReq.getBody()) as { ok: boolean; cards: unknown[] }
+        expect(kBody.ok).toBe(true)
+        expect(kBody.cards).toEqual(cards)
 
-      const iReq = makeFakeReqRes('GET', '/dshtrading/api/indicators/custom')
-      await handler!(iReq.req, iReq.res, ownerPeer)
-      expect(iReq.getStatus()).toBe(200)
-      const iBody = JSON.parse(iReq.getBody()) as { ok: boolean; indicators: unknown[] }
-      expect(iBody.ok).toBe(true)
-      expect(iBody.indicators).toEqual(indicators)
+        const iReq = makeFakeReqRes('GET', '/dshtrading/api/indicators/custom')
+        await handler!(iReq.req, iReq.res, ownerPeer)
+        expect(iReq.getStatus()).toBe(200)
+        const iBody = JSON.parse(iReq.getBody()) as { ok: boolean; indicators: unknown[] }
+        expect(iBody.ok).toBe(true)
+        expect(iBody.indicators).toEqual(indicators)
+      } finally {
+        await ctx.fiber.dispose()
+      }
     }, { seed: 0x048a0001, runs: 30, label: 'BUG-048-unwrap-service-store' })
   })
 

@@ -68,10 +68,10 @@ interface RegisteredRoute {
   handler: (req: Partial<IncomingMessage>, res: Partial<ServerResponse>) => Promise<void>
 }
 
-const pendingDisposals: (() => void)[] = []
+const pendingDisposals: (() => unknown)[] = []
 
-afterEach(() => {
-  for (const dispose of pendingDisposals.splice(0)) dispose()
+afterEach(async () => {
+  for (const dispose of pendingDisposals.splice(0)) await dispose()
 })
 
 /**

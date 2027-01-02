@@ -10,7 +10,7 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { Context as CordisContext } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { apply } from '../src/index.ts'
@@ -30,6 +30,13 @@ interface Route {
 const activeContexts: CordisContext[] = []
 const tempDirs: string[] = []
 const prevDshHome = process.env.DSH_HOME
+
+beforeEach(() => {
+  // home-guard-allow: 单元测试将 DSH_HOME 隔离到临时目录，绝不读写真实用户 home
+  const isolatedHome = mkdtempSync(join(tmpdir(), 'dsh-service-wiring-trading-'))
+  tempDirs.push(isolatedHome)
+  process.env.DSH_HOME = isolatedHome
+})
 
 afterEach(async () => {
   for (const ctx of activeContexts.splice(0)) await ctx.fiber.dispose()
@@ -146,10 +153,6 @@ describe('apply() 服务→桥接线（Service 实例解包）', () => {
   })
 
   it('服务缺席（老部署）→ 回退自建 file store，端点仍可用', async () => {
-    // home-guard-allow: 单元测试将 DSH_HOME 隔离到临时目录，绝不读取真实用户 home
-    const isolatedHome = mkdtempSync(join(tmpdir(), 'dsh-service-wiring-trading-'))
-    tempDirs.push(isolatedHome)
-    process.env.DSH_HOME = isolatedHome
     const { registered } = await makeCtx()
     const res = await dispatch(registered, 'GET', '/knowledge/cards')
     expect(res.status).toBe(200)
