@@ -3,7 +3,7 @@
  * envelope 解析（HTTP 200 + ok:false 业务错误 → null）、写操作 revision/id 提取、
  * fetchFx 的 stale/base 形状归一、桥缺席静默降级。全程 fetch 桩，不触网。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   addHolding,
   confirmHoldings,
@@ -25,6 +25,9 @@ const NEW_HOLDING: NewHolding = {
   account: '富途',
   kind: 'real',
 }
+
+const originalFetch = globalThis.fetch
+afterEach(() => { globalThis.fetch = originalFetch })
 
 function stubFetchOnce(handler: (url: string, init?: RequestInit) => Response | Promise<Response>): void {
   globalThis.fetch = vi.fn(handler) as unknown as typeof globalThis.fetch

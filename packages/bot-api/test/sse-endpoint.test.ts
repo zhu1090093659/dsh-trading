@@ -3,7 +3,7 @@
  * 验证——认证栅栏先于流式响应、tradingEvents 缺席 503 降级、事件帧形状
  * （event: store.changed + data JSON）、帧内容随 emit 实时到达。
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { Context as CordisContext } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { fakeHttpRes } from '@dshtrading/test-support'
@@ -17,16 +17,26 @@ interface Route {
 }
 
 
+const pendingDisposals: (() => void)[] = []
+
+afterEach(() => {
+  for (const dispose of pendingDisposals.splice(0)) dispose()
+})
+
 const fakeRes = () => fakeHttpRes('sse-endpoint')
 function makeCtx(options: { rejection?: number; events?: TradingEventsService } = {}): { ctx: never; registered: Route[] } {
   const registered: Route[] = []
+  const trackEffect = (fn: () => (() => void) | undefined) => {
+    const dispose = fn()
+    if (typeof dispose === 'function') pendingDisposals.push(dispose)
+  }
   const webCtx = {
     get: (name: string) => (name === 'webServer'
       ? { register: (route: Route) => { registered.push(route) } }
       : name === 'connection'
         ? { requestRejection: () => options.rejection }
         : undefined),
-    effect: () => (() => {}),
+    effect: trackEffect,
     tools: { register: () => {}, get: () => undefined },
   }
   const ctx = {
@@ -34,7 +44,7 @@ function makeCtx(options: { rejection?: number; events?: TradingEventsService } 
     inject: (deps: readonly string[], cb: (scoped: typeof webCtx) => void) => {
       if (deps.includes('webServer') || deps.includes('tools')) cb(webCtx)
     },
-    effect: (fn: () => () => void) => { fn() },
+    effect: trackEffect,
   }
   return { ctx: ctx as never, registered }
 }

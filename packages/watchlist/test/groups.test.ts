@@ -3,10 +3,10 @@
  * 拒绝、行级 membership（assignGroup/stripGroup）语义、groups 字段落盘保真、
  * 并发 assign 串行化不丢更新。
  */
-import { mkdtemp, readdir } from 'node:fs/promises'
+import { mkdtemp, readdir, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   createMemoryWatchlistGroupsStore,
   createMemoryWatchlistStore,
@@ -82,8 +82,18 @@ describe('memory stores（分组）', () => {
 })
 
 describe('file stores（分组）', () => {
-  it('分组注册表往返 + 跨实例持久化 + 无 tmp 残留', async () => {
+  const tempDirs: string[] = []
+  const makeDir = async () => {
     const dir = await mkdtemp(join(tmpdir(), 'dsh-watchlist-groups-'))
+    tempDirs.push(dir)
+    return dir
+  }
+  afterEach(async () => {
+    for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true })
+  })
+
+  it('分组注册表往返 + 跨实例持久化 + 无 tmp 残留', async () => {
+    const dir = await makeDir()
     const filePath = join(dir, 'watchlist-groups.json')
     const store = createFileWatchlistGroupsStore(filePath)
     const created = await store.create('总持仓')
@@ -100,7 +110,7 @@ describe('file stores（分组）', () => {
   })
 
   it('行 groups 字段落盘保真 + stripGroup 跨实例可见 + 并发 assign 不丢更新', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-watchlist-groups-'))
+    const dir = await makeDir()
     const filePath = join(dir, 'watchlists.json')
     const store = createFileWatchlistStore(filePath)
     await store.add('us', { market: 'us', symbol: 'AAPL', name: '苹果' })

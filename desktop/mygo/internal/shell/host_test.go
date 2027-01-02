@@ -174,10 +174,13 @@ func TestAwaitConditionPollsUntilTheDeadline(t *testing.T) {
 		t.Fatal("awaitCondition = false for a condition that already holds")
 	}
 	polls := 0
-	if awaitCondition(time.Now().Add(40*time.Millisecond), func() bool { polls++; return false }) {
-		t.Fatal("awaitCondition = true for a condition that never holds")
+	if !awaitCondition(time.Now().Add(5*time.Second), func() bool { polls++; return polls >= 3 }) {
+		t.Fatalf("awaitCondition = false after %d polls, want true once condition flips", polls)
 	}
-	if polls < 2 {
-		t.Errorf("condition was read %d times, want it polled until the deadline", polls)
+	if polls != 3 {
+		t.Errorf("condition was read %d times, want 3", polls)
+	}
+	if awaitCondition(time.Now().Add(2*pollInterval), func() bool { return false }) {
+		t.Fatal("awaitCondition = true for a condition that never holds")
 	}
 }

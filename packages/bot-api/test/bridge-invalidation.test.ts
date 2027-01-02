@@ -8,7 +8,7 @@
  *
  * 全程走 apply() 接线（真实 CordisContext + 内存宿主 store），不触网、不用假件。
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { Context as CordisContext } from '@deepseek-ai/cordis'
 import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -548,9 +548,16 @@ const CASES: readonly WriteCase[] = [
   },
 ]
 
+const activeContexts: CordisContext[] = []
+
+afterEach(async () => {
+  for (const ctx of activeContexts.splice(0)) await ctx.fiber.dispose()
+})
+
 async function makeWiredCtx(emitted: string[]): Promise<{ registered: Route[] }> {
   const registered: Route[] = []
   const ctx = new CordisContext()
+  activeContexts.push(ctx)
   // store 全部走能力包导出的内存实现（Service 形状 provide，与真实 plugin 同款解包路径）：
   // 不落文件、不触网，写面在测试里确定性地成功/拒绝。
   ctx.provide('tradingCustomIndicators', { store: createMemoryCustomIndicatorStore() })

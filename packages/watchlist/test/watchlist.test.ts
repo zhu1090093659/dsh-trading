@@ -2,10 +2,10 @@
  * watchlist 包单测（离线）：内存/file store 往返、原子写无残留、4 工具链
  * （list/add 去重/remove/select 名称解析）、事件回调接线。
  */
-import { mkdtemp, readdir, readFile } from 'node:fs/promises'
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { instrumentFormOf } from '@dshtrading/api'
 import { createMemorySelectionStore, createMemoryWatchlistStore } from '../src/index.ts'
 import { createFileSelectionStore, createFileWatchlistStore } from '../src/file-store.ts'
@@ -40,9 +40,19 @@ describe('memory stores', () => {
   })
 })
 
+const tempDirs: string[] = []
+async function makeWatchlistDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'dsh-watchlist-'))
+  tempDirs.push(dir)
+  return dir
+}
+afterEach(async () => {
+  for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true })
+})
+
 describe('file stores（原子写）', () => {
   it('watchlist 往返 + 跨实例持久化 + 无 tmp 残留', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-watchlist-'))
+    const dir = await makeWatchlistDir()
     const filePath = join(dir, 'watchlists.json')
     const store = createFileWatchlistStore(filePath)
     await store.add('crypto', { market: 'crypto', symbol: 'BTCUSDT', name: 'Bitcoin' })
@@ -53,7 +63,7 @@ describe('file stores（原子写）', () => {
   })
 
   it('selection 往返 + null 覆盖', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-watchlist-'))
+    const dir = await makeWatchlistDir()
     const filePath = join(dir, 'selection.json')
     const store = createFileSelectionStore(filePath)
     await store.set({ instrument: { market: 'us', symbol: 'AAPL', name: '苹果' } })
@@ -211,7 +221,7 @@ describe('形态元数据（2026-10-08 加密永续 P5）', () => {
 
   it('用户添加永续行后刷新（新实例读盘），形态与资产类别仍在（文件 store 保真）', async () => {
     // Given: 文件自选 store
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-watchlist-'))
+    const dir = await makeWatchlistDir()
     const filePath = join(dir, 'watchlists.json')
     // When: 添加一行大宗永续并新建实例重读
     await createFileWatchlistStore(filePath).add('crypto', { market: 'crypto', symbol: 'XAUUSDT-SWAP', form: 'perp', assetClass: 'commodity' })
@@ -235,7 +245,7 @@ describe('形态元数据（2026-10-08 加密永续 P5）', () => {
 
 describe('file store 并发读改写（issue #58）', () => {
   it('并发 add 全部落盘不丢更新（RMW 全程入队串行化）', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-watchlist-'))
+    const dir = await makeWatchlistDir()
     const filePath = join(dir, 'watchlists.json')
     const store = createFileWatchlistStore(filePath)
     const results = await Promise.all([
@@ -255,7 +265,7 @@ describe('file store 并发读改写（issue #58）', () => {
   })
 
   it('并发 add 同一 symbol 仍按去重语义只落一行', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-watchlist-'))
+    const dir = await makeWatchlistDir()
     const filePath = join(dir, 'watchlists.json')
     const store = createFileWatchlistStore(filePath)
     const results = await Promise.all([
@@ -268,7 +278,7 @@ describe('file store 并发读改写（issue #58）', () => {
   })
 
   it('file store 空文件下直接 remove 默认种子标的持久化落盘，新实例可见定制', async () => {
-    const dir = await mkdtemp(join(tmpdir(), 'dsh-watchlist-'))
+    const dir = await makeWatchlistDir()
     const filePath = join(dir, 'watchlists.json')
     const store = createFileWatchlistStore(filePath)
 

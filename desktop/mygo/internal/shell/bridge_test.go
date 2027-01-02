@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -63,11 +64,20 @@ func TestBridgeShimDelegatesConsoleLoggingToMyGo(t *testing.T) {
 	}
 }
 
+var (
+	bindDesktopOnce sync.Once
+	boundDesktop    *Shell
+)
+
 func TestNewBindsTheDesktopService(t *testing.T) {
 	// Binding panics on a type mygo cannot carry, or on a name already taken:
-	// this is where both would surface instead of at startup. Only one test may
-	// call New, since a service name can be bound once.
-	if shell := New(Options{}); shell == nil {
+	// this is where both would surface instead of at startup. mygo.BindAs writes
+	// to a process-global registry with no unbind API, so guard with sync.Once
+	// to keep `go test -count=N` repeatable in a single process.
+	bindDesktopOnce.Do(func() {
+		boundDesktop = New(Options{})
+	})
+	if boundDesktop == nil {
 		t.Fatal("New returned nil")
 	}
 }

@@ -5,7 +5,7 @@
  * TRADING_NOT_IMPLEMENTED、窗口超 336h 明确报错并带小时数——三者都与「上游确实没有变动」
  * 可区分，绝不用空 series 冒充。
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { apply } from '../src/index.ts'
 import {
@@ -68,12 +68,22 @@ interface RegisteredRoute {
   handler: (req: Partial<IncomingMessage>, res: Partial<ServerResponse>) => Promise<void>
 }
 
+const pendingDisposals: (() => void)[] = []
+
+afterEach(() => {
+  for (const dispose of pendingDisposals.splice(0)) dispose()
+})
+
 /**
  * 最小宿主替身：webServer/connection 与 tradingPredictionFeed 三个服务面（真实 apply +
  * 真实桥，只有 cordis 服务注入是手写替身，与 smoke.test.ts 同款）。
  */
 function makeCtx(predictionFeed?: PredictionFeedLike): { ctx: never; registered: RegisteredRoute[] } {
   const registered: RegisteredRoute[] = []
+  const trackEffect = (fn: () => (() => void) | undefined) => {
+    const dispose = fn()
+    if (typeof dispose === 'function') pendingDisposals.push(dispose)
+  }
   const webServer = { register: (route: RegisteredRoute) => { registered.push(route) } }
   const connection = { requestRejection: () => undefined }
   const webCtx = {
@@ -83,7 +93,7 @@ function makeCtx(predictionFeed?: PredictionFeedLike): { ctx: never; registered:
       if (name === 'tradingPredictionFeed') return predictionFeed
       return undefined
     },
-    effect: () => (() => {}),
+    effect: trackEffect,
     tools: { register: () => {}, get: () => undefined },
   }
   const ctx = {
@@ -91,7 +101,7 @@ function makeCtx(predictionFeed?: PredictionFeedLike): { ctx: never; registered:
       if (deps.includes('webServer')) cb(webCtx)
       else if (deps.includes('tools')) cb(webCtx)
     },
-    effect: (fn: () => () => void) => { fn() },
+    effect: trackEffect,
   }
   return { ctx: ctx as never, registered }
 }

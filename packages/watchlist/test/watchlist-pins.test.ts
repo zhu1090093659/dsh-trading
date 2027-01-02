@@ -5,10 +5,10 @@
  * 一律拒绝）、以及 pinned 与 groups 在同一份 JSON 里共存（含只有 `{groups:[]}` 的老文件
  * 升级路径）。stripPinned 是删行时的防僵尸置顶钩子，单独覆盖「只清目标键」。
  */
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   createMemorySelectionStore,
   createMemoryWatchlistGroupsStore,
@@ -19,9 +19,15 @@ import {
 import { createFileWatchlistGroupsStore } from '../src/file-store.ts'
 import { createWatchlistRemoveTool, type WatchlistToolDeps } from '../src/plugin.ts'
 
+const tempDirs: string[] = []
+afterEach(async () => {
+  for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true })
+})
+
 /** 每个用例一个独立临时目录里的文件（与 groups.test.ts 同款，真落盘）。 */
 async function tempFile(name: string): Promise<string> {
   const dir = await mkdtemp(join(tmpdir(), 'dsh-watchlist-pins-'))
+  tempDirs.push(dir)
   return join(dir, name)
 }
 

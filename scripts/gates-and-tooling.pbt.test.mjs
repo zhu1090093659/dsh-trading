@@ -11,7 +11,7 @@ import {
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { assertAsyncProperty, assertProperty, gen } from '../packages/test-support/lib/pbt.js'
 import { check as checkConnectorDataplane, entryProblem } from './connector-dataplane-config-gate.mjs'
 import { formatVerdict, judge } from './coverage-gate.mjs'
@@ -529,33 +529,31 @@ describe('scripts gates and tooling property-based tests (A-BATCH-09)', () => {
       const proc = startBridgeProcess(process.execPath, ['--input-type=module', '-e', bridgeScript], {
         timeoutMs: 10_000,
       })
-      const port = await proc.ready
-      expect(port).toBeGreaterThan(0)
-      const parentPid = proc.child.pid
-      const childPid = Number(readFileSync(pidFile, 'utf8').trim())
-      expect(parentPid).toBeGreaterThan(0)
-      expect(childPid).toBeGreaterThan(0)
+      try {
+        const port = await proc.ready
+        expect(port).toBeGreaterThan(0)
+        const parentPid = proc.child.pid
+        const childPid = Number(readFileSync(pidFile, 'utf8').trim())
+        expect(parentPid).toBeGreaterThan(0)
+        expect(childPid).toBeGreaterThan(0)
 
-      await proc.stop()
+        await proc.stop()
 
-      const isAlive = (pid) => {
-        try {
-          process.kill(pid, 0)
-          return true
-        } catch (err) {
-          return err?.code !== 'ESRCH'
+        const isAlive = (pid) => {
+          try {
+            process.kill(pid, 0)
+            return true
+          } catch (err) {
+            return err?.code !== 'ESRCH'
+          }
         }
+        await vi.waitFor(() => {
+          expect(isAlive(parentPid)).toBe(false)
+          expect(isAlive(childPid)).toBe(false)
+        }, { timeout: 2_000, interval: 10 })
+      } finally {
+        await proc.stop().catch(() => {})
       }
-      const waitGone = (pid, maxMs = 500) => {
-        const deadline = Date.now() + maxMs
-        const gate = new Int32Array(new SharedArrayBuffer(4))
-        while (isAlive(pid) && Date.now() < deadline) {
-          Atomics.wait(gate, 0, 0, 10)
-        }
-        return !isAlive(pid)
-      }
-      expect(waitGone(parentPid)).toBe(true)
-      expect(waitGone(childPid)).toBe(true)
     }, { seed: 0x278b0001, runs: 5, label: 'BUG-278-bridge-process-reaps-pgid' })
   })
 

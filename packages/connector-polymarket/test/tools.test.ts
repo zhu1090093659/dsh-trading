@@ -74,6 +74,7 @@ afterEach(async () => {
   if (server !== undefined) {
     const closing = server
     server = undefined
+    closing.closeAllConnections()
     await new Promise<void>((resolve) => closing.close(() => resolve()))
   }
   for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true })

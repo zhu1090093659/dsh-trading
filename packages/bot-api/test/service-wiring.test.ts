@@ -7,7 +7,10 @@
  * createBridgeHost({ knowledgeStore })，绕过了 apply() 的服务解析层，单测全绿但
  * 真实接线断裂。本文件走真实 cordis Context + apply() 全链路封住这一层。
  */
-import { describe, expect, it } from 'vitest'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
 import { Context as CordisContext } from '@deepseek-ai/cordis'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { apply } from '../src/index.ts'
@@ -24,6 +27,17 @@ interface Route {
   handler: (req: Partial<IncomingMessage>, res: Partial<ServerResponse>) => Promise<void>
 }
 
+const activeContexts: CordisContext[] = []
+const tempDirs: string[] = []
+const prevDshHome = process.env.DSH_HOME
+
+afterEach(async () => {
+  for (const ctx of activeContexts.splice(0)) await ctx.fiber.dispose()
+  if (prevDshHome === undefined) delete process.env.DSH_HOME
+  else process.env.DSH_HOME = prevDshHome
+  for (const dir of tempDirs.splice(0)) rmSync(dir, { recursive: true, force: true })
+})
+
 /**
  * 真实 cordis context：先布服务（与各能力包 plugin.apply() 同款 Service provide
  * 形状）再 apply——cordis inject 回调只在依赖就绪后触发，顺序与真实宿主启动一致。
@@ -31,6 +45,7 @@ interface Route {
 async function makeCtx(services?: (ctx: CordisContext) => void) {
   const registered: Route[] = []
   const ctx = new CordisContext()
+  activeContexts.push(ctx)
   services?.(ctx)
   ctx.provide('webServer', {
     register: (route: Route) => { registered.push(route) },
@@ -131,11 +146,13 @@ describe('apply() 服务→桥接线（Service 实例解包）', () => {
   })
 
   it('服务缺席（老部署）→ 回退自建 file store，端点仍可用', async () => {
+    // home-guard-allow: 单元测试将 DSH_HOME 隔离到临时目录，绝不读取真实用户 home
+    const isolatedHome = mkdtempSync(join(tmpdir(), 'dsh-service-wiring-trading-'))
+    tempDirs.push(isolatedHome)
+    process.env.DSH_HOME = isolatedHome
     const { registered } = await makeCtx()
     const res = await dispatch(registered, 'GET', '/knowledge/cards')
     expect(res.status).toBe(200)
-    // 回退 file store 指向真实 ~/.dsh/knowledge/cards.json，不断言条数只验信封。
-    expect(res.body).toMatchObject({ ok: true })
-    expect(Array.isArray(res.body.cards)).toBe(true)
+    expect(res.body).toEqual({ ok: true, cards: [] })
   })
 })

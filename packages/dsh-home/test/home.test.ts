@@ -1,7 +1,7 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { HOME_MIGRATION_MARKER, migrateLegacyTradingHome, TRADING_HOME_ENTRIES, dshHomeDir } from '../src/index.ts'
 
 describe('dshHomeDir', () => {
@@ -33,8 +33,14 @@ describe('dshHomeDir', () => {
 })
 
 describe('migrateLegacyTradingHome（2026-09-08 审查 H4）', () => {
+  const roots: string[] = []
+  afterEach(() => {
+    for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true })
+  })
+
   function makeHomes(): { from: string; to: string } {
     const root = mkdtempSync(join(tmpdir(), 'dsh-home-mig-'))
+    roots.push(root)
     return { from: join(root, 'legacy'), to: join(root, 'trading') }
   }
 

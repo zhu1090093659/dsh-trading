@@ -3,7 +3,7 @@
  * 依赖（假件同步解析）。浏览器半不测（构建由
  * tsdown.client.config.mjs 负责，行为需真实宿主验证）。
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { apply } from '../src/index.ts'
 
@@ -14,6 +14,12 @@ interface Route {
   handler: (req: Partial<IncomingMessage>, res: Partial<ServerResponse>, peer?: unknown) => Promise<void>
 }
 
+const pendingDisposals: (() => void)[] = []
+
+afterEach(() => {
+  for (const dispose of pendingDisposals.splice(0)) dispose()
+})
+
 function makeCtx(options: {
   rejection?: number
   admit?: () => { readonly peer: unknown } | { readonly rejection: 401 | 403 | 503 }
@@ -21,8 +27,17 @@ function makeCtx(options: {
 } = {}): {
   ctx: never
   registered: Route[]
+  dispose: () => void
 } {
   const registered: Route[] = []
+  const disposals: (() => void)[] = []
+  const trackEffect = (fn: () => (() => void) | undefined) => {
+    const dispose = fn()
+    if (typeof dispose === 'function') {
+      disposals.push(dispose)
+      pendingDisposals.push(dispose)
+    }
+  }
   const webServer = {
     register: (route: Route) => { registered.push(route) },
   }
@@ -44,7 +59,7 @@ function makeCtx(options: {
       }
       return undefined
     },
-    effect: () => (() => {}),
+    effect: trackEffect,
     tools: {
       register: () => {},
       get: () => undefined,
@@ -58,9 +73,16 @@ function makeCtx(options: {
         cb(webCtx)
       }
     },
-    effect: (fn: () => () => void) => { fn() },
+    effect: trackEffect,
   }
-  return { ctx: ctx as never, registered }
+  const dispose = () => {
+    for (const fn of disposals.splice(0)) {
+      const idx = pendingDisposals.indexOf(fn)
+      if (idx >= 0) pendingDisposals.splice(idx, 1)
+      fn()
+    }
+  }
+  return { ctx: ctx as never, registered, dispose }
 }
 
 describe('@dshtrading/client-ui-trading node half', () => {
@@ -135,19 +157,23 @@ describe('@dshtrading/client-ui-trading node half', () => {
     ]
     // When 逐一通过 /dshtrading/api/markets 路由处理器
     for (const c of cases) {
-      const { ctx, registered } = makeCtx(c.opt)
-      apply(ctx)
-      const route = registered[0] as Route
-      let head: number | undefined
-      let body = ''
-      const res = {
-        writeHead: (status: number) => { head = status },
-        end: (text?: string) => { body = text ?? '' },
+      const { ctx, registered, dispose } = makeCtx(c.opt)
+      try {
+        apply(ctx)
+        const route = registered[0] as Route
+        let head: number | undefined
+        let body = ''
+        const res = {
+          writeHead: (status: number) => { head = status },
+          end: (text?: string) => { body = text ?? '' },
+        }
+        await route.handler({ url: '/dshtrading/api/markets', method: 'GET' } as IncomingMessage, res as unknown as ServerResponse)
+        // Then 拒绝返回精确状态与正文，peer 返回 200
+        expect(head).toBe(c.status)
+        if (c.expectedBody !== undefined) expect(body).toBe(c.expectedBody)
+      } finally {
+        dispose()
       }
-      await route.handler({ url: '/dshtrading/api/markets', method: 'GET' } as IncomingMessage, res as unknown as ServerResponse)
-      // Then 拒绝返回精确状态与正文，peer 返回 200
-      expect(head).toBe(c.status)
-      if (c.expectedBody !== undefined) expect(body).toBe(c.expectedBody)
     }
   })
 

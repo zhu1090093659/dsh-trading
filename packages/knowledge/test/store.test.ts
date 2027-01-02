@@ -1,7 +1,8 @@
-import { describe, expect, it, afterEach } from 'vitest'
+import { describe, expect, it, beforeEach, afterEach } from 'vitest'
 import path from 'node:path'
 import os from 'node:os'
-import { readFile, unlink, writeFile } from 'node:fs/promises'
+import { mkdtempSync } from 'node:fs'
+import { readFile, rm, writeFile } from 'node:fs/promises'
 import { createMemoryKnowledgeCardStore } from '../src/store-memory.ts'
 import { createFileKnowledgeCardStore } from '../src/knowledge-fs.ts'
 import type { KnowledgeCard } from '../src/types.ts'
@@ -45,12 +46,16 @@ describe('Knowledge Card Store', () => {
   })
 
   describe('File Store (Atomic)', () => {
-    const tmpFile = path.join(os.tmpdir(), `test_knowledge_cards_${Date.now()}_${Math.random().toString(36).slice(2, 6)}.json`)
+    let tmpDir = ''
+    let tmpFile = ''
+
+    beforeEach(() => {
+      tmpDir = mkdtempSync(path.join(os.tmpdir(), 'test-knowledge-cards-'))
+      tmpFile = path.join(tmpDir, 'cards.json')
+    })
 
     afterEach(async () => {
-      try {
-        await unlink(tmpFile)
-      } catch {}
+      if (tmpDir) await rm(tmpDir, { recursive: true, force: true })
     })
 
     it('用户读取历史 cards.json 时 list/get 返回归一的作者且不写盘', async () => {

@@ -8,7 +8,7 @@
  * store 缺席一条走 dispatchBridgeRequest + 无 knowledgeStore 的字面量宿主——apply()
  * 的 createBridgeHost 会把缺席兜底成内存 store，只有字面量宿主能表达「老部署没挂能力包」。
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { Context as CordisContext } from '@deepseek-ai/cordis'
 import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -82,10 +82,17 @@ function probeStore(inner: KnowledgeCardStore, options: { readonly batch: boolea
   return probe
 }
 
+const activeContexts: CordisContext[] = []
+
+afterEach(async () => {
+  for (const ctx of activeContexts.splice(0)) await ctx.fiber.dispose()
+})
+
 /** 真实 cordis context：先布知识卡服务（与能力包 plugin 同款 Service provide 形状）再 apply。 */
 async function makeWiredCtx(store: KnowledgeCardStore): Promise<Route[]> {
   const registered: Route[] = []
   const ctx = new CordisContext()
+  activeContexts.push(ctx)
   ctx.provide('tradingKnowledgeCards', { store })
   ctx.provide('webServer', { register: (route: Route) => { registered.push(route) } })
   ctx.provide('connection', { requestRejection: () => undefined })

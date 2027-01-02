@@ -11,6 +11,7 @@
 import { afterEach, describe, expect, it } from 'vitest'
 import os from 'node:os'
 import path from 'node:path'
+import { mkdtempSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { createFileKnowledgeCardStore } from '../src/knowledge-fs.ts'
 import { createKnowledgeDeleteTool } from '../src/tool.ts'
@@ -27,7 +28,7 @@ const REAL_FILE_TIMEOUT_MS = 30_000
 const roots: string[] = []
 
 function tempFile(name: string): string {
-  const root = path.join(os.tmpdir(), `kn_batch_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`)
+  const root = mkdtempSync(path.join(os.tmpdir(), 'kn-batch-'))
   roots.push(root)
   return path.join(root, name)
 }

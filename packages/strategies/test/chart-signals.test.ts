@@ -1,10 +1,10 @@
 /**
  * 图表策略信号绑定模型、文件存储与 Agent 工具单测。
  */
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   EMPTY_CHART_SIGNAL_CONFIG,
   bollingerReversionStrategy,
@@ -106,10 +106,16 @@ describe('图表策略信号纯模型', () => {
 })
 
 describe('createFileChartSignalStore', () => {
+  const tempDirs: string[] = []
+  afterEach(async () => {
+    for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true })
+  })
+
   it('管理员：落盘往返、损坏 JSON 恢复与并发按标的写入不丢覆盖', async () => {
     // Given 隔离临时目录中的文件存储
     // home-guard-allow: 单元测试使用 mkdtemp 隔离目录，不碰真实 DSH_HOME
     const dir = await mkdtemp(join(tmpdir(), 'dsh-chart-signals-'))
+    tempDirs.push(dir)
     const filePath = join(dir, 'chart-signals.json')
     const store = createFileChartSignalStore(filePath)
 

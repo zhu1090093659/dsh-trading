@@ -27,6 +27,7 @@ afterEach(async () => {
   if (server !== undefined) {
     const closing = server
     server = undefined
+    closing.closeAllConnections()
     await new Promise<void>((resolve) => closing.close(() => resolve()))
   }
 })

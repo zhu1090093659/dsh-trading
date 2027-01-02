@@ -1,5 +1,8 @@
-﻿import { describe, expect, it, vi } from 'vitest'
+﻿import { afterEach, describe, expect, it, vi } from 'vitest'
 import { placeGuiOrder, placeGuiDryRunOrder } from '../src/client/api.ts'
+
+const originalFetch = globalThis.fetch
+afterEach(() => { globalThis.fetch = originalFetch })
 
 describe('Trade UI API & Real Trading', () => {
   it('placeGuiOrder: 默认带 dryRun: false 实盘报单', async () => {

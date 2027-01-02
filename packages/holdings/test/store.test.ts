@@ -1,6 +1,7 @@
 import { describe, expect, it, afterEach } from 'vitest'
 import path from 'node:path'
 import os from 'node:os'
+import { mkdtempSync } from 'node:fs'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { createMemoryHoldingsStore } from '../src/store-memory.ts'
 import { createFileHoldingsStore } from '../src/store-fs.ts'
@@ -283,7 +284,7 @@ describe('Holdings Store', () => {
     }
     afterEach(cleanup)
     return () => {
-      const dir = path.join(os.tmpdir(), `holdings-behavior-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`)
+      const dir = mkdtempSync(path.join(os.tmpdir(), 'holdings-behavior-'))
       const file = path.join(dir, 'book.json')
       paths.push(file)
       return createFileHoldingsStore(file)

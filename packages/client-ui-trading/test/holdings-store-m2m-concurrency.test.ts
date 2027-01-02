@@ -9,7 +9,7 @@
  *
  * 无 mock/无 sleep：fetch 用真实 Response 桩，并发用 setImmediate 让出观察。
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { holdingsDataStore, refreshM2mPrices } from '../src/client/holdings-store.ts'
 
 /** 桥单次批量报价封顶（镜像 holdings-store.ts 的 TICKERS_CHUNK）。 */
@@ -41,6 +41,9 @@ function targetsKey(count: number, market?: string): string {
 }
 
 interface StubObservation { peak: number; requests: number }
+
+const originalFetch = globalThis.fetch
+afterEach(() => { globalThis.fetch = originalFetch })
 
 /** 真实 Response 桩：统计同时在途的请求数（峰值即实际块并发度）。 */
 function stubTickers(options: { failChunkContaining?: string; failMarket?: string } = {}): StubObservation {

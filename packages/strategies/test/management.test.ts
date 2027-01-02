@@ -7,8 +7,8 @@
  *   ——这是 GUI「编辑内置」预填源码的构建期安全网（内联数学自包含的前提）。
  * - 墓碑存储（内存 + 文件）语义。
  */
-import { describe, expect, it } from 'vitest'
-import { mkdtemp } from 'node:fs/promises'
+import { afterEach, describe, expect, it } from 'vitest'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -279,6 +279,11 @@ describe('applyStrategyManagement 名册合成', () => {
   })
 })
 
+const tempDirs: string[] = []
+afterEach(async () => {
+  for (const dir of tempDirs.splice(0)) await rm(dir, { recursive: true, force: true })
+})
+
 describe('墓碑存储', () => {
   it('内存版：add/list/remove 幂等', async () => {
     const store = createMemoryBuiltinTombstonesStore()
@@ -292,6 +297,7 @@ describe('墓碑存储', () => {
 
   it('文件版：跨实例往返（tmp 目录）', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'strategies-tombstones-'))
+    tempDirs.push(dir)
     const path = join(dir, 'builtin-tombstones.json')
     const first = createFileBuiltinTombstonesStore(path)
     await first.add('donchian-breakout')
@@ -310,6 +316,7 @@ describe('覆盖记录归档（2026-09-07 审查补强：丢弃的 override 可�
   it('file store remove(id, true)：记录归档到 .archive.jsonl 且从主文件消失', async () => {
     const { createFileCustomStrategyStore, readArchivedStrategyRecords } = await import('../src/custom-fs.ts')
     const dir = await mkdtemp(join(tmpdir(), 'strategies-archive-'))
+    tempDirs.push(dir)
     const path = join(dir, 'custom.json')
     const store = createFileCustomStrategyStore(path)
     await store.save({

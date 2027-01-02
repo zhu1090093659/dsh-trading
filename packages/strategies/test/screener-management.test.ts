@@ -207,22 +207,25 @@ describe('screener_author / screener_delete / screener_reset（选股器管理�
   })
 
   it('file store remove(id, true)：选股器覆盖记录归档到 .archive.jsonl（2026-09-07 审查补强）', async () => {
-    const { mkdtemp } = await import('node:fs/promises')
+    const { mkdtemp, readFile, rm } = await import('node:fs/promises')
     const { tmpdir } = await import('node:os')
     const { join } = await import('node:path')
     const { createFileCustomScreenerStore } = await import('../src/custom-screener-fs.ts')
     const dir = await mkdtemp(join(tmpdir(), 'screeners-archive-'))
-    const path = join(dir, 'custom-screeners.json')
-    const store = createFileCustomScreenerStore(path)
-    await store.save({
-      id: 'scr.rsi-oversold', title: '旧覆盖', horizon: 'swing', summary: 'x',
-      paramsJson: '[]', columnsJson: COLUMNS, evaluateSource: VALID_SOURCE, createdAt: 1,
-    })
-    expect(await store.remove('scr.rsi-oversold', true)).toBe(true)
-    expect(await store.get('scr.rsi-oversold')).toBeUndefined()
-    const { readFile } = await import('node:fs/promises')
-    const archive = await readFile(`${path}.archive.jsonl`, 'utf8')
-    expect(archive).toContain('"id":"scr.rsi-oversold"')
-    expect(archive).toContain('旧覆盖')
+    try {
+      const path = join(dir, 'custom-screeners.json')
+      const store = createFileCustomScreenerStore(path)
+      await store.save({
+        id: 'scr.rsi-oversold', title: '旧覆盖', horizon: 'swing', summary: 'x',
+        paramsJson: '[]', columnsJson: COLUMNS, evaluateSource: VALID_SOURCE, createdAt: 1,
+      })
+      expect(await store.remove('scr.rsi-oversold', true)).toBe(true)
+      expect(await store.get('scr.rsi-oversold')).toBeUndefined()
+      const archive = await readFile(`${path}.archive.jsonl`, 'utf8')
+      expect(archive).toContain('"id":"scr.rsi-oversold"')
+      expect(archive).toContain('旧覆盖')
+    } finally {
+      await rm(dir, { recursive: true, force: true })
+    }
   })
 })

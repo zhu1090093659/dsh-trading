@@ -4,11 +4,11 @@
  * 断言「同一 tools 注册表里最终有哪些工具」与关键执行路径——单测各自过、
  * 合起来撞名或漏注册才是真风险（service-wiring 同款先例）。
  */
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Context as CordisContext } from '@deepseek-ai/cordis'
-import { beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { apply as applyHoldings } from '../../holdings/src/plugin.ts'
 import { apply as applyRouter } from '../../router/src/index.ts'
 import { apply as applyStrategies } from '../../strategies/src/plugin.ts'
@@ -22,6 +22,8 @@ interface RegisteredTool {
 
 interface Harness {
   ctx: CordisContext
+  home: string
+  prevDshHome: string | undefined
   tools: Map<string, RegisteredTool>
   register: (market: string, service: unknown) => void
   registerTrade: (market: string, service: unknown) => void
@@ -29,6 +31,7 @@ interface Harness {
 
 async function makeHarness(): Promise<Harness> {
   // home-guard-allow: 测试把 DSH_HOME 钉到 mkdtemp 临时目录 —— 受控路径，不会碰宿主 home
+  const prevDshHome = process.env.DSH_HOME
   const home = await mkdtemp(join(tmpdir(), 'dsh-market-tools-'))
   process.env.DSH_HOME = home
   const ctx = new CordisContext()
@@ -50,6 +53,8 @@ async function makeHarness(): Promise<Harness> {
   const tradeRegistry = ctx.get('tradingTradeRegistry') as { register(market: string, provider: string, service: unknown): () => void }
   return {
     ctx,
+    home,
+    prevDshHome,
     tools,
     register: (market, service) => { marketRegistry.register(market, 'fake', service) },
     registerTrade: (market, service) => { tradeRegistry.register(market, 'fake', service) },
@@ -64,6 +69,12 @@ const BARS = Array.from({ length: 300 }, (_, i) => ({
 describe('host 平面工具族接线（真实 registry）', () => {
   let h: Harness
   beforeAll(async () => { h = await makeHarness() })
+  afterAll(async () => {
+    await h.ctx.fiber.dispose()
+    if (h.prevDshHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = h.prevDshHome
+    await rm(h.home, { recursive: true, force: true })
+  })
 
   it('28 个市场/账户只读工具 + 能力包工具同表注册，无重名冲突', () => {
     const names = [...h.tools.keys()]

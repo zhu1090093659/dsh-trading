@@ -52,6 +52,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
+  server.closeAllConnections()
   await new Promise<void>((resolve) => server.close(() => resolve()))
 })
 

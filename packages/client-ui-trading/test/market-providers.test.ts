@@ -7,7 +7,7 @@
  * 无 mock/无 sleep：fetch 用真实 Response 桩（与 holdings 用例同款）。
  * 用例顺序即缓存生命周期（首次失败 → 成功 → 命中 → 发布覆盖）。
  */
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import {
   ensureMarketProviders, marketCapabilitiesOf, marketCapabilitySnapshot, marketProviderOf,
   marketProviderSnapshot, publishMarketProviders,
@@ -25,6 +25,9 @@ const MARKETS: MarketInfo[] = [
   { id: 'cn', provider: 'eastmoney' },
   { id: 'hk', provider: 'eastmoney' },
 ]
+
+const originalFetch = globalThis.fetch
+afterEach(() => { globalThis.fetch = originalFetch })
 
 /** 真实 Response 桩：记录 /markets 请求次数。 */
 function stubMarkets(payload: MarketInfo[], options: { fail?: boolean } = {}): { requests: number } {

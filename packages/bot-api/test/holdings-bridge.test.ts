@@ -5,7 +5,7 @@
  * /fx 基准币校验与兜底 fetcher 降级链（成功倒数归一 + USDT 锚定 / 过期缓存
  * stale / 恒等兜底 stale）、写成功 emit('holdings') 接线。全程 fetch 桩不触网。
  */
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { Context as CordisContext } from '@deepseek-ai/cordis'
 import { Readable } from 'node:stream'
 import type { IncomingMessage, ServerResponse } from 'node:http'
@@ -198,9 +198,16 @@ interface Route {
   handler: (req: Partial<IncomingMessage>, res: Partial<ServerResponse>) => Promise<void>
 }
 
+const activeContexts: CordisContext[] = []
+
+afterEach(async () => {
+  for (const ctx of activeContexts.splice(0)) await ctx.fiber.dispose()
+})
+
 async function makeWiredCtx(events?: { emit(store: string): void }) {
   const registered: Route[] = []
   const ctx = new CordisContext()
+  activeContexts.push(ctx)
   if (events !== undefined) ctx.provide('tradingEvents', events)
   ctx.provide('webServer', { register: (route: Route) => { registered.push(route) } })
   ctx.provide('connection', { requestRejection: () => undefined })
