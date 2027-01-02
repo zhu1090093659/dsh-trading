@@ -3,7 +3,7 @@
 
 /** Build and stage the desktop runtime payload into desktop/resources/runtime/. */
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -99,19 +99,51 @@ function adoptSatelliteTarballs(vendorDir, tarballs) {
   }
 }
 
-function packWorkspacePackages(vendorDir) {
+const PACK_CONCURRENCY = 6;
+
+function execFileAsync(command, args, options) {
+  return new Promise((resolve, reject) => {
+    execFile(command, args, options, (err, stdout, stderr) => {
+      if (err) {
+        err.stdout = stdout;
+        err.stderr = stderr;
+        reject(err);
+      } else {
+        resolve(stdout);
+      }
+    });
+  });
+}
+
+async function packWorkspacePackages(vendorDir) {
   fs.rmSync(vendorDir, { recursive: true, force: true });
   fs.mkdirSync(vendorDir, { recursive: true });
-  const tarballs = new Map();
-  for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true })) {
+  const toPack = [];
+  for (const entry of fs.readdirSync(packagesDir, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
     if (!entry.isDirectory()) continue;
     const dir = path.join(packagesDir, entry.name);
     const manifest = readPackageManifest(dir);
     if (manifest.name === undefined || (manifest.private === true && !PRIVATE_VENDOR_PACKAGES.has(manifest.name))) continue;
-    console.log('[build-runtime] pnpm pack ' + manifest.name);
-    const out = execFileSync('pnpm', ['pack', '--pack-destination', vendorDir], { cwd: dir, ...spawnOptionsFor(), maxBuffer: 16 * 1024 * 1024 });
-    tarballs.set(manifest.name, path.basename(String(out).trim().split('\n').pop()));
+    toPack.push({ name: manifest.name, dir });
   }
+  const results = new Array(toPack.length);
+  let cursor = 0;
+  const workers = Math.min(PACK_CONCURRENCY, Math.max(1, toPack.length));
+  await Promise.all(Array.from({ length: workers }, async () => {
+    while (cursor < toPack.length) {
+      const idx = cursor++;
+      const item = toPack[idx];
+      console.log('[build-runtime] pnpm pack ' + item.name);
+      const out = await execFileAsync('pnpm', ['pack', '--pack-destination', vendorDir], {
+        cwd: item.dir,
+        ...spawnOptionsFor(),
+        maxBuffer: 16 * 1024 * 1024,
+      });
+      results[idx] = [item.name, path.basename(String(out).trim().split('\n').pop())];
+    }
+  }));
+  const tarballs = new Map();
+  for (const [name, file] of results) tarballs.set(name, file);
   return tarballs;
 }
 
@@ -233,13 +265,13 @@ export function assertHostCohort(hostVersion, scopeDir = path.join(runtimeSrc, '
   console.log('[build-runtime] host cohort census: every dsh-* package is ' + HOST_PACKAGE + '@' + hostVersion);
 }
 
-function main() {
+async function main() {
   const hostVersion = readPackageManifest(path.join(runtimeSrc, 'host')).dependencies[HOST_PACKAGE];
-  console.log('[build-runtime] pnpm -r build in repository root');
-  run('pnpm', ['-r', 'build'], repoRoot);
+  console.log('[build-runtime] cached-build in repository root');
+  run(process.execPath, [path.join(repoRoot, 'scripts', 'cached-build.mjs')], repoRoot);
   const profileDir = path.join(runtimeSrc, 'profile-trading');
   const vendorDir = path.join(profileDir, 'vendor');
-  const tarballs = packWorkspacePackages(vendorDir);
+  const tarballs = await packWorkspacePackages(vendorDir);
   adoptSatelliteTarballs(vendorDir, tarballs);
   writeProfileManifest(profileDir, tarballs);
   fs.rmSync(path.join(profileDir, 'pnpm-lock.yaml'), { force: true });
@@ -271,4 +303,9 @@ function main() {
   console.log('[build-runtime] runtime payload ready: ' + stamp.host);
 }
 
-if (isEntryPoint(import.meta.url)) main();
+if (isEntryPoint(import.meta.url)) {
+  main().catch((err) => {
+    console.error('[build-runtime] ' + (err instanceof Error ? (err.stack ?? err.message) : String(err)));
+    process.exitCode = 1;
+  });
+}

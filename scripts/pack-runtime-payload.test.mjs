@@ -243,4 +243,31 @@ describe('pack-runtime-payload and merge-runtime-manifests', () => {
     expect(Object.keys(merged.runtime.targets)).toEqual(['darwin-arm64', 'darwin-x64', 'win32-x64'])
     expect(existsSync(join(fx.distDir, 'runtime-meta-v0.13.0-win32-x64.json'))).toBe(false)
   })
+
+  it('operator packs pre-pruned runtime root with skipPrune without copying or mutating source VERSION.json', () => {
+    // Given a pre-pruned runtime tree (e.g. desktop/mygo/resources/runtime) with node/.node-version
+    const fx = makeRuntimeFixture({ hostPin: '0.4.0', nodeVersion: 'v24.22.3' })
+    writeFile(join(fx.runtimeRoot, 'node', '.node-version'), 'v24.22.3\n')
+    const originalStamp = readFileSync(join(fx.runtimeRoot, 'VERSION.json'), 'utf8')
+
+    // When packing with skipPrune=true
+    const [packed] = packRuntimePayload({
+      tag: 'v0.13.0',
+      targets: ['darwin-arm64'],
+      runtimeRoot: fx.runtimeRoot,
+      distDir: fx.distDir,
+      hostManifest: fx.hostManifest,
+      skipPrune: true,
+    })
+
+    // Then archive contains host/, profile-trading/, and stamped VERSION.json while source VERSION.json is untouched
+    const entries = String(execFileSync('tar', ['-tzf', packed.archivePath]))
+    expect(entries).toContain('host/node_modules/@deepseek-ai/dsh/lib/bin.js')
+    expect(entries).toContain('profile-trading/package.json')
+    expect(entries).toContain('VERSION.json')
+    const packedStamp = JSON.parse(String(execFileSync('tar', ['-xOzf', packed.archivePath, 'VERSION.json'])))
+    expect(packedStamp.node).toBe('v24.22.3')
+    expect(packedStamp.runtimeCompat).toMatch(/^[0-9a-f]{64}$/)
+    expect(readFileSync(join(fx.runtimeRoot, 'VERSION.json'), 'utf8')).toBe(originalStamp)
+  })
 })

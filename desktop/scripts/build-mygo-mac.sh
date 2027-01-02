@@ -1,9 +1,16 @@
 #!/usr/bin/env bash
 #
 # Build the mygo desktop shell for macOS: stage the runtime payload into the
-# project's resources, build the .app and the .dmg with mygo, check what came out
-# (Info.plist, signature, payload inside the bundle, artifact sizes), and verify
-# that the agent channel is — or, with --no-agent-channel, is not — in the app.
+# project's resources, build the .app with `mygo build -skip-dmg`, restore any
+# hidden directories mygo v1.0.0-beta.18 leaves out, re-sign once when entries
+# were restored, package the ULMO .dmg in a single pass (using the byte-exact
+# .DS_Store layout from desktop/scripts/write-dmg-dsstore.mjs), check what came
+# out (Info.plist, signature, payload inside the bundle, artifact sizes), and
+# verify that the agent channel is — or, with --no-agent-channel, is not — in
+# the app.
+#
+# Passing -skip-dmg avoids building and discarding a throwaway 5-7 minute ULMO
+# disk image before hidden directories are restored into the .app bundle.
 #
 # The build is mygo's release form: -X github.com/egoist/mygo.production=1 is set
 # and the app carries the inspector of native UI plus the automation plugin,
@@ -14,13 +21,13 @@
 # sets the environment instead of passing a flag. -debug keeps the inspector too,
 # but it also drops the production flag, so a release is never built with it.
 #
-# After 'mygo build' the script runs restore-mygo-dotfiles.mjs to put back any
-# hidden directories mygo v1.0.0-beta.18 still skips (cmd/mygo/resources.go:511,
-# :683, :960; nested dotfiles such as .manifest.json and .node-version now ship
-# natively). Only when entries are actually restored does it re-sign the app and
-# rebuild the disk image; when nothing is omitted (copied == 0), both are skipped
-# automatically. It always verifies full-tree parity (--check), that the image
-# verifies, and that the app inside it verifies too.
+# After 'mygo build -skip-dmg' the script runs restore-mygo-dotfiles.mjs to put
+# back any hidden directories mygo v1.0.0-beta.18 still skips (cmd/mygo/resources.go:
+# 511, :683, :960; nested dotfiles such as .manifest.json and .node-version now ship
+# natively). Only when entries are actually restored does it re-sign the app; then
+# build_dmg creates the ULMO disk image once from the finalized app bundle. It always
+# verifies full-tree parity (--check), that the image verifies, and that the app
+# inside it verifies too.
 #
 # Usage: desktop/scripts/build-mygo-mac.sh [options]
 #
@@ -92,33 +99,71 @@ usage() {
   awk 'NR > 1 && /^#/ { sub(/^# ?/, ""); print; next } NR > 1 { exit }' "${BASH_SOURCE[0]}"
 }
 
-# rebuild_dmg writes dmg again from app, the way mygo build does it (cmd/mygo/dmg.go):
-# a writable HFS+ image holding the app, a link to /Applications and the Finder
-# layout, converted to ULMO. The Finder layout and the volume icon come from the
-# image mygo just built, so the rebuilt image looks like the first one. The app
-# must already be signed: the image seals what it holds.
-rebuild_dmg() {
-  local app="$1" dmg="$2"
-  local src="$work/dmg-src" rw="$work/dmg-rw.dmg" mnt="$work/dmg-mnt"
-  local volume disk name attached old
-  rm -rf "$src" "$mnt" "$rw"
-  mkdir -p "$src" "$mnt"
-  # The Finder layout (.DS_Store) and the volume icon come from the image mygo
-  # just made, so the rebuilt image shows and is named what the first one was.
-  attached="$(hdiutil attach -readonly -noverify -noautoopen -nobrowse "$dmg")"
-  old="$(printf '%s\n' "$attached" | sed -n 's|^.*[[:space:]]\(/Volumes/.*\)$|\1|p' | tail -1)"
-  volume="$(basename "${old:-$(basename "$app" .app)}")"
-  for name in .DS_Store .VolumeIcon.icns; do
-    if [ -n "$old" ] && [ -f "$old/$name" ]; then cp -p "$old/$name" "$src/$name"; fi
+# hdiutil_retry mirrors mygo's cmd/mygo/dmg.go:hdiutilRetrying (retry on transient
+# "Resource busy" / "no mountable file systems" from Spotlight/AV on macOS runners).
+hdiutil_retry() {
+  local attempt=0 out="" rc=0
+  while [ "$attempt" -lt 5 ]; do
+    if out="$(hdiutil "$@" 2>&1)"; then
+      printf '%s\n' "$out"
+      return 0
+    fi
+    rc=$?
+    case "$out" in
+      *"Resource busy"*|*"no mountable file systems"*)
+        attempt=$((attempt + 1))
+        if [ "$attempt" -ge 5 ]; then break; fi
+        sleep $((2 << (attempt - 1)))
+        ;;
+      *) break ;;
+    esac
   done
-  if [ -n "$old" ]; then hdiutil detach "$old" >/dev/null; fi
-  ditto --noclone "$app" "$src/$(basename "$app")"
+  printf '%s\n' "$out" >&2
+  return "$rc"
+}
+
+# build_dmg creates dmg from app in a single pass, matching mygo's cmd/mygo/dmg.go:
+# a writable HFS+ (or APFS fallback) image holding the app, /Applications symlink,
+# byte-exact .DS_Store layout (write-dmg-dsstore.mjs), and .VolumeIcon.icns with
+# Finder custom-icon flag (0x0400), converted once to ULMO. The app must already be
+# finalized and signed before calling build_dmg.
+build_dmg() {
+  local app="$1" dmg="$2" volume="$3"
+  local src="$work/dmg-src" rw="$work/dmg-rw.dmg" mnt=""
+  local app_name icon disk has_icon=0 attached_out
+  app_name="$(basename "$app")"
+  rm -rf "$src" "$rw"
+  mkdir -p "$src"
+  ditto --noclone "$app" "$src/$app_name"
   ln -s /Applications "$src/Applications"
-  hdiutil create -ov -volname "$volume" -srcfolder "$src" -fs HFS+ \
-    -fsargs '-c c=64,a=16,e=16' -format UDRW "$rw" >/dev/null
-  disk="$(hdiutil attach -readwrite -noverify -noautoopen -nobrowse -mountpoint "$mnt" "$rw" | head -1 | awk '{print $1}')"
+  "$node_bin" "$root/desktop/scripts/write-dmg-dsstore.mjs" --app "$app_name" --out "$src/.DS_Store"
+  icon="$app/Contents/Resources/icon.icns"
+  if [ -f "$icon" ]; then
+    cp -p "$icon" "$src/.VolumeIcon.icns"
+    has_icon=1
+  fi
+  if ! hdiutil_retry create -ov -volname "$volume" -srcfolder "$src" -fs HFS+ \
+    -fsargs '-c c=64,a=16,e=16' -format UDRW "$rw" >/dev/null; then
+    say "HFS+ hdiutil create failed; falling back to APFS (matching mygo dmg.go)"
+    hdiutil_retry create -ov -volname "$volume" -srcfolder "$src" -fs APFS \
+      -format UDRW "$rw" >/dev/null
+  fi
+  # Mount under /tmp (never /Users) so macOS does not re-create .fseventsd after cleanup.
+  mnt="$(mktemp -d /tmp/mygo-dmg.XXXXXX)"
+  attached_out="$(hdiutil_retry attach -readwrite -noverify -noautoopen -nobrowse -mountpoint "$mnt" "$rw")"
+  disk="$(printf '%s\n' "$attached_out" | awk '$1 ~ /^\/dev\/disk/ { print $1; exit }')"
+  if [ -z "$disk" ]; then
+    rmdir "$mnt" 2>/dev/null || true
+    fail "hdiutil attach returned no /dev/disk device for $rw"
+  fi
+  if [ "$has_icon" = 1 ]; then
+    # com.apple.FinderInfo: 32 bytes with finderHasCustomIcon (0x0400) at offset 8.
+    /usr/bin/xattr -wx com.apple.FinderInfo \
+      "0000000000000000040000000000000000000000000000000000000000000000" "$mnt"
+  fi
   rm -rf "$mnt/.fseventsd" "$mnt/.Trashes"
-  hdiutil detach "$disk" >/dev/null
+  hdiutil_retry detach "$disk" >/dev/null
+  rmdir "$mnt" 2>/dev/null || true
   rm -f "$dmg"
   if diskutil image create from -h >/dev/null 2>&1; then
     diskutil image create from --format ULMO "$rw" "$dmg" >/dev/null
@@ -128,7 +173,7 @@ rebuild_dmg() {
   if [ "$identity" != "-" ]; then
     codesign --force --timestamp --sign "$identity" "$dmg"
   fi
-  rm -rf "$src" "$mnt" "$rw"
+  rm -rf "$src" "$rw"
 }
 
 while [ $# -gt 0 ]; do
@@ -258,28 +303,39 @@ else
   say "release form without the agent channel: MYGO_INSPECTOR unset adds -tags mygo_noinspector"
 fi
 
-build_args=(-platform "$platform" -sign "$identity")
+build_args=(-platform "$platform" -sign "$identity" -skip-dmg)
 if [ -n "$version" ]; then
   build_args+=(-version "$version")
 fi
-say "mygo build -platform $platform -sign '$identity'${version:+ -version $version}"
+say "mygo build -platform $platform -sign '$identity' -skip-dmg${version:+ -version $version}"
 ( cd "$project" && "$mygo" build "${build_args[@]}" )
 
 target_out="$project/build/${platform//\//-}"
 app="$(find "$target_out" -maxdepth 2 -type d -name '*.app' -print -quit)"
-dmg="$(find "$target_out" -maxdepth 2 -type f -name '*.dmg' -print -quit)"
 [ -n "$app" ] || fail "the build produced no .app under $target_out"
-[ -n "$dmg" ] || fail "the build produced no .dmg under $target_out"
+
+# Derive DMG filename and volume title matching mygo's cmd/mygo/dmg.go:dmgFileName.
+[ -n "$node_bin" ] || fail "restoring dotfiles and writing DMG layout needs node (set NODE_BIN)"
+dmg_meta="$("$node_bin" -e '
+  const fs = require("node:fs");
+  const cfg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+  const ver = process.argv[2] || cfg.version || "0.0.0";
+  const arch = process.argv[3];
+  const slug = cfg.slug || cfg.name;
+  const title = (cfg.macos && cfg.macos.dmgTitle) || cfg.name || slug;
+  const file = arch === "universal" ? `${slug}-${ver}.dmg` : `${slug}-${ver}-${arch}.dmg`;
+  process.stdout.write(`${file}\t${title}`);
+' "$project/mygo.json" "$version" "${platform#*/}")"
+dmg_file="${dmg_meta%%$'\t'*}"
+dmg_volume="${dmg_meta#*$'\t'}"
+dmg="$target_out/$dmg_file"
 
 # mygo v1.0.0-beta.18 ships nested dotfiles (such as .node-version and
 # @earendil-works/pi-ai/dist/providers/data/.manifest.json) natively, while still
 # omitting hidden directories (directories whose name starts with a dot) and OS
-# junk (cmd/mygo/resources.go:511, :683, :960). Keeping restore-mygo-dotfiles.mjs
-# here restores any hidden directory in the staged payload and gates full-tree
-# parity with --check; when 0 entries are copied, the redundant re-sign and
-# rebuild_dmg are skipped automatically.
+# junk (cmd/mygo/resources.go:511, :683, :960). Restore any hidden directory into
+# the .app bundle before creating the DMG once.
 say "restoring any hidden directories mygo build leaves out"
-[ -n "$node_bin" ] || fail "restoring the payload's dotfiles needs node (set NODE_BIN)"
 "$node_bin" "$root/desktop/scripts/restore-mygo-dotfiles.mjs" \
   --source "$payload" --bundle "$app/Contents/Resources/runtime" --report "$work/dotfiles.json"
 restored="$(plutil -extract copied raw -o - "$work/dotfiles.json")"
@@ -293,12 +349,14 @@ if [ "$restored" != 0 ]; then
   else
     codesign --force --deep --options runtime --timestamp --sign "$identity" "$app"
   fi
-  say "rebuilding the disk image from the re-signed app"
-  rebuild_dmg "$app" "$dmg"
 fi
 say "the bundle holds every entry of the staged payload"
 "$node_bin" "$root/desktop/scripts/restore-mygo-dotfiles.mjs" \
   --source "$payload" --bundle "$app/Contents/Resources/runtime" --check
+
+say "creating the ULMO disk image once ($dmg_file)"
+build_dmg "$app" "$dmg" "$dmg_volume"
+[ -f "$dmg" ] || fail "build_dmg produced no .dmg at $dmg"
 
 say "bundle: ${app#$root/}"
 say "Info.plist"

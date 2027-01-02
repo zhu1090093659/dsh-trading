@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-/** Install pinned pnpm into every staged Node distribution for the current platform. */
+/** Install pinned pnpm into staged Node distribution(s) for the current platform (optional --platform filter). */
 
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -9,8 +9,37 @@ import path from 'node:path';
 import { desktopDir, isEntryPoint, PLATFORM_TARGETS, readJson, repoRoot, runtimeRoot, spawnOptionsFor } from './_lib.mjs';
 
 const FALLBACK_PNPM_VERSION = '11.9.0';
+const PLATFORM_TO_NODE_DIR = {
+  'darwin-arm64': 'node-darwin-arm64',
+  'darwin/arm64': 'node-darwin-arm64',
+  'darwin-x64': 'node-darwin-x64',
+  'darwin-amd64': 'node-darwin-x64',
+  'darwin/amd64': 'node-darwin-x64',
+  'win32-x64': 'node-win32-x64',
+  'windows-amd64': 'node-win32-x64',
+  'windows/amd64': 'node-win32-x64',
+};
 const pnpmPackageDir = (nodeDir) => (process.platform === 'win32' ? path.join(nodeDir, 'node_modules', 'pnpm') : path.join(nodeDir, 'lib', 'node_modules', 'pnpm'));
 const installedPnpmVersion = (nodeDir) => { try { return readJson(path.join(pnpmPackageDir(nodeDir), 'package.json')).version; } catch { return undefined; } };
+
+function resolveTargets(argv) {
+  let raw = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === '--platform' && argv[i + 1]) { raw = argv[i + 1]; i += 1; }
+    else if (argv[i].startsWith('--platform=')) { raw = argv[i].slice('--platform='.length); }
+    else throw new Error('unknown argument: ' + argv[i]);
+  }
+  if (raw === null) {
+    const defaults = PLATFORM_TARGETS[process.platform];
+    if (defaults === undefined) throw new Error('unsupported platform: ' + process.platform);
+    return defaults;
+  }
+  return raw.split(',').map((s) => s.trim()).filter(Boolean).map((token) => {
+    const mapped = PLATFORM_TO_NODE_DIR[token.toLowerCase()];
+    if (!mapped) throw new Error(`unsupported --platform "${token}"`);
+    return mapped;
+  });
+}
 
 function readPnpmVersionPin() {
   const pin = readJson(path.join(repoRoot, 'package.json')).packageManager;
@@ -34,8 +63,7 @@ function assertPnpmWorks(nodeDir) {
 }
 
 function main() {
-  const targets = PLATFORM_TARGETS[process.platform];
-  if (targets === undefined) throw new Error('unsupported platform: ' + process.platform);
+  const targets = resolveTargets(process.argv.slice(2));
   const version = readPnpmVersionPin();
   console.log('[stage-pnpm] installing pnpm@' + version);
   for (const name of targets) {

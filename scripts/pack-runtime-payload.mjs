@@ -147,13 +147,13 @@ export function packRuntimePayload(options = {}) {
 
     const staging = fs.mkdtempSync(path.join(os.tmpdir(), `runtime-overlay-${platform}-`))
     try {
-      const stagedHost = path.join(staging, 'host')
-      const stagedProfile = path.join(staging, 'profile-trading')
-      fs.cpSync(path.join(runtimeRoot, 'host'), stagedHost, { recursive: true, dereference: true })
-      fs.cpSync(path.join(runtimeRoot, 'profile-trading'), stagedProfile, { recursive: true, dereference: true })
-      fs.copyFileSync(versionFile, path.join(staging, 'VERSION.json'))
-
-      if (options.skipPrune !== true) {
+      const skipPrune = options.skipPrune === true
+      const stagedHost = skipPrune ? path.join(runtimeRoot, 'host') : path.join(staging, 'host')
+      const stagedProfile = skipPrune ? path.join(runtimeRoot, 'profile-trading') : path.join(staging, 'profile-trading')
+      if (!skipPrune) {
+        fs.cpSync(path.join(runtimeRoot, 'host'), stagedHost, { recursive: true, dereference: true })
+        fs.cpSync(path.join(runtimeRoot, 'profile-trading'), stagedProfile, { recursive: true, dereference: true })
+        fs.copyFileSync(versionFile, path.join(staging, 'VERSION.json'))
         prune({ root: staging, platform })
       }
 
@@ -188,7 +188,10 @@ export function packRuntimePayload(options = {}) {
       const archiveName = `runtime-update-${tag}-${platform}.tar.gz`
       const archivePath = path.join(distDir, archiveName)
       fs.rmSync(archivePath, { force: true })
-      execFileSync('tar', ['-czf', archivePath, '-C', staging, 'host', 'profile-trading', 'VERSION.json'], tarSpawnOptions)
+      const tarArgs = skipPrune
+        ? ['-czf', archivePath, '-C', runtimeRoot, 'host', 'profile-trading', '-C', staging, 'VERSION.json']
+        : ['-czf', archivePath, '-C', staging, 'host', 'profile-trading', 'VERSION.json']
+      execFileSync('tar', tarArgs, tarSpawnOptions)
 
       const { sha256, bytes } = sha256FileSync(archivePath)
       const meta = {
@@ -225,6 +228,7 @@ function parseArgs(argv) {
   }
   for (let i = 0; i < argv.length; i += 1) {
     const flag = argv[i]
+    if (flag === '--skip-prune') { opts.skipPrune = true; continue }
     const val = argv[i + 1]
     if (flag === '--tag' && val !== undefined) { opts.tag = val; i += 1 }
     else if (flag === '--targets' && val !== undefined) { opts.targets = val; i += 1 }
