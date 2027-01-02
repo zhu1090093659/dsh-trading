@@ -84,6 +84,8 @@ export interface UpdaterServiceOptions {
   github?: Pick<FetchReleaseOptions, 'apiBase' | 'fetchImpl' | 'timeoutMs'>
   now?: () => number; autoCheckMs?: number; initialDelayMs?: number
   checkTtlMs?: number; autoInstall?: boolean; logger?: (line: string) => void
+  /** Optional base backoff (ms) between transient fs.renameSync retries (default 300ms). */
+  swapRetryDelayMs?: number
 }
 
 const AUTO_CHECK_MS_DEFAULT = 6 * 60 * 60 * 1000
@@ -103,7 +105,7 @@ const sha256Hex = (data: Uint8Array): string => createHash('sha256').update(data
 const rmRf = (target: string): void => { fs.rmSync(target, { recursive: true, force: true }) }
 const delay = (ms: number): Promise<void> => new Promise((resolve) => { setTimeout(resolve, ms) })
 
-async function renameWithRetry(from: string, to: string, log: (line: string) => void): Promise<void> {
+async function renameWithRetry(from: string, to: string, log: (line: string) => void, retryDelayMs = SWAP_RETRY_DELAY_MS): Promise<void> {
   let lastError: unknown
   for (let attempt = 1; attempt <= SWAP_RETRY_ATTEMPTS; attempt += 1) {
     try { fs.renameSync(from, to); return }
@@ -112,7 +114,7 @@ async function renameWithRetry(from: string, to: string, log: (line: string) => 
       const code = (error as NodeJS.ErrnoException).code
       if (!code || !TRANSIENT_FS_CODES.has(code) || attempt === SWAP_RETRY_ATTEMPTS) break
       log(`rename ${path.basename(from)} -> ${path.basename(to)} retry ${attempt}/${SWAP_RETRY_ATTEMPTS - 1} (${code})`)
-      await delay(SWAP_RETRY_DELAY_MS * attempt)
+      if (retryDelayMs > 0) await delay(retryDelayMs * attempt)
     }
   }
   throw lastError
@@ -142,6 +144,7 @@ export class UpdaterService {
   private readonly autoCheckMs: number
   private readonly initialDelayMs: number
   private readonly checkTtlMs: number
+  private readonly swapRetryDelayMs: number
   private readonly log: (line: string) => void
   private checkState: UpdaterCheckState
   private rateLimitedUntil = 0
@@ -161,6 +164,9 @@ export class UpdaterService {
     this.autoCheckMs = options.autoCheckMs ?? AUTO_CHECK_MS_DEFAULT
     this.initialDelayMs = options.initialDelayMs ?? INITIAL_DELAY_MS_DEFAULT
     this.checkTtlMs = options.checkTtlMs ?? CHECK_TTL_MS_DEFAULT
+    this.swapRetryDelayMs = options.swapRetryDelayMs !== undefined && Number.isFinite(options.swapRetryDelayMs) && options.swapRetryDelayMs >= 0
+      ? options.swapRetryDelayMs
+      : SWAP_RETRY_DELAY_MS
     this.log = options.logger ?? ((line) => { console.log('[dshtrading-updater]', line) })
     const persisted = this.loadPersistedState()
     this.autoInstall = persisted.autoInstall ?? options.autoInstall ?? true
@@ -565,10 +571,10 @@ export class UpdaterService {
         if (installedVersion === pkg.version) { skippedCount += 1; continue }
         const backupDir = targetDir + '.updater-bak'
         rmRf(backupDir)
-        if (fs.existsSync(targetDir)) await renameWithRetry(targetDir, backupDir, this.log)
-        try { await renameWithRetry(pkg.dir, targetDir, this.log) }
+        if (fs.existsSync(targetDir)) await renameWithRetry(targetDir, backupDir, this.log, this.swapRetryDelayMs)
+        try { await renameWithRetry(pkg.dir, targetDir, this.log, this.swapRetryDelayMs) }
         catch (err) {
-          if (fs.existsSync(backupDir) && !fs.existsSync(targetDir)) await renameWithRetry(backupDir, targetDir, this.log).catch(() => undefined)
+          if (fs.existsSync(backupDir) && !fs.existsSync(targetDir)) await renameWithRetry(backupDir, targetDir, this.log, this.swapRetryDelayMs).catch(() => undefined)
           throw err
         }
         swapped.push({ backup: backupDir, target: targetDir })
@@ -581,7 +587,7 @@ export class UpdaterService {
     } catch (error) {
       for (const swap of swapped.reverse()) {
         rmRf(swap.target)
-        await renameWithRetry(swap.backup, swap.target, this.log).catch(() => undefined)
+        await renameWithRetry(swap.backup, swap.target, this.log, this.swapRetryDelayMs).catch(() => undefined)
       }
       if (error instanceof UpdaterError) throw error
       throw new UpdaterError('UPDATER_INSTALL_FAILED', error instanceof Error ? error.message : String(error))
@@ -661,7 +667,7 @@ export class UpdaterService {
         runtimeCompat: manifest.runtimeCompat,
         runtime: runtimeBlock,
         now: this.now,
-        renameWithRetry: (from, to) => renameWithRetry(from, to, this.log),
+        renameWithRetry: (from, to) => renameWithRetry(from, to, this.log, this.swapRetryDelayMs),
       })
     } finally {
       rmRf(stagingBase)

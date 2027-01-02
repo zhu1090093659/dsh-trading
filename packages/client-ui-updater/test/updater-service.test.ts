@@ -136,7 +136,9 @@ function makeHarness(options: {
   checkTtlMs?: number
 }): Harness {
   const profile = makeProfile(options.installed, options.familyVersion, options.stamp)
-  const statePath = path.join(makeTempDir('dsh-updater-state-'), 'state.json')
+  const stateDir = makeTempDir('dsh-updater-state-')
+  cleanup.push(stateDir)
+  const statePath = path.join(stateDir, 'state.json')
   const zip = buildPayloadZip(options.targetPackages)
   const manifest = {
     schema: 2 as const,
@@ -166,6 +168,7 @@ function makeHarness(options: {
     env: envFor(profile.root),
     repo: 'zhu1090093659/dsh-trading',
     statePath,
+    swapRetryDelayMs: 0,
     github: { fetchImpl, apiBase: 'https://api.example' },
     ...(options.now === undefined ? {} : { now: options.now }),
     ...(options.checkTtlMs === undefined ? {} : { checkTtlMs: options.checkTtlMs }),
@@ -215,7 +218,7 @@ afterEach(() => {
   while (cleanup.length > 0) {
     const dir = cleanup.pop()
     if (dir === undefined) continue
-    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    rmSync(dir, { recursive: true, force: true })
   }
 })
 
@@ -315,7 +318,7 @@ describe('UpdaterService.apply', () => {
 
     await vi.waitFor(() => {
       expect(harness.service.snapshot().apply.phase).toBe('done')
-    }, { timeout: 8000 })
+    }, { timeout: 4_000, interval: 10 })
 
     const apply = harness.service.snapshot().apply
     expect(apply.targetVersion).toBe(TARGET_VERSION)
@@ -343,7 +346,7 @@ describe('UpdaterService.apply', () => {
       await harness.service.apply()
       await vi.waitFor(() => {
         expect(harness.service.snapshot().apply.phase).toBe('error')
-      }, { timeout: 15000 })
+      }, { timeout: 4_000, interval: 10 })
       expect(harness.service.snapshot().apply.error).toContain('UPDATER')
       expect(installedVersion(harness.packagesDir, 'base')).toBe(CURRENT_VERSION)
       expect(existsSync(path.join(harness.profileRoot, '.dshtrading-updater'))).toBe(false)
@@ -363,7 +366,7 @@ describe('UpdaterService.apply', () => {
     await harness.service.apply()
     await vi.waitFor(() => {
       expect(harness.service.snapshot().apply.phase).toBe('error')
-    }, { timeout: 8000 })
+    }, { timeout: 4_000, interval: 10 })
     expect(harness.service.snapshot().apply.error).toContain('UPDATER_STALE_TARGET')
     expect(installedVersion(harness.packagesDir, 'base')).toBe(CURRENT_VERSION)
   })
@@ -527,7 +530,7 @@ describe('UpdaterService 的宿主世代兼容门控（防止跨宿主增量更�
     await harness.service.apply()
     await vi.waitFor(() => {
       expect(harness.service.snapshot().apply.phase).toBe('error')
-    }, { timeout: 8000 })
+    }, { timeout: 4_000, interval: 10 })
 
     // Then runApply fails with UPDATER_HOST_UPGRADE_REQUIRED before downloading zip or touching node_modules
     expect(harness.service.snapshot().apply.error).toContain('UPDATER_HOST_UPGRADE_REQUIRED')
@@ -843,7 +846,7 @@ describe('UpdaterService 的后台自动下载安装与重启就绪（autoInstal
     // Then the apply pipeline completes automatically, exposes restartRequired/pendingVersion, and retains changelog before relaunch
     await vi.waitFor(() => {
       expect(harness.service.snapshot().apply.phase).toBe('done')
-    }, { timeout: 8000 })
+    }, { timeout: 4_000, interval: 10 })
 
     const doneSnap = harness.service.snapshot()
     expect(doneSnap.restartRequired).toBe(true)
@@ -922,7 +925,7 @@ describe('UpdaterService 的后台自动下载安装与重启就绪（autoInstal
     await probeService.check(false)
     await vi.waitFor(() => {
       expect(probeService.snapshot().apply.phase).toBe('error')
-    }, { timeout: 8000 })
+    }, { timeout: 4_000, interval: 10 })
     expect(probeService.snapshot().apply.error).toContain('UPDATER_STALE_TARGET')
 
     // And a later periodic check after TTL still sees v0.2.0
@@ -935,7 +938,7 @@ describe('UpdaterService 的后台自动下载安装与重启就绪（autoInstal
     await probeService.apply()
     await vi.waitFor(() => {
       expect(probeService.snapshot().apply.phase).toBe('done')
-    }, { timeout: 8000 })
+    }, { timeout: 4_000, interval: 10 })
     expect(probeService.snapshot().restartRequired).toBe(true)
     expect(probeService.snapshot().pendingVersion).toBe(TARGET_VERSION)
   })
@@ -984,7 +987,7 @@ describe('UpdaterService 的后台自动下载安装与重启就绪（autoInstal
     // Then the cached compatible update installs automatically
     await vi.waitFor(() => {
       expect(rebooted.snapshot().apply.phase).toBe('done')
-    }, { timeout: 8000 })
+    }, { timeout: 4_000, interval: 10 })
     expect(rebooted.snapshot().restartRequired).toBe(true)
     expect(rebooted.snapshot().pendingVersion).toBe(TARGET_VERSION)
   })

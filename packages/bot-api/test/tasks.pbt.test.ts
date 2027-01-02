@@ -42,7 +42,7 @@ afterEach(() => {
     try { openLedgers.pop()!.dispose() } catch { /* ignore */ }
   }
   while (tempDirs.length > 0) {
-    rmSync(tempDirs.pop()!, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    rmSync(tempDirs.pop()!, { recursive: true, force: true })
   }
 })
 
@@ -60,15 +60,17 @@ describe('bot-api scheduled tasks property invariants (BUG-097, BUG-141, BUG-146
 
     // When calling TradingTasksService.meta()
     // Then every workspace with title (and no name) surfaces its title as display name rather than undefined/UUID
-    await assertAsyncProperty(wsArb, async (workspaces) => {
-      const ledgerPath = makeLedgerPath('tasks-pbt-097-')
-      const svc = new TradingTasksService({
-        ledgerPath,
-        gateway: () => undefined,
-        workspaces: () => ({ list: () => workspaces }),
-      })
-      openLedgers.push(svc)
-      try {
+    const ledgerPath = makeLedgerPath('tasks-pbt-097-')
+    let currentWorkspaces: Array<{ id: string; title: string | undefined; name: string | undefined }> = []
+    const svc = new TradingTasksService({
+      ledgerPath,
+      gateway: () => undefined,
+      workspaces: () => ({ list: () => currentWorkspaces }),
+    })
+    openLedgers.push(svc)
+    try {
+      await assertAsyncProperty(wsArb, async (workspaces) => {
+        currentWorkspaces = workspaces
         const meta = await svc.meta()
         expect(meta.workspaces.length).toBe(workspaces.length)
         for (let i = 0; i < workspaces.length; i++) {
@@ -78,11 +80,11 @@ describe('bot-api scheduled tasks property invariants (BUG-097, BUG-141, BUG-146
           const expectedName = src.name ?? src.title
           expect(out.name).toBe(expectedName)
         }
-      } finally {
-        svc.dispose()
-      }
-    }, { seed: 0x097a0001, runs: 30, label: 'BUG-097-workspace-title' })
-  }, 30_000)
+      }, { seed: 0x097a0001, runs: 30, label: 'BUG-097-workspace-title' })
+    } finally {
+      svc.dispose()
+    }
+  })
 
   it('operator verifies idle scheduler heartbeats advance in-memory without disk writes or SSE fanout (BUG-141)', () => {
     // Given sequences of monotonically increasing idle heartbeat timestamps
@@ -90,22 +92,22 @@ describe('bot-api scheduled tasks property invariants (BUG-097, BUG-141, BUG-146
 
     // When invoking ledger.updateScheduler({ lastTickAt }) repeatedly with no error transition
     // Then in-memory lastTickAt advances monotonically while disk revision, listener count, and file writes remain 0
-    assertProperty(ticksArb, (deltas) => {
-      const ledgerPath = makeLedgerPath('tasks-pbt-141-')
-      const ledger = new TasksLedger(ledgerPath)
-      openLedgers.push(ledger)
-      try {
-        // Seed initial persisted state so file exists on disk
-        ledger.apply({
-          requestId: 'req-init',
-          action: { kind: 'create', id: 'task-idle', input: { title: 'Idle check', prompt: 'noop' } },
-        })
-        const baselineRev = ledger.snapshot().revision
-        const baselineMtime = statSync(ledgerPath).mtimeMs
-        let notifyCount = 0
-        ledger.subscribe(() => { notifyCount += 1 })
+    const ledgerPath = makeLedgerPath('tasks-pbt-141-')
+    const ledger = new TasksLedger(ledgerPath)
+    openLedgers.push(ledger)
+    try {
+      // Seed initial persisted state so file exists on disk
+      ledger.apply({
+        requestId: 'req-init',
+        action: { kind: 'create', id: 'task-idle', input: { title: 'Idle check', prompt: 'noop' } },
+      })
+      const baselineRev = ledger.snapshot().revision
+      const baselineMtime = statSync(ledgerPath).mtimeMs
+      let notifyCount = 0
+      ledger.subscribe(() => { notifyCount += 1 })
 
-        let ts = Date.UTC(2026, 9, 1, 9, 0, 0)
+      let ts = Date.UTC(2026, 9, 1, 9, 0, 0)
+      assertProperty(ticksArb, (deltas) => {
         for (const d of deltas) {
           ts += d
           ledger.updateScheduler({ lastTickAt: ts, error: undefined })
@@ -115,11 +117,11 @@ describe('bot-api scheduled tasks property invariants (BUG-097, BUG-141, BUG-146
         expect(ledger.snapshot().revision).toBe(baselineRev)
         expect(notifyCount).toBe(0)
         expect(statSync(ledgerPath).mtimeMs).toBe(baselineMtime)
-      } finally {
-        ledger.dispose()
-      }
-    }, { seed: 0x141a0001, runs: 25, label: 'BUG-141-idle-heartbeat-no-fsync' })
-  }, 30_000)
+      }, { seed: 0x141a0001, runs: 25, label: 'BUG-141-idle-heartbeat-no-fsync' })
+    } finally {
+      ledger.dispose()
+    }
+  })
 
   it('operator verifies TasksRunner pruneScanMemos removes memos for deleted settled sessions (BUG-146)', async () => {
     // Given arbitrary sets of session ids scanned while idle (no turn/end) followed by subset deletion
@@ -376,7 +378,7 @@ describe('bot-api scheduled tasks property invariants (BUG-097, BUG-141, BUG-146
     } finally {
       vi.useRealTimers()
     }
-  }, 30_000)
+  })
 
   it('operator verifies gateway calls carry live in-process owner Peer and GatewayPeerSeat recycles aborted peers (BUG-324)', async () => {
     // Given sequences of peer aborts and gateway invocations
@@ -454,21 +456,24 @@ describe('bot-api scheduled tasks property invariants (BUG-097, BUG-141, BUG-146
 
     // When attempting to create or arm a scheduled task with each cron expression
     // Then whenever nextRunAtMs(expr, now) is undefined, TasksLedger rejects with 400 TASKS_CRON_INVALID and stores no dead enabled task
-    assertProperty(cronArb, (expr) => {
-      const ledgerPath = makeLedgerPath('tasks-pbt-348-')
-      const ledger = new TasksLedger(ledgerPath, { now: () => baseNow })
-      openLedgers.push(ledger)
-      try {
+    const ledgerPath = makeLedgerPath('tasks-pbt-348-')
+    const ledger = new TasksLedger(ledgerPath, { now: () => baseNow })
+    openLedgers.push(ledger)
+    let runSeq = 0
+    try {
+      assertProperty(cronArb, (expr) => {
+        runSeq += 1
+        const beforeCount = ledger.snapshot().tasks.length
         const expectedNext = nextRunAtMs(expr, baseNow)
         if (expectedNext === undefined) {
           let errCode: string | undefined
           let errStatus: number | undefined
           try {
             ledger.apply({
-              requestId: 'req-bad-cron',
+              requestId: `req-bad-cron-${runSeq}`,
               action: {
                 kind: 'create',
-                id: 'dead-task',
+                id: `dead-task-${runSeq}`,
                 input: { title: 'Dead cron', prompt: 'never', schedule: { enabled: true, cron: expr } },
               },
             })
@@ -480,24 +485,25 @@ describe('bot-api scheduled tasks property invariants (BUG-097, BUG-141, BUG-146
           }
           expect(errStatus).toBe(400)
           expect(errCode).toBe('TASKS_CRON_INVALID')
-          expect(ledger.snapshot().tasks).toEqual([])
+          expect(ledger.snapshot().tasks.length).toBe(beforeCount)
         } else {
+          const taskId = `live-task-${runSeq}`
           const applied = ledger.apply({
-            requestId: 'req-good-cron',
+            requestId: `req-good-cron-${runSeq}`,
             action: {
               kind: 'create',
-              id: 'live-task',
+              id: taskId,
               input: { title: 'Live cron', prompt: 'fires', schedule: { enabled: true, cron: expr } },
             },
           })
-          const task = applied.snapshot.tasks[0]!
+          const task = applied.snapshot.tasks.find((t) => t.id === taskId)!
           expect(task.schedule?.enabled).toBe(true)
           expect(task.schedule?.nextRunAt).toBe(expectedNext)
           expect(task.schedule!.nextRunAt!).toBeGreaterThan(baseNow)
         }
-      } finally {
-        ledger.dispose()
-      }
-    }, { seed: 0x348a0001, runs: 45, label: 'BUG-348-impossible-cron-rejected' })
-  }, 30_000)
+      }, { seed: 0x348a0001, runs: 45, label: 'BUG-348-impossible-cron-rejected' })
+    } finally {
+      ledger.dispose()
+    }
+  })
 })

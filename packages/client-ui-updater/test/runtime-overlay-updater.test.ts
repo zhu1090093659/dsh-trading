@@ -15,7 +15,7 @@ const cleanup: string[] = []
 afterEach(() => {
   while (cleanup.length > 0) {
     const dir = cleanup.pop()
-    if (dir !== undefined) rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true })
   }
 })
 
@@ -261,7 +261,7 @@ describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () =
 
     await vi.waitFor(() => {
       expect(service.snapshot().apply.phase).toBe('done')
-    }, { timeout: 10_000 })
+    }, { timeout: 4_000, interval: 10 })
 
     // Then 覆盖层解压落盘、active.json 保留上一版 previous 且置为 pending、重启就绪且新实例不重复下载
     const done = service.snapshot()
@@ -414,7 +414,7 @@ describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () =
     await service.apply()
     await vi.waitFor(() => {
       expect(service.snapshot().apply.phase).toBe('error')
-    }, { timeout: 10_000 })
+    }, { timeout: 4_000, interval: 10 })
 
     // Then 校验阶段拒绝解包、返回 UPDATER_PAYLOAD_CORRUPT 且不写入 active.json
     expect(service.snapshot().apply.error).toContain('UPDATER_PAYLOAD_CORRUPT')
@@ -559,7 +559,7 @@ describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () =
     await service.apply()
     await vi.waitFor(() => {
       expect(service.snapshot().apply.phase).toBe('error')
-    }, { timeout: 10_000 })
+    }, { timeout: 4_000, interval: 10 })
     expect(service.snapshot().apply.error).toContain('UPDATER_PAYLOAD_CORRUPT')
     expect(existsSync(path.join(fx.overlayDir, 'active.json'))).toBe(false)
 
@@ -568,7 +568,7 @@ describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () =
     await service.apply()
     await vi.waitFor(() => {
       expect(service.snapshot().apply.phase).toBe('done')
-    }, { timeout: 10_000 })
+    }, { timeout: 4_000, interval: 10 })
 
     // Then 跳过 plugins.zip 并持久化带 runtimeCompat 的 pending active.json
     expect(downloaded.some((u) => u.includes('plugins.zip'))).toBe(false)
@@ -668,7 +668,7 @@ describe('UpdaterService 跨宿主运行时覆盖层自动升级与守卫', () =
     expect(checked.apply.mode).toBe('runtime')
     await vi.waitFor(() => {
       expect(service.snapshot().apply.phase).toBe('done')
-    }, { timeout: 10_000 })
+    }, { timeout: 4_000, interval: 10 })
 
     // Then 立即拉起同版本运行时自愈、不重复下载，并在重启进入 verified 新运行时后完全收敛
     expect(service.snapshot().restartRequired).toBe(true)

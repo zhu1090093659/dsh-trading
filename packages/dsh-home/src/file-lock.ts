@@ -31,6 +31,8 @@ export interface HomeFileLockOptions {
   readonly timeoutMs?: number
   /** 锁文件 mtime 超过该毫秒数视为可能陈旧；仍需 owner 已死才回收。 */
   readonly staleMs?: number
+  /** 拿不到锁时的轮询间隔（毫秒，缺省 15ms）；仅供测试加速等待。 */
+  readonly retryMs?: number
 }
 
 /** 锁文件记录的 owner 身份：pid + host + 每次获取唯一的 token + 获取时刻。 */
@@ -215,6 +217,9 @@ export async function withHomeFileLock<T>(
   const lockPath = `${filePath}.lock`
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
   const staleMs = options.staleMs ?? DEFAULT_STALE_MS
+  const retryMs = options.retryMs !== undefined && Number.isFinite(options.retryMs) && options.retryMs >= 0
+    ? options.retryMs
+    : RETRY_MS
   await mkdir(dirname(filePath), { recursive: true })
   const owner: HomeFileLockOwner = { pid: process.pid, host: hostname(), token: randomToken(), at: Date.now() }
   const deadline = Date.now() + timeoutMs
@@ -230,7 +235,7 @@ export async function withHomeFileLock<T>(
       lease = undefined
     }
     if (Date.now() >= deadline) throw new HomeFileLockTimeoutError(lockPath, timeoutMs)
-    await delay(RETRY_MS)
+    await delay(retryMs)
   }
 
   const stillOurs = async (): Promise<boolean> => {

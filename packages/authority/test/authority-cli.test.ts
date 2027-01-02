@@ -34,7 +34,7 @@ function tempDir(): string {
 /** 干净的运营环境：只带平面目录，绝不带 dev opt-in（除非测试显式加）。 */
 function operatorEnv(dir: string, extra: Record<string, string> = {}): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = {}
-  for (const key of ['PATH', 'HOME', 'TMPDIR', 'LANG']) {
+  for (const key of ['PATH', 'HOME', 'TMPDIR', 'LANG', 'SystemRoot', 'SYSTEMROOT', 'COMSPEC', 'TEMP', 'TMP', 'USERPROFILE', 'PATHEXT']) {
     if (process.env[key] !== undefined) env[key] = process.env[key]
   }
   env[AUTHORITY_DIR_ENV] = dir

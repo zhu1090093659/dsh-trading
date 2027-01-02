@@ -44,12 +44,15 @@ export interface TransactStoreOptions {
   readonly timeoutMs?: number
   /** 陈旧锁回收阈值（毫秒）。 */
   readonly staleMs?: number
+  /** 等锁轮询间隔（毫秒，缺省 15ms）；仅供测试加速等待。 */
+  readonly retryMs?: number
 }
 
 function lockOptionsOf(options: TransactStoreOptions): HomeFileLockOptions {
   return {
     timeoutMs: options.timeoutMs ?? DEFAULT_TIMEOUT_MS,
     ...(options.staleMs !== undefined ? { staleMs: options.staleMs } : {}),
+    ...(options.retryMs !== undefined ? { retryMs: options.retryMs } : {}),
   }
 }
 
